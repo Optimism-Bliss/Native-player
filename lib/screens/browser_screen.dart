@@ -797,6 +797,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openMultiView(MultiPlayRequest request) => _openPlayerPage(
     () => MultiViewScreen(
       items: request.items,
+      page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
       onProgress: _sendProgress,
       onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
     ),

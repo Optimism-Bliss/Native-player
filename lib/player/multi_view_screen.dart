@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../bridge.dart';
 import '../util/fullscreen.dart';
+import 'playback_controller.dart' show PageLink;
 import '../util/log.dart';
 
 String _hms(Duration d) {
@@ -31,6 +32,9 @@ class _Tile {
   double volume = 100;
   bool muted = false;
   String? error;
+  late Uri url = item.url;
+  String? note;
+  double rate = 1;
 
   Future<void> open() async {
     final native = player.platform;
@@ -54,7 +58,17 @@ class _Tile {
     player.stream.error.listen((e) {
       if (e.trim().isNotEmpty) error = e;
     });
-    await player.open(Media(item.url.toString()));
+    await player.open(Media(url.toString()));
+  }
+
+  /// Đổi bản / nguồn giữa chừng: mở link mới ở vị trí đang xem.
+  Future<void> switchTo(Uri u, String label) async {
+    final pos = player.state.position;
+    url = u;
+    error = null;
+    note = 'Chuyển sang: $label';
+    appLog('multiview: ${item.title}: đổi nguồn -> $label at ${pos.inSeconds}s');
+    await player.open(Media(u.toString(), start: pos > Duration.zero ? pos : null));
   }
 
   Future<void> applyVolume() => player.setVolume(muted ? 0 : volume);
@@ -63,9 +77,12 @@ class _Tile {
 /// Windows, thử nghiệm (ẩn): 2–4 video phát cùng lúc, chia đều màn hình (2 ô: hai nửa; 3–4 ô: lưới 2×2).
 /// Mọi ô đều có tiếng; ô đang chọn (viền sáng) nhận phím tua / dừng / phóng to.
 class MultiViewScreen extends StatefulWidget {
-  const MultiViewScreen({super.key, required this.items, required this.onProgress, required this.onClosed});
+  const MultiViewScreen({super.key, required this.items, required this.onProgress, required this.onClosed, this.page});
 
   final List<QueueItem> items;
+
+  /// Trang web: danh sách nguồn khác / phụ đề máy chủ, theo khoá file của từng ô.
+  final PageLink? page;
   final void Function(String key, Duration pos, Duration dur) onProgress;
   final void Function(String key) onClosed;
 
@@ -80,6 +97,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
   int? _zoom;
   int? _hover;
   Timer? _tick;
+  StreamSubscription<Object>? _pageSub;
+  final Map<String, Completer<Object>> _waiting = {};
 
   @override
   void initState() {
@@ -93,6 +112,17 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
         }),
       );
     }
+    _pageSub = widget.page?.incoming.listen((m) {
+      final String? key = switch (m) {
+        Alternatives a => 'alts:${a.key}',
+        AltUrl a => 'url:${a.key}',
+        SubtitleList l => 'subs:${l.key}',
+        SubtitleText t => 'sub:${t.key}:${t.id}',
+        _ => null,
+      };
+      final c = key == null ? null : _waiting.remove(key);
+      if (c != null && !c.isCompleted) c.complete(m);
+    });
     // tiến độ từng video về máy chủ (Xem tiếp), như trình phát thường; vẽ lại thời gian trên ô
     var n = 0;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -109,8 +139,121 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     }
   }
 
+  /// Gửi lệnh cho trang rồi chờ câu trả lời đúng ô (tối đa 40 giây).
+  Future<T?> _ask<T extends Object>(String waitKey, Map<String, Object?> msg) async {
+    final link = widget.page;
+    if (link == null) return null;
+    final c = Completer<Object>();
+    _waiting[waitKey] = c;
+    await link.send(msg);
+    try {
+      final r = await c.future.timeout(const Duration(seconds: 40));
+      return r is T ? r : null;
+    } on TimeoutException {
+      _waiting.remove(waitKey);
+      return null;
+    }
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+  }
+
+  Future<T?> _sheet<T>(String title, List<(String, T)> options, {String? empty}) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 720),
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .7),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+              if (options.isEmpty) ListTile(title: Text(empty ?? 'Không có lựa chọn nào')),
+              for (final (label, v) in options) ListTile(title: Text(label), onTap: () => Navigator.pop(c, v)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Đổi bản / nguồn của một ô (bản khác trong kho, nguồn addon, JAV tìm theo mã…).
+  Future<void> _alts(_Tile t) async {
+    _toast('Đang tìm bản / nguồn khác…');
+    final a = await _ask<Alternatives>('alts:${t.item.key}', {'type': 'alts', 'key': t.item.key});
+    if (!mounted) return;
+    if (a == null) return _toast('Máy chủ không trả lời, thử lại sau');
+    final opts = <(String, AltOption)>[
+      for (final o in a.library) ('Trong kho · ${o.label}', o),
+      for (final o in a.streams) ('${o.cached ? '' : '(chưa cache) '}${o.label}', o),
+    ];
+    final o = await _sheet('Đổi bản / nguồn · ${t.item.title}', opts, empty: a.message.isEmpty ? 'Không có bản khác' : a.message);
+    if (o == null) return;
+    if (o.library && o.url != null) {
+      await t.switchTo(o.url!, o.label);
+    } else if (o.token != null) {
+      _toast('Đang lấy link…');
+      final u = await _ask<AltUrl>('url:${t.item.key}', {'type': 'altPick', 'key': t.item.key, 'token': o.token, 'label': o.label});
+      if (u == null || u.url == null) return _toast('Không lấy được link: ${u?.error ?? 'hết thời gian chờ'}');
+      await t.switchTo(u.url!, o.label);
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Phụ đề của một ô: tắt / phụ đề trong file / phụ đề máy chủ (tải lên, AIOStreams…).
+  Future<void> _subs(_Tile t) async {
+    final embedded = t.player.state.tracks.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    final server = await _ask<SubtitleList>('subs:${t.item.key}', {'type': 'subs', 'key': t.item.key});
+    if (!mounted) return;
+    final opts = <(String, Object)>[
+      ('Tắt phụ đề', 'off'),
+      for (final x in embedded) ('Trong file · ${[x.title, x.language].whereType<String>().where((e) => e.isNotEmpty).join(' · ').ifEmpty('rãnh ${x.id}')}', x),
+      for (final x in server?.list ?? const <ServerSubtitle>[]) ('Máy chủ · ${x.label}${x.language != null ? ' · ${x.language}' : ''}', x),
+    ];
+    final pick = await _sheet('Phụ đề · ${t.item.title}', opts);
+    if (pick == null) return;
+    if (pick == 'off') {
+      await t.player.setSubtitleTrack(SubtitleTrack.no());
+    } else if (pick is SubtitleTrack) {
+      await t.player.setSubtitleTrack(pick);
+    } else if (pick is ServerSubtitle) {
+      _toast('Đang tải phụ đề…');
+      final txt = await _ask<SubtitleText>('sub:${t.item.key}:${pick.id}', {
+        'type': 'subGet',
+        'key': t.item.key,
+        'id': pick.id,
+        'lang': pick.language ?? '',
+        'label': pick.label,
+      });
+      if (txt == null) return _toast('Không tải được phụ đề');
+      await t.player.setSubtitleTrack(SubtitleTrack.data(txt.text, title: txt.label, language: txt.language));
+    }
+  }
+
+  /// Âm thanh + tốc độ của một ô.
+  Future<void> _audio(_Tile t) async {
+    final tracks = t.player.state.tracks.audio.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    final opts = <(String, Object)>[
+      for (final x in tracks) ('Âm thanh · ${[x.title, x.language].whereType<String>().where((e) => e.isNotEmpty).join(' · ').ifEmpty('rãnh ${x.id}')}', x),
+      for (final r in const [0.75, 1.0, 1.25, 1.5, 2.0]) ('Tốc độ ${r}x${r == t.rate ? '  ✓' : ''}', r),
+    ];
+    final pick = await _sheet('Âm thanh / tốc độ · ${t.item.title}', opts);
+    if (pick is AudioTrack) await t.player.setAudioTrack(pick);
+    if (pick is double) {
+      t.rate = pick;
+      await t.player.setRate(pick);
+    }
+  }
+
   @override
   void dispose() {
+    _pageSub?.cancel();
     _tick?.cancel();
     _report();
     for (final t in _tiles) {
@@ -180,6 +323,10 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       });
     } else if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       setState(() => _zoom = _zoom == null ? _sel : null);
+    } else if (k == LogicalKeyboardKey.keyS) {
+      _subs(_cur);
+    } else if (k == LogicalKeyboardKey.keyA) {
+      _alts(_cur);
     } else if (k == LogicalKeyboardKey.keyF) {
       FullscreenHelper.toggle();
     } else if (k == LogicalKeyboardKey.escape) {
@@ -283,7 +430,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
                   top: 8,
                   right: 10,
                   child: Text(
-                    '${i + 1}. ${t.item.title}',
+                    '${i + 1}. ${t.item.title}${t.note != null ? '  ·  ${t.note}' : ''}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontSize: 13, shadows: [Shadow(blurRadius: 4)]),
@@ -295,6 +442,9 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       ),
     );
   }
+
+  Widget _btn(String tip, IconData icon, VoidCallback onTap) =>
+      IconButton(tooltip: tip, visualDensity: VisualDensity.compact, icon: Icon(icon, color: Colors.white, size: 19), onPressed: onTap);
 
   Widget _bar(_Tile t) {
     final s = t.player.state;
@@ -316,6 +466,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
             icon: Icon(s.playing ? IconsaxPlusBold.pause : IconsaxPlusBold.play, color: Colors.white, size: 20),
             onPressed: () => t.player.playOrPause(),
           ),
+          _btn('Lùi 10 giây', IconsaxPlusLinear.backward_10_seconds, () => _seek(t, -10)),
+          _btn('Tới 30 giây', IconsaxPlusLinear.forward_10_seconds, () => _seek(t, 30)),
           Text('${_hms(s.position)} / ${_hms(s.duration)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           Expanded(
             child: Slider(
@@ -324,6 +476,9 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
               onChanged: dur > 0 ? (v) => t.player.seek(Duration(milliseconds: v.round())) : null,
             ),
           ),
+          _btn('Phụ đề (S)', IconsaxPlusLinear.subtitle, () => _subs(t)),
+          _btn('Âm thanh / tốc độ', IconsaxPlusLinear.music, () => _audio(t)),
+          _btn('Đổi bản / nguồn (A)', IconsaxPlusLinear.arrow_swap_horizontal, () => _alts(t)),
           IconButton(
             tooltip: t.muted ? 'Bật tiếng' : 'Tắt tiếng',
             icon: Icon(t.muted ? IconsaxPlusLinear.volume_slash : IconsaxPlusLinear.volume_high, color: Colors.white, size: 20),
@@ -348,4 +503,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       ),
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }
