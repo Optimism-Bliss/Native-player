@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_all/webview_all.dart' show WebViewJavaScriptCall, WebViewJavaScriptWorld;
 
 import '../bridge.dart';
+import '../player/player_settings.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
 
@@ -70,7 +71,7 @@ class WebWindow {
   dw.addEventListener('torboxEvent', (e) => {
     if (window.TorBoxStrmBridge) window.TorBoxStrmBridge.event(e);
   });
-  Object.defineProperty(window, 'TorBoxStrmApp', {value: Object.freeze({v: $bridgeVersion, platform: ${jsonEncode(Platform.operatingSystem)}, dl: 1, files: 1, screen: ${screenJs()}})});
+  Object.defineProperty(window, 'TorBoxStrmApp', {value: Object.freeze({v: $bridgeVersion, platform: ${jsonEncode(Platform.operatingSystem)}, dl: 1, files: 1, mv: ${Platform.isWindows ? (PlayerSettings.multiView ? 2 : 1) : 0}, screen: ${screenJs()}})});
   Object.defineProperty(window, 'webviewAll', {value: Object.freeze({
     callHandler(name, msg) {
       const id = ++seq;

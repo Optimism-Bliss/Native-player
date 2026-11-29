@@ -28,6 +28,9 @@ class PlayerSettings {
   /// Android phones: Home while playing shrinks the film into a small window.
   static bool autoPip = true;
 
+  /// Windows, thử nghiệm (ẩn): nút ▦ Ô trên trang phim và màn hình xem 2–4 video cùng lúc.
+  static bool multiView = false;
+
   /// Android phones: ask for a screen refresh rate that fits the film (24 fps → 120 Hz) while playing.
   static bool phoneFrameRate = true;
 
@@ -66,6 +69,7 @@ class PlayerSettings {
     doubleTapSeek = p.getBool('ps_double_tap') ?? true;
     swipeGestures = p.getBool('ps_swipe') ?? true;
     autoPip = p.getBool('ps_auto_pip') ?? true;
+    multiView = p.getBool('ps_multi_view') ?? false;
     phoneFrameRate = p.getBool('ps_phone_fps') ?? true;
     debugOverlay = p.getBool('ps_debug') ?? false;
   }
@@ -81,6 +85,7 @@ class PlayerSettings {
     await p.setBool('ps_double_tap', doubleTapSeek);
     await p.setBool('ps_swipe', swipeGestures);
     await p.setBool('ps_auto_pip', autoPip);
+    await p.setBool('ps_multi_view', multiView);
     await p.setBool('ps_phone_fps', phoneFrameRate);
     await p.setBool('ps_debug', debugOverlay);
   }

@@ -69,6 +69,8 @@ class PlayRequest {
     );
   }
 
+  static QueueItem item(Object? raw, Uri server) => _item(raw, server);
+
   static QueueItem _item(Object? raw, Uri server) {
     if (raw is! Map) throw const FormatException('Mục phát không hợp lệ');
     final key = raw['key'];
@@ -114,6 +116,20 @@ class PlayRequest {
   }
 
   static String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}…';
+}
+
+/// Windows, xem nhiều ô: `{type:'multiplay', v, items:[{key,url,title}]}` — 1 đến 4 video phát cùng lúc.
+class MultiPlayRequest {
+  const MultiPlayRequest(this.items);
+  final List<QueueItem> items;
+
+  static MultiPlayRequest parse(Object? raw, Uri server) {
+    if (raw is! Map || raw['type'] != 'multiplay') throw const FormatException('Lệnh phát không hợp lệ');
+    if (raw['v'] != bridgeVersion) throw const FormatException('Phiên bản web và app không khớp, hãy cập nhật app');
+    final list = raw['items'];
+    if (list is! List || list.isEmpty || list.length > 4) throw const FormatException('Chọn từ 1 đến 4 video');
+    return MultiPlayRequest([for (final x in list) PlayRequest.item(x, server)]);
+  }
 }
 
 /// One subtitle the server offers for a file (`/api/subs`: uploads, addon

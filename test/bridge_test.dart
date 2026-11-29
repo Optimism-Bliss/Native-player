@@ -40,6 +40,16 @@ void main() {
     }
   });
 
+  test('multiplay: 1 to 4 library links, same checks as play', () {
+    Map<String, Object?> it(String u) => {'key': key, 'url': u, 'title': 'A'};
+    Map<String, Object?> mp(List<Object?> items) => {'type': 'multiplay', 'v': 1, 'items': items};
+    final ok = MultiPlayRequest.parse(mp([for (var i = 0; i < 4; i++) it('https://media.example/s/$key.mkv')]), https);
+    expect(ok.items.length, 4);
+    expect(() => MultiPlayRequest.parse(mp([for (var i = 0; i < 5; i++) it('https://media.example/s/$key.mkv')]), https), throwsFormatException);
+    expect(() => MultiPlayRequest.parse(mp([it('https://evil.example/x.exe')]), https), throwsFormatException);
+    expect(() => MultiPlayRequest.parse(mp([]), https), throwsFormatException);
+  });
+
   test('rejects wrong version, empty queue and bad index', () {
     expect(() => PlayRequest.parse(msg(v: 2), https), throwsFormatException);
     expect(() => PlayRequest.parse(msg(index: 3), https), throwsFormatException);

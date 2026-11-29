@@ -16,6 +16,7 @@ import '../bridge.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
 import '../player/playback_controller.dart';
+import '../player/multi_view_screen.dart';
 import '../player/player_screen.dart';
 import '../player/player_settings_screen.dart';
 import '../connect_code.dart';
@@ -712,6 +713,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _toPlayer.add(AltUrl.parse(raw as Map));
           return {'ok': true};
       }
+      if (type == 'multiplay') {
+        if (!Platform.isWindows) return {'ok': false, 'error': 'Xem nhiều ô chỉ có trên app Windows'};
+        final mv = MultiPlayRequest.parse(raw, widget.server);
+        if (_playerOpen) {
+          if (_external) unawaited(_raisePlayerWindow());
+          return {'ok': false, 'error': 'Trình phát đang mở'};
+        }
+        unawaited(_openMultiView(mv));
+        return {'ok': true};
+      }
       final request = PlayRequest.parse(raw, widget.server);
       if (_playerOpen) {
         // Windows: the player may sit behind the web window; bring it back instead of refusing
@@ -757,7 +768,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  Future<void> _openPlayer(PlayRequest request) async {
+  void _sendProgress(String key, Duration pos, Duration dur) => _sendEvent({
+    'type': 'progress',
+    'key': key,
+    'pos': pos.inMilliseconds / 1000,
+    'dur': dur.inMilliseconds / 1000,
+  });
+
+  Future<void> _openPlayer(PlayRequest request) => _openPlayerPage(
+    () => PlayerScreen(
+      request: request,
+      page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
+      onProgress: _sendProgress,
+      onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
+    ),
+  );
+
+  /// Windows, xem nhiều ô (thử nghiệm): 2–4 video cùng lúc.
+  Future<void> _openMultiView(MultiPlayRequest request) => _openPlayerPage(
+    () => MultiViewScreen(
+      items: request.items,
+      onProgress: _sendProgress,
+      onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
+    ),
+  );
+
+  Future<void> _openPlayerPage(Widget Function() page) async {
     _playerOpen = true;
     if (_external) {
       await _raisePlayerWindow();
@@ -767,17 +803,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       PageRouteBuilder<void>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (_, _, _) => PlayerScreen(
-          request: request,
-          page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
-          onProgress: (key, pos, dur) => _sendEvent({
-            'type': 'progress',
-            'key': key,
-            'pos': pos.inMilliseconds / 1000,
-            'dur': dur.inMilliseconds / 1000,
-          }),
-          onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
-        ),
+        pageBuilder: (_, _, _) => page(),
         transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
       ),
     );

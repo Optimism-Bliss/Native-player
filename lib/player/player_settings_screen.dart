@@ -187,6 +187,14 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 (v) => _set(() => PlayerSettings.autoPip = v),
                 icon: IconsaxPlusLinear.screenmirroring,
               ),
+            if (Platform.isWindows)
+              _switch(
+                'Xem nhiều ô (thử nghiệm)',
+                'Nút ▦ Ô trên trang phim: chọn 2–4 video rồi phát cùng lúc, chia đều màn hình. Tải lại trang sau khi bật. Trên trang: Ctrl+Shift+M bật / tắt nhanh.',
+                PlayerSettings.multiView,
+                (v) => _set(() => PlayerSettings.multiView = v),
+                icon: IconsaxPlusLinear.element_3,
+              ),
           ],
           if (tv) ...[
             _header('TV'),
