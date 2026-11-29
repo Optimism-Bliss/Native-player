@@ -26,7 +26,7 @@ class _Tile {
     video = VideoController(player, configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
   }
 
-  final QueueItem item;
+  QueueItem item;
   final Player player;
   late final VideoController video;
   double volume = 100;
@@ -59,6 +59,16 @@ class _Tile {
       if (e.trim().isNotEmpty) error = e;
     });
     await player.open(Media(url.toString()));
+  }
+
+  /// Đổi sang phim khác (từ đầu).
+  Future<void> replace(QueueItem next) async {
+    item = next;
+    url = next.url;
+    error = null;
+    note = null;
+    appLog('multiview: đổi phim -> ${next.title}');
+    await player.open(Media(next.url.toString()));
   }
 
   /// Đổi bản / nguồn giữa chừng: mở link mới ở vị trí đang xem.
@@ -118,6 +128,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
         AltUrl a => 'url:${a.key}',
         SubtitleList l => 'subs:${l.key}',
         SubtitleText t => 'sub:${t.key}:${t.id}',
+        MvList l => 'mv:${l.rid}',
+        MvItem it => 'mv:${it.rid}',
         _ => null,
       };
       final c = key == null ? null : _waiting.remove(key);
@@ -204,6 +216,32 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       await t.switchTo(u.url!, o.label);
     }
     if (mounted) setState(() {});
+  }
+
+  int _rid = 0;
+
+  /// Đổi phim của một ô: tìm (trống = Xem tiếp + Danh sách của tôi), chọn → trang trả file sẽ phát.
+  Future<void> _changeFilm(int i) async {
+    final picked = await showDialog<(String, String)>(context: context, builder: (c) => _FilmPicker(search: _search));
+    if (picked == null || !mounted) return;
+    _toast('Đang mở ${picked.$2}…');
+    final rid = 'r${++_rid}';
+    final r = await _ask<MvItem>('mv:$rid', {'type': 'mvResolve', 'rid': rid, 'group': picked.$1, 'title': picked.$2});
+    if (!mounted) return;
+    final next = r?.item;
+    if (next == null) return _toast('Không mở được: ${r?.error.isNotEmpty == true ? r!.error : 'trang không trả lời'}');
+    final t = _tiles[i];
+    final s = t.player.state;
+    if (s.duration > Duration.zero) widget.onProgress(t.item.key, s.position, s.duration);
+    widget.onClosed(t.item.key);
+    await t.replace(next);
+    if (mounted) setState(() {});
+  }
+
+  Future<List<(String, String, String)>> _search(String q) async {
+    final rid = 'r${++_rid}';
+    final r = await _ask<MvList>('mv:$rid', {'type': 'mvSearch', 'rid': rid, 'q': q});
+    return r?.items ?? const [];
   }
 
   /// Phụ đề của một ô: tắt / phụ đề trong file / phụ đề máy chủ (tải lên, AIOStreams…).
@@ -325,6 +363,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       setState(() => _zoom = _zoom == null ? _sel : null);
     } else if (k == LogicalKeyboardKey.keyS) {
       _subs(_cur);
+    } else if (k == LogicalKeyboardKey.keyC) {
+      _changeFilm(_sel.clamp(0, _tiles.length - 1));
     } else if (k == LogicalKeyboardKey.keyA) {
       _alts(_cur);
     } else if (k == LogicalKeyboardKey.keyF) {
@@ -479,6 +519,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           _btn('Phụ đề (S)', IconsaxPlusLinear.subtitle, () => _subs(t)),
           _btn('Âm thanh / tốc độ', IconsaxPlusLinear.music, () => _audio(t)),
           _btn('Đổi bản / nguồn (A)', IconsaxPlusLinear.arrow_swap_horizontal, () => _alts(t)),
+          _btn('Đổi phim (C)', IconsaxPlusLinear.video_play, () => _changeFilm(_tiles.indexOf(t))),
           IconButton(
             tooltip: t.muted ? 'Bật tiếng' : 'Tắt tiếng',
             icon: Icon(t.muted ? IconsaxPlusLinear.volume_slash : IconsaxPlusLinear.volume_high, color: Colors.white, size: 20),
@@ -501,6 +542,84 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Hộp chọn phim: ô tìm + danh sách (trống = Xem tiếp + Danh sách của tôi).
+class _FilmPicker extends StatefulWidget {
+  const _FilmPicker({required this.search});
+  final Future<List<(String, String, String)>> Function(String q) search;
+
+  @override
+  State<_FilmPicker> createState() => _FilmPickerState();
+}
+
+class _FilmPickerState extends State<_FilmPicker> {
+  final _q = TextEditingController();
+  List<(String, String, String)> _items = const [];
+  bool _loading = true;
+  int _gen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _run('');
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(String q) async {
+    final g = ++_gen;
+    setState(() => _loading = true);
+    final r = await widget.search(q.trim());
+    if (!mounted || g != _gen) return;
+    setState(() {
+      _items = r;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Đổi phim cho ô này'),
+      content: SizedBox(
+        width: 560,
+        height: 460,
+        child: Column(
+          children: [
+            TextField(
+              controller: _q,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: 'Tên phim, mã JAV… (Enter để tìm)', prefixIcon: Icon(IconsaxPlusLinear.search_normal)),
+              onSubmitted: _run,
+            ),
+            const SizedBox(height: 8),
+            if (_loading) const LinearProgressIndicator(),
+            Expanded(
+              child: !_loading && _items.isEmpty
+                  ? const Center(child: Text('Không có kết quả'))
+                  : ListView(
+                      children: [
+                        for (final (g, title, sub) in _items)
+                          ListTile(
+                            dense: true,
+                            title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: sub.isEmpty ? null : Text(sub),
+                            onTap: () => Navigator.pop(context, (g, title)),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Huỷ'))],
     );
   }
 }

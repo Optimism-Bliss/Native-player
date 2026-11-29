@@ -713,6 +713,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
         case 'altUrl':
           _toPlayer.add(AltUrl.parse(raw as Map));
           return {'ok': true};
+        case 'mvList':
+          _toPlayer.add(MvList.parse(raw as Map));
+          return {'ok': true};
+        case 'mvItem':
+          _toPlayer.add(MvItem.parse(raw as Map, widget.server));
+          return {'ok': true};
       }
       // khả năng hiện tại của app (trang hỏi mỗi lần tải: đổi cài đặt không cần mở lại app)
       if (type == 'caps') {

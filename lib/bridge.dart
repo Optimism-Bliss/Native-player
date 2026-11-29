@@ -132,6 +132,45 @@ class MultiPlayRequest {
   }
 }
 
+/// Xem nhiều ô → "Đổi phim": kết quả tìm của trang `{type:'mvList', rid, items:[{group,title,sub}]}`.
+class MvList {
+  const MvList(this.rid, this.items);
+  final String rid;
+  final List<(String group, String title, String sub)> items;
+
+  static MvList parse(Map raw) {
+    final rid = raw['rid'];
+    if (rid is! String) throw const FormatException('Thiếu mã yêu cầu');
+    final list = raw['items'];
+    return MvList(rid, [
+      if (list is List)
+        for (final x in list.take(60))
+          if (x is Map && x['group'] is String && (x['group'] as String).isNotEmpty)
+            (
+              x['group'] as String,
+              PlayRequest._clip((x['title'] is String ? x['title'] as String : '').trim().isEmpty ? x['group'] as String : (x['title'] as String).trim(), 160),
+              PlayRequest._clip(x['sub'] is String ? x['sub'] as String : '', 80),
+            ),
+    ]);
+  }
+}
+
+/// Xem nhiều ô → "Đổi phim": file sẽ phát của phim đã chọn `{type:'mvItem', rid, key, url, title}` (hoặc `error`).
+class MvItem {
+  const MvItem(this.rid, this.item, this.error);
+  final String rid;
+  final QueueItem? item;
+  final String error;
+
+  static MvItem parse(Map raw, Uri server) {
+    final rid = raw['rid'];
+    if (rid is! String) throw const FormatException('Thiếu mã yêu cầu');
+    final err = raw['error'];
+    if (err is String && err.isNotEmpty) return MvItem(rid, null, PlayRequest._clip(err, 200));
+    return MvItem(rid, PlayRequest.item(raw, server), '');
+  }
+}
+
 /// One subtitle the server offers for a file (`/api/subs`: uploads, addon
 /// subtitles such as AIOStreams, a previously chosen online subtitle).
 class ServerSubtitle {
