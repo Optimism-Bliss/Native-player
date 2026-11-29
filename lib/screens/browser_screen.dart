@@ -18,6 +18,7 @@ import '../download/downloads_screen.dart';
 import '../player/playback_controller.dart';
 import '../player/multi_view_screen.dart';
 import '../player/player_screen.dart';
+import '../player/player_settings.dart';
 import '../player/player_settings_screen.dart';
 import '../connect_code.dart';
 import '../settings.dart';
@@ -713,14 +714,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _toPlayer.add(AltUrl.parse(raw as Map));
           return {'ok': true};
       }
+      // khả năng hiện tại của app (trang hỏi mỗi lần tải: đổi cài đặt không cần mở lại app)
+      if (type == 'caps') {
+        return {'ok': true, 'mv': Platform.isWindows ? (PlayerSettings.multiView ? 2 : 1) : 0};
+      }
       if (type == 'multiplay') {
         if (!Platform.isWindows) return {'ok': false, 'error': 'Xem nhiều ô chỉ có trên app Windows'};
         final mv = MultiPlayRequest.parse(raw, widget.server);
+        appLog('multiview: ${mv.items.length} ô, trình phát đang mở: $_playerOpen');
         if (_playerOpen) {
           if (_external) unawaited(_raisePlayerWindow());
-          return {'ok': false, 'error': 'Trình phát đang mở'};
+          return {'ok': false, 'error': 'Trình phát đang mở — đóng trình phát rồi bấm lại'};
         }
-        unawaited(_openMultiView(mv));
+        unawaited(_openMultiView(mv).catchError((Object e) {
+          appLog('multiview: mở lỗi: $e');
+          _playerOpen = false;
+        }));
         return {'ok': true};
       }
       final request = PlayRequest.parse(raw, widget.server);

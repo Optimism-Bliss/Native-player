@@ -239,7 +239,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             _header('Thử nghiệm'),
             _switch(
               'Xem nhiều ô',
-              'Nút ▦ Ô trên trang phim: chọn 2–4 video rồi phát cùng lúc, chia đều màn hình. Tải lại trang sau khi bật. Trên trang: Ctrl+Shift+M bật / tắt nhanh.',
+              'Nút ▦ Ô trên trang phim: chọn 2–4 video rồi phát cùng lúc, chia đều màn hình. Bật xong tải lại trang (menu → Tải lại trang). Trên trang: Ctrl+Shift+M bật / tắt nhanh.',
               PlayerSettings.multiView,
               (v) => _set(() => PlayerSettings.multiView = v),
               icon: IconsaxPlusLinear.element_3,
