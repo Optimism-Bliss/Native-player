@@ -97,6 +97,14 @@ class MainActivity : FlutterActivity() {
                         val raw = call.argument<String>("uri") ?: return@setMethodCallHandler result.success(false)
                         result.success(openIntentUri(raw))
                     }
+                    // "Thoát app": SystemNavigator.pop của Flutter chỉ giả lập Back (màn chính chặn Back để mở bảng
+                    // chọn) nên không thoát được — đóng hẳn activity và bỏ khỏi danh sách gần đây.
+                    "quit" -> {
+                        result.success(true)
+                        media3?.release()
+                        media3 = null
+                        finishAndRemoveTask()
+                    }
                     "installApk" -> {
                         val path = call.argument<String>("path") ?: return@setMethodCallHandler result.success(false)
                         result.success(installApk(path))

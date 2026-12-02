@@ -417,6 +417,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
     exit(0);
   }
 
+  /// "Thoát app" on phones / TV: stop playback first, then close the task.
+  Future<void> _quitMobile() async {
+    try {
+      final pending = PlayerHost.existing;
+      if (pending != null) {
+        final host = await pending.timeout(const Duration(seconds: 1));
+        await host.player.stop().timeout(const Duration(seconds: 2));
+      }
+    } catch (e) {
+      appLog('quit: stop player: $e');
+    }
+    await SystemNavigatorPop.pop();
+  }
+
   Future<void> _reload() async => _external ? _window!.reload() : _web.reload();
   Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(widget.server);
   Future<void> _goBack() async {
@@ -1094,7 +1108,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         if (isDesktop) {
           await _quitDesktop();
         } else {
-          await SystemNavigatorPop.pop();
+          await _quitMobile();
         }
       default:
         await _onTvMenu(choice);
@@ -1369,12 +1383,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 }
 
-/// Leaves the app on Android when the WebView has no history left.
+/// Leaves the app on Android. Flutter's `SystemNavigator.pop` only simulates Back on recent Android
+/// embeddings, and the main screen intercepts Back (it opens the menu), so the native side closes the
+/// task itself; `SystemNavigator.pop` stays as the fallback for older builds of the native code.
 class SystemNavigatorPop {
   static Future<void> pop() async {
-    if (Platform.isAndroid) {
-      await const MethodChannel('flutter/platform').invokeMethod<void>('SystemNavigator.pop');
+    if (!Platform.isAndroid) return;
+    try {
+      final ok = await const MethodChannel('torboxstrm/intent').invokeMethod<bool>('quit');
+      if (ok == true) return;
+    } catch (e) {
+      appLog('quit: native: $e');
     }
+    await const MethodChannel('flutter/platform').invokeMethod<void>('SystemNavigator.pop');
   }
 }
 
