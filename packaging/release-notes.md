@@ -2,6 +2,7 @@
 - **Nhớ tiếng / phụ đề theo bộ:** chọn tay âm thanh hoặc phụ đề (trong file, từ máy chủ, hay tắt) ở một tập thì các tập sau của cùng bộ tự chọn giống vậy, kể cả lần mở sau. Cần máy chủ bản 2.2.13 trở lên.
 - **Ra ngoài dùng 4G:** bấm phát không còn hỏi "phát trên điện thoại hay TV" khi TV ở nhà không cùng mạng — phát luôn trên điện thoại. Về Wi-Fi nhà thì hỏi như cũ.
 - **Android: nút "Thoát app"** trong bảng chọn đóng hẳn app (trước đây bấm không có tác dụng).
+- **Hạ phụ đề xuống viền đen:** ở chế độ "Vừa màn hình", phim có viền đen trên / dưới thì phụ đề hạ được xuống phần viền (tới đáy màn hình), không còn bị kẹt ở mép dưới của hình (điện thoại, máy tính).
 
 **Có gì mới trong 2.2.3**
 - **Windows: toàn màn hình thật** — phim phủ kín màn hình, không còn thanh tiêu đề và thanh tác vụ (trước đây chỉ phóng to cửa sổ). Thoát toàn màn hình trả cửa sổ về như cũ.

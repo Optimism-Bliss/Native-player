@@ -175,6 +175,9 @@ class PlayerHost {
       // wait instead of a stop every second on a link that is barely fast enough.
       await native.setProperty('cache-pause-wait', '3');
       await native.setProperty('demuxer-readahead-secs', '60');
+      // Subtitles may use the black bars mpv draws around the picture (setLetterbox), ASS too.
+      await native.setProperty('sub-use-margins', 'yes');
+      await native.setProperty('sub-ass-force-margins', 'yes');
       // Prefer Vietnamese, then English, for embedded tracks.
       await native.setProperty('slang', PlayerSettings.mpvLangs(PlayerSettings.subLang));
       await native.setProperty('alang', PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true));
@@ -295,6 +298,10 @@ class PlaybackController {
     await SubtitleStyle.current.apply(player);
 
     _subs
+      // picture size known / changed: the bottom of the picture inside mpv's frame moves (letterbox)
+      ..add(player.stream.videoParams.listen((_) {
+        if (_padAspect != null) unawaited(_applySubtitlePosition());
+      }))
       ..add(player.stream.position.listen((p) => _lastPosition = p))
       ..add(
         player.stream.duration.listen((d) {
@@ -851,14 +858,44 @@ class PlaybackController {
     await _applySubtitlePosition();
   }
 
+  /// "Vừa màn hình": mpv's output is widened to the screen's aspect ratio and mpv draws the black bars,
+  /// so subtitles can be moved down into the bars (Flutter's letterbox is outside mpv's frame).
+  double? _padAspect;
+
+  Future<void> setLetterbox(double? screenAspect) async {
+    final a = screenAspect == null || !screenAspect.isFinite || screenAspect <= 0 ? null : (screenAspect * 100).round() / 100;
+    if (a == _padAspect || _disposed) return;
+    _padAspect = a;
+    try {
+      await video?.setPadAspect(a);
+    } catch (e) {
+      appLog('subs: letterbox: $e');
+    }
+    await _applySubtitlePosition();
+  }
+
+  /// Bottom edge of the picture inside mpv's frame, in % of the frame height (100 = no bars below).
+  double get _pictureBottom {
+    final a = _padAspect;
+    final p = player.state.videoParams;
+    final w = (p.rotate == 90 || p.rotate == 270) ? p.dh : p.dw;
+    final h = (p.rotate == 90 || p.rotate == 270) ? p.dw : p.dh;
+    if (a == null || w == null || h == null || w <= 0 || h <= 0) return 100;
+    final video = w / h;
+    if (a >= video - 0.01) return 100; // bars left / right only
+    return 50 + 50 * (a / video);
+  }
+
   Future<void> _applySubtitlePosition() async {
     if (_disposed) return;
     final native = player.platform;
     if (native is! NativePlayer) return;
-    // sub-pos: 100 = bottom edge of the frame. Keep the line inside the
-    // visible part, and above the controls while they are shown.
+    // sub-pos: 100 = bottom edge of mpv's frame. By default the line sits at the bottom of the picture
+    // (above the controls while they are shown); moving it down goes into the black bar below the
+    // picture ("Vừa màn hình") down to the bottom of the screen.
     final visibleBottom = 100 * (1 - _hiddenBottom) - (_hiddenBottom > 0 ? 3 : 0);
-    final pos = ((_subtitlesRaised ? visibleBottom - 22 : visibleBottom) - subOffset.value).clamp(0, 100).round();
+    final base = _pictureBottom < visibleBottom ? _pictureBottom : visibleBottom;
+    final pos = ((_subtitlesRaised ? base - 22 : base) - subOffset.value).clamp(0, 100).round();
     await native.setProperty('sub-pos', '$pos');
     // Second (bilingual) line sits just above the main one.
     try {
@@ -871,7 +908,8 @@ class PlaybackController {
   static final ValueNotifier<int> subOffset = ValueNotifier(0);
 
   Future<void> moveSubtitles(int delta) async {
-    subOffset.value = (subOffset.value + delta).clamp(-10, 80);
+    // xuống: tới đáy màn hình (qua viền đen dưới hình khi "Vừa màn hình"); lên: tới gần đỉnh
+    subOffset.value = (subOffset.value + delta).clamp(-60, 80);
     await _applySubtitlePosition();
     _say('Vị trí phụ đề: ${subOffset.value >= 0 ? '+' : ''}${subOffset.value}');
   }

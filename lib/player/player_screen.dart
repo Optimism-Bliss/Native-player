@@ -795,15 +795,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (_media3)
             const SizedBox.shrink()
           else if (_videoVisible)
-            _freeform(
-              Video(
-                controller: c.video!,
-                controls: NoVideoControls,
-                fill: Colors.black,
-                fit: _fit.boxFit,
-                // libass renders every subtitle format inside mpv (styled ASS included).
-                subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
-              ),
+            LayoutBuilder(
+              builder: (context, box) {
+                // "Vừa màn hình": mpv draws the black bars itself (output widened to the screen's shape),
+                // so subtitles can be moved down below the picture. Other modes: output = picture.
+                final aspect = box.maxHeight > 0 ? box.maxWidth / box.maxHeight : null;
+                final pad = _fit == VideoFit.contain ? aspect : null;
+                WidgetsBinding.instance.addPostFrameCallback((_) => c.setLetterbox(pad));
+                return _freeform(
+                  Video(
+                    controller: c.video!,
+                    controls: NoVideoControls,
+                    fill: Colors.black,
+                    fit: _fit.boxFit,
+                    // libass renders every subtitle format inside mpv (styled ASS included).
+                    subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
+                  ),
+                );
+              },
             )
           else
             const ColoredBox(color: Colors.black),

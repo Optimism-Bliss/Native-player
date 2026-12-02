@@ -51,6 +51,25 @@ abstract class PlatformVideoController {
     int? height,
   });
 
+  /// TorBox STRM: widen the video output to this aspect ratio (width / height) with black bars drawn
+  /// by mpv itself, so subtitles can sit in the bars (letterboxed films). `null`: output = video size.
+  double? padAspect;
+
+  /// Sets [padAspect] and resizes the output. Default: not supported (no-op).
+  Future<void> setPadAspect(double? aspect) async {
+    padAspect = aspect;
+  }
+
+  /// Output size for a video of [w] × [h] padded to [aspect] (never smaller than the video).
+  static (int, int) paddedSize(int w, int h, double? aspect) {
+    if (aspect == null || !aspect.isFinite || aspect <= 0 || w <= 0 || h <= 0) return (w, h);
+    final video = w / h;
+    if ((video - aspect).abs() < 0.01) return (w, h);
+    // even sizes: some GPU drivers dislike odd surface sizes
+    if (aspect > video) return (((h * aspect).round() + 1) & ~1, h);
+    return (w, ((w / aspect).round() + 1) & ~1);
+  }
+
   /// A [Future] that completes when the first video frame has been rendered.
   Future<void> get waitUntilFirstFrameRendered =>
       waitUntilFirstFrameRenderedCompleter.future;

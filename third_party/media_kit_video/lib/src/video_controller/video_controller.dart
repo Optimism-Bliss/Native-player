@@ -156,6 +156,12 @@ class VideoController {
     );
   }
 
+  /// TorBox STRM: see [PlatformVideoController.setPadAspect].
+  Future<void> setPadAspect(double? aspect) async {
+    final instance = await platform.future;
+    return instance.setPadAspect(aspect);
+  }
+
   /// A [Future] that completes when the first video frame has been rendered.
   Future<void> get waitUntilFirstFrameRendered async {
     final instance = await platform.future;

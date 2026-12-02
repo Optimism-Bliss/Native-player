@@ -97,36 +97,46 @@ class AndroidVideoController extends PlatformVideoController {
           height = event.dw ?? 0;
         }
 
-        final isZero = width == 0 || height == 0;
-        final isSame = width == rect.value?.width.toInt() &&
-            height == rect.value?.height.toInt();
-        if (isZero || isSame) {
+        if (width == 0 || height == 0) {
           return;
         }
-
-        final handle = await player.handle;
-
-        await _channel.invokeMethod(
-          'VideoOutputManager.SetSurfaceSize',
-          {
-            'handle': handle.toString(),
-            'width': width.toString(),
-            'height': height.toString(),
-          },
-        );
-
-        rect.value = Rect.fromLTWH(
-          0.0,
-          0.0,
-          width.toDouble(),
-          height.toDouble(),
-        );
+        _videoWidth = width;
+        _videoHeight = height;
+        await _applySurfaceSize();
 
         if (!waitUntilFirstFrameRenderedCompleter.isCompleted) {
           waitUntilFirstFrameRenderedCompleter.complete();
         }
       }),
     );
+  }
+
+  int _videoWidth = 0;
+  int _videoHeight = 0;
+
+  /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars).
+  Future<void> _applySurfaceSize() async {
+    if (_videoWidth == 0 || _videoHeight == 0) return;
+    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect);
+    final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
+    if (isSame) return;
+    final handle = await player.handle;
+    await _channel.invokeMethod(
+      'VideoOutputManager.SetSurfaceSize',
+      {
+        'handle': handle.toString(),
+        'width': width.toString(),
+        'height': height.toString(),
+      },
+    );
+    rect.value = Rect.fromLTWH(0.0, 0.0, width.toDouble(), height.toDouble());
+  }
+
+  @override
+  Future<void> setPadAspect(double? aspect) async {
+    if (aspect == padAspect) return;
+    padAspect = aspect;
+    await lock.synchronized(_applySurfaceSize);
   }
 
   /// {@macro android_video_controller}
