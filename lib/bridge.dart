@@ -33,13 +33,16 @@ class QueueItem {
 }
 
 class PlayRequest {
-  const PlayRequest({required this.queue, required this.index, required this.start, this.logo});
+  const PlayRequest({required this.queue, required this.index, required this.start, this.logo, this.group});
   final List<QueueItem> queue;
   final int index;
   final Duration start;
 
   /// Title logo (TMDB image) shown in the player's top bar.
   final Uri? logo;
+
+  /// Show this queue belongs to (the page's group key), for per-show audio / subtitle memory.
+  final String? group;
 
   /// Parses and validates a `play` message. Throws [FormatException] with a
   /// user-facing (Vietnamese) reason when the message must be rejected.
@@ -66,6 +69,7 @@ class PlayRequest {
       index: index,
       start: Duration(milliseconds: (seconds * 1000).round()),
       logo: logo != null && logo.scheme == 'https' ? logo : null,
+      group: raw['group'] is String && (raw['group'] as String).isNotEmpty && (raw['group'] as String).length <= 300 ? raw['group'] as String : null,
     );
   }
 

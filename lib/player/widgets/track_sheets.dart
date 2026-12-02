@@ -39,7 +39,8 @@ String shortTrackLabel(String? language, String fallback) {
   return name.isNotEmpty ? name : fallback;
 }
 
-Future<void> showAudioSheet(BuildContext context, Player player, ValueListenable<ActiveTracks> active) {
+Future<void> showAudioSheet(BuildContext context, Player player, ValueListenable<ActiveTracks> active,
+    {void Function(AudioTrack)? onPick}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -60,6 +61,7 @@ Future<void> showAudioSheet(BuildContext context, Player player, ValueListenable
                 badge: t.isDefault == true ? 'Mặc định' : null,
                 onTap: () {
                   player.setAudioTrack(t);
+                  onPick?.call(t);
                   Navigator.pop(context);
                 },
               ),
@@ -237,6 +239,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                 Navigator.pop(context);
                 player.setSubtitleTrack(SubtitleTrack.no());
                 c.clearServerSubtitle(off: true);
+                c.rememberSubtitleOff();
               },
             ),
             if (_filter == _all || _filter == _file)
@@ -247,6 +250,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                   badge: t.uri ? 'Link' : 'Trong file',
                   onTap: () async {
                     Navigator.pop(context);
+                    c.rememberEmbeddedSubtitle(t);
                     await player.setSubtitleTrack(t);
                     await c.clearServerSubtitle(off: false);
                     // mpv only shows embedded events demuxed after the switch;
@@ -268,7 +272,12 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                       ? () {}
                       : () {
                           Navigator.pop(context);
-                          s.id.startsWith('local:') ? c.selectLocalSubtitle(s) : c.selectServerSubtitle(s);
+                          if (s.id.startsWith('local:')) {
+                            c.selectLocalSubtitle(s);
+                          } else {
+                            c.rememberServerSubtitle(s);
+                            c.selectServerSubtitle(s);
+                          }
                         },
                 ),
             const Divider(height: 12),

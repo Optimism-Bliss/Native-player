@@ -1086,7 +1086,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                       IconButton(
                         tooltip: 'Âm thanh',
-                        onPressed: () => showAudioSheet(context, c.player, c.active),
+                        onPressed: () => showAudioSheet(context, c.player, c.active, onPick: c.rememberAudio),
                         icon: const Icon(IconsaxPlusLinear.audio_square),
                       ),
                     ],
@@ -1215,7 +1215,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             label = t == null ? 'Tắt' : shortTrackLabel(t.language, t.title ?? 'Phụ đề ${t.id}');
           }
           return ElevatedButton.icon(
-            onPressed: () => audio ? showAudioSheet(context, c.player, c.active) : showSubtitleSheet(context, c),
+            onPressed: () => audio ? showAudioSheet(context, c.player, c.active, onPick: c.rememberAudio) : showSubtitleSheet(context, c),
             icon: Icon(audio ? IconsaxPlusLinear.audio_square : IconsaxPlusLinear.subtitle),
             label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
           );

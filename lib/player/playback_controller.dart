@@ -12,6 +12,7 @@ import '../util/tv_mode.dart';
 import 'media3_player.dart';
 import 'subtitle_style.dart';
 import 'player_settings.dart';
+import 'series_tracks.dart';
 import 'subtitle_fonts.dart';
 import 'tv_playback_prefs.dart';
 import '../util/log.dart';
@@ -266,7 +267,13 @@ class PlaybackController {
   bool get hasNext => index.value + 1 < request.queue.length;
   bool get hasPrevious => index.value > 0;
 
+  /// Audio / subtitle chosen by hand earlier in this show (series_tracks.dart).
+  SeriesTrackChoice? _series;
+  bool _seriesSubDone = false;
+  String get _group => request.group ?? '';
+
   Future<void> init() async {
+    _series = await SeriesTrackChoice.load(_group);
     _host = await PlayerHost.get();
     final native = player.platform;
     if (native is NativePlayer) {
@@ -418,7 +425,9 @@ class PlaybackController {
     _fileLoaded = Completer<bool>();
     appLog('play: open "${item.title}"${start > Duration.zero ? ' at ${start.inSeconds}s' : ''}');
     final url = _urlOverride[item.key] ?? item.url;
+    _seriesSubDone = false;
     await player.open(Media(url.toString(), start: start > Duration.zero ? start : null));
+    unawaited(_applySeries(generation));
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
@@ -585,7 +594,13 @@ class PlaybackController {
       serverSubtitles.value = message.list;
       if (message.languages.isNotEmpty) subtitleLanguages = message.languages;
       final prefer = message.byId(message.preferId);
-      if (message.autoId == null && prefer != null) _maybeUsePreferred(prefer);
+      if (message.autoId == null) {
+        // lựa chọn đã nhớ cho bộ này thắng gợi ý tự động của trang
+        final mode = _series?.sub;
+        if (mode == 'server' && _pickSeriesServer(message.list)) return;
+        if (mode == 'off' || mode == 'embedded') return;
+        if (prefer != null) _maybeUsePreferred(prefer);
+      }
     } else if (message is Alternatives) {
       if (message.key != current.key) return;
       alternativesLoading.value = false;
@@ -610,6 +625,84 @@ class PlaybackController {
       if (message.key != current.key) return;
       _loadServerSubtitle(message);
     }
+  }
+
+  // ---------------- per-show audio / subtitle memory ----------------
+
+  List<SubtitleTrack> get _embeddedSubs =>
+      player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no' && !isServerTrack(t.id)).toList();
+
+  /// Viewer picked an audio track in the sheet: remember it for this show.
+  void rememberAudio(AudioTrack t) {
+    final all = SeriesTrackChoice.realAudio(player.state.tracks);
+    _saveSeries((_series ?? const SeriesTrackChoice()).copyWith(
+      audio: true, audioLang: t.language, audioTitle: t.title, audioIndex: all.indexWhere((a) => a.id == t.id).clamp(0, 99)));
+  }
+
+  void rememberSubtitleOff() => _saveSeries((_series ?? const SeriesTrackChoice()).copyWith(subtitle: true, sub: 'off'));
+
+  void rememberEmbeddedSubtitle(SubtitleTrack t) {
+    final list = _embeddedSubs;
+    _saveSeries((_series ?? const SeriesTrackChoice()).copyWith(
+      subtitle: true, sub: 'embedded', subLang: t.language, subTitle: t.title, subIndex: list.indexWhere((x) => x.id == t.id).clamp(0, 99)));
+  }
+
+  void rememberServerSubtitle(ServerSubtitle s) => _saveSeries(
+      (_series ?? const SeriesTrackChoice()).copyWith(subtitle: true, sub: 'server', subLang: s.language, serverLabel: s.label));
+
+  void _saveSeries(SeriesTrackChoice c) {
+    if (_group.isEmpty) return;
+    _series = c;
+    unawaited(SeriesTrackChoice.save(_group, c));
+  }
+
+  /// After the file is loaded: the audio / embedded subtitle remembered for this show.
+  Future<void> _applySeries(int generation) async {
+    final s = _series;
+    if (s == null) return;
+    try {
+      if (!await _fileLoaded.future.timeout(const Duration(seconds: 45))) return;
+    } on TimeoutException {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (_disposed || generation != _openGeneration) return;
+    if (s.hasAudio) {
+      final a = SeriesTrackChoice.pick(SeriesTrackChoice.realAudio(player.state.tracks), (t) => t.language, (t) => t.title,
+          s.audioLang, s.audioTitle, s.audioIndex);
+      if (a != null && a.id != _host.active.value.audio) {
+        appLog('series: âm thanh theo bộ → ${a.language ?? ''} ${a.title ?? ''}');
+        await player.setAudioTrack(a);
+      }
+    }
+    switch (s.sub) {
+      case 'off':
+        _seriesSubDone = true;
+        await player.setSubtitleTrack(SubtitleTrack.no());
+      case 'embedded':
+        final t = SeriesTrackChoice.pick(_embeddedSubs, (t) => t.language, (t) => t.title, s.subLang, s.subTitle, s.subIndex);
+        if (t != null) {
+          _seriesSubDone = true;
+          appLog('series: phụ đề theo bộ → ${t.language ?? ''} ${t.title ?? ''}');
+          await player.setSubtitleTrack(t);
+        }
+      case 'server':
+        _pickSeriesServer(serverSubtitles.value);
+    }
+  }
+
+  /// Server subtitle like the one chosen earlier in this show (same label, else same language).
+  bool _pickSeriesServer(List<ServerSubtitle> list) {
+    final s = _series;
+    if (_seriesSubDone || s == null || s.sub != 'server' || list.isEmpty) return false;
+    final usable = list.where((x) => !x.blocked).toList();
+    final pick = usable.where((x) => x.label == s.serverLabel).firstOrNull ??
+        usable.where((x) => SeriesTrackChoice.sameLang(x.language, s.subLang)).firstOrNull;
+    if (pick == null) return false;
+    _seriesSubDone = true;
+    appLog('series: phụ đề máy chủ theo bộ → ${pick.label}');
+    unawaited(selectServerSubtitle(pick));
+    return true;
   }
 
   /// Turns on the suggested addon subtitle unless mpv already picked an
