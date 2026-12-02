@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -91,6 +93,36 @@ class PairedTv {
     final host = j['host'], port = j['port'], token = j['token'], name = j['name'];
     if (host is! String || port is! int || token is! String || !isLanHost(host)) return null;
     return PairedTv(host: host, port: port, token: token, name: name is String ? name : 'TV');
+  }
+
+  /// The TV answers on the local network right now. Off the home Wi-Fi (mobile data, another network)
+  /// the phone has no address in the TV's subnet: answered at once, without waiting for a timeout.
+  Future<bool> reachable({Duration timeout = const Duration(milliseconds: 700)}) async {
+    if (!await sameSubnet(host)) return false;
+    try {
+      final s = await Socket.connect(host, port, timeout: timeout);
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// One of this device's IPv4 addresses shares the /24 of [host] (home LANs are /24 almost always).
+  /// Hosts that are not IPv4 literals are not judged here (true: let the connection attempt decide).
+  static Future<bool> sameSubnet(String host) async {
+    final target = InternetAddress.tryParse(host);
+    if (target == null || target.type != InternetAddressType.IPv4) return true;
+    final t = target.rawAddress;
+    try {
+      final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: false);
+      return ifaces.any((i) => i.addresses.any((a) {
+            final r = a.rawAddress;
+            return r[0] == t[0] && r[1] == t[1] && r[2] == t[2];
+          }));
+    } catch (_) {
+      return true;
+    }
   }
 
   static const _key = 'paired_tv';

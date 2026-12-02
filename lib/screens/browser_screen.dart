@@ -264,6 +264,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  /// Đã ghép TV: hỏi phát ở đâu — nhưng chỉ khi TV đang cùng mạng. 4G / mạng khác: phát luôn trên máy này.
+  Future<void> _routePlay(PlayRequest request, Object raw) async {
+    final paired = _canCast ? _tv : null;
+    if (paired != null && await paired.reachable()) {
+      await _chooseTarget(request, raw);
+      return;
+    }
+    if (paired != null) appLog('tv: ${paired.name} (${paired.host}) không cùng mạng — phát trên máy này');
+    if (!_playerOpen) await _openPlayer(request);
+  }
+
   Future<void> _chooseTarget(PlayRequest request, Object raw) => _overPage(() => _chooseTargetNow(request, raw));
 
   Future<void> _chooseTargetNow(PlayRequest request, Object raw) async {
@@ -758,11 +769,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         if (_external) unawaited(_raisePlayerWindow());
         return {'ok': false, 'error': 'Trình phát đang mở'};
       }
-      if (_canCast && _tv != null) {
-        _chooseTarget(request, raw!);
-      } else {
-        _openPlayer(request);
-      }
+      unawaited(_routePlay(request, raw!));
       return {'ok': true};
     } on FormatException catch (e) {
       return {'ok': false, 'error': e.message};
