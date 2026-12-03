@@ -13,6 +13,7 @@ import 'media3_player.dart';
 import 'subtitle_style.dart';
 import 'player_settings.dart';
 import 'series_tracks.dart';
+import 'watch_sync.dart';
 import 'subtitle_fonts.dart';
 import 'tv_playback_prefs.dart';
 import '../util/log.dart';
@@ -255,6 +256,16 @@ class PlaybackController {
   final ValueNotifier<bool> recovering = ValueNotifier(false);
 
   final List<StreamSubscription<Object?>> _subs = [];
+
+  /// Reports the real player state straight to the server (page sent `watch`); null on old pages.
+  late final WatchSync? _sync = request.watch == null
+      ? null
+      : WatchSync(request.watch!, client: watchClient(tv: isTvDevice), title: request.title, poster: request.poster);
+  String? _syncKey;
+  Timer? _seekReport;
+
+  /// Whether this player reports progress itself (the page then only updates its view).
+  bool get syncsDirectly => _sync != null;
   Timer? _progressTimer;
   Timer? _stallTimer;
   Duration _lastPosition = Duration.zero;
@@ -302,12 +313,23 @@ class PlaybackController {
       ..add(player.stream.videoParams.listen((_) {
         if (_padAspect != null) unawaited(_applySubtitlePosition());
       }))
-      ..add(player.stream.position.listen((p) => _lastPosition = p))
+      ..add(
+        player.stream.position.listen((p) {
+          // a jump (seek / chapter): report once it settles, not on every step
+          final jump = (p - _lastPosition).inMilliseconds.abs() > 4000;
+          _lastPosition = p;
+          if (jump && _lastDuration > Duration.zero) {
+            _seekReport?.cancel();
+            _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
+          }
+        }),
+      )
       ..add(
         player.stream.duration.listen((d) {
           if (d > Duration.zero) _lastDuration = d;
           if (d > Duration.zero && !_loadedLogged) {
             _loadedLogged = true;
+            _scaleResume(d);
             appLog('play: file opened after $_t');
             if (!_fileLoaded.isCompleted) _fileLoaded.complete(true);
             unawaited(_readChapters());
@@ -316,7 +338,8 @@ class PlaybackController {
       )
       ..add(
         player.stream.playing.listen((playing) {
-          if (!playing) reportProgress();
+          _sync?.setPlaying(playing && !player.state.buffering);
+          if (!playing) reportProgress(force: true);
         }),
       )
       ..add(player.stream.duration.listen(_checkPlaceholder))
@@ -329,9 +352,11 @@ class PlaybackController {
       );
     final link = page;
     if (link != null) _subs.add(link.incoming.listen(_onPageMessage));
-    _progressTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    // nhịp đồng bộ khi đang phát (máy chủ chịu tải nhẹ: ~3 request / phút / người xem)
+    _progressTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (player.state.playing) reportProgress();
     });
+    unawaited(WatchSync.flush());
 
     index.value = request.index;
     _initialized = true;
@@ -401,6 +426,11 @@ class PlaybackController {
     error.value = null;
     _lastPosition = start;
     _lastDuration = Duration.zero;
+    // một phiên phát cho mỗi file (mở lại sau lỗi vẫn là phiên cũ)
+    if (_syncKey != item.key) {
+      _syncKey = item.key;
+      _sync?.begin(item.key);
+    }
     // The server answers `/s/<key>` with a fresh 302 to the TorBox CDN, so
     // reopening this URL is also how an expired CDN link is renewed.
     // Opening (or reopening after an error) drops every external subtitle
@@ -499,6 +529,8 @@ class PlaybackController {
   }
 
   void _onBuffering(bool buffering) {
+    // thời gian xem thực không tính lúc chờ dữ liệu
+    _sync?.setPlaying(!buffering && player.state.playing);
     _stallTimer?.cancel();
     if (!buffering && !_playingLogged && player.state.duration > Duration.zero) {
       _playingLogged = true;
@@ -578,13 +610,13 @@ class PlaybackController {
   }
 
   void _onCompleted() {
-    reportProgress(force: true);
+    reportProgress(force: true, state: 'ended');
     if (hasNext && PlayerSettings.autoNext) next();
   }
 
   Future<void> playAt(int i) async {
     if (i < 0 || i >= request.queue.length || i == index.value) return;
-    reportProgress(force: true);
+    reportProgress(force: true, state: 'stopped');
     _retries = 0;
     index.value = i;
     await _open();
@@ -978,13 +1010,37 @@ class PlaybackController {
     await player.seek(target);
   }
 
-  /// Sends the position to the web page, which stores it via `/api/progress`.
-  void reportProgress({bool force = false}) {
+  /// Saves the position: straight to the server (`/api/watch/report`, also from the TV) when the page gave a
+  /// token, and to the page (its view; old pages store it themselves via `/api/progress`).
+  void reportProgress({bool force = false, String? state}) {
     final pos = _lastPosition;
     final dur = _lastDuration;
     if (pos < const Duration(seconds: 5) && !force) return;
-    if (pos <= Duration.zero) return;
-    onProgress(current.key, pos, dur);
+    if (pos <= Duration.zero && state != 'ended') return;
+    final item = current;
+    onProgress(item.key, pos, dur);
+    final sync = _sync;
+    if (sync != null) {
+      final st = state ?? (player.state.playing ? 'playing' : 'paused');
+      final addon = item.url.path.startsWith('/x/');
+      unawaited(
+        sync.report(key: item.key, mid: item.mid, spec: item.spec, pos: pos, dur: dur, state: st, source: addon ? 'addon' : 'torbox'),
+      );
+    }
+  }
+
+  bool _scaled = false;
+
+  /// First file of the request resumed at a position saved on another source of different length: keep the
+  /// same point of the film (see [scaleResume]).
+  void _scaleResume(Duration d) {
+    if (_scaled || index.value != request.index || request.start <= Duration.zero || request.startDur <= Duration.zero) return;
+    _scaled = true;
+    final target = scaleResume(request.start, request.startDur, d);
+    if ((target - request.start).inMilliseconds.abs() > 3000) {
+      appLog('resume: source length ${d.inSeconds}s vs ${request.startDur.inSeconds}s -> ${target.inSeconds}s');
+      unawaited(player.seek(target));
+    }
   }
 
   bool _frameRateChanged = false;
@@ -1023,7 +1079,8 @@ class PlaybackController {
       final n = player.platform;
       if (hz != null && n is NativePlayer) await n.setProperty('display-fps-override', hz.toStringAsFixed(3));
     }
-    reportProgress(force: true);
+    reportProgress(force: true, state: 'stopped');
+    _seekReport?.cancel();
     _disposed = true;
     _progressTimer?.cancel();
     _stallTimer?.cancel();
