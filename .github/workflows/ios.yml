@@ -1,0 +1,82 @@
+name: iOS
+
+# IPA cho iPhone / iPad, tách khỏi Build: Apple chỉ cho dựng app iOS trên macOS, máy Mac của GitHub có lúc phải chờ
+# lâu hoặc hết chỗ — các nền tảng khác không phải đợi. Xong thì gắn IPA vào CÙNG bản phát hành của tag.
+#   tự chạy khi đẩy tag v* / dev-*; chạy lại tay: gh workflow run ios.yml -R Optimism-Bliss/Native-player -f tag=v2.4.2
+on:
+  push:
+    tags: ['v*', 'dev-*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag cần dựng IPA (vd v2.4.2)'
+        required: true
+      runner:
+        description: 'Máy Mac (macos-15 = Apple Silicon; macos-15-intel khi máy arm hết chỗ)'
+        default: macos-15
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: ios-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  # Unsigned IPA (no Apple account): users sign it while installing (TrollStore, AltStore, SideStore, eSign…).
+  ios:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter config --no-analytics
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          (cd dist && zip -qry TorBox-STRM-ios.ipa Payload && rm -rf Payload)
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TorBox-STRM-ios
+          path: dist/*.ipa
+          if-no-files-found: error
+
+  release:
+    needs: ios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TorBox-STRM-ios
+          path: release-assets
+      - name: Attach the IPA to the tag's release (wait for Build to create it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 80); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            echo "chưa có bản phát hành $TAG — chờ Build tạo ($i)"; sleep 60
+          done
+          gh release view "$TAG" >/dev/null
+          cd release-assets
+          sha256sum TorBox-STRM-ios.ipa > TorBox-STRM-ios.ipa.sha256
+          gh release upload "$TAG" TorBox-STRM-ios.ipa TorBox-STRM-ios.ipa.sha256 --clobber
