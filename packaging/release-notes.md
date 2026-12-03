@@ -1,3 +1,10 @@
+**Có gì mới trong 2.4.0**
+- **Xem tiếp đồng bộ mọi thiết bị:** trình phát (điện thoại, Android TV, Windows, Linux, iOS) tự gửi vị trí đang xem thẳng về máy chủ — xem dở trên điện thoại, mở TV hay máy tính là tiếp tục đúng chỗ. Phát trên TV cũng lưu được dù điện thoại đã tắt màn hình.
+- **Đổi bản / đổi nguồn không mất tiến độ:** tiến độ lưu theo phim / tập, không theo file. Bản khác thời lượng (cắt mở đầu, PAL…) thì tiếp tục theo tỉ lệ cho khớp.
+- **Mất mạng vẫn không mất vị trí:** lưu tạm trên máy, có mạng lại thì gửi bù.
+- **Đã xem / chưa xem:** xem quá 90 % tự đánh dấu đã xem; phim xem từ AIOStreams (chưa có trong kho) cũng lưu được.
+- Cần máy chủ bản 2.3.0 trở lên (bản máy chủ cũ vẫn dùng được, tiến độ lưu qua trang như trước).
+
 **Có gì mới trong 2.3.1**
 - **Nhớ tiếng / phụ đề theo bộ:** chọn tay âm thanh hoặc phụ đề (trong file, từ máy chủ, hay tắt) ở một tập thì các tập sau của cùng bộ tự chọn giống vậy, kể cả lần mở sau. Cần máy chủ bản 2.2.13 trở lên.
 - **Ra ngoài dùng 4G:** bấm phát không còn hỏi "phát trên điện thoại hay TV" khi TV ở nhà không cùng mạng — phát luôn trên điện thoại. Về Wi-Fi nhà thì hỏi như cũ.

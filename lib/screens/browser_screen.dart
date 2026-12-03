@@ -804,14 +804,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  /// Player reports to the server itself (page gave a token): the page only updates its view.
+  bool _playerSyncs = false;
+
   void _sendProgress(String key, Duration pos, Duration dur) => _sendEvent({
     'type': 'progress',
     'key': key,
     'pos': pos.inMilliseconds / 1000,
     'dur': dur.inMilliseconds / 1000,
+    'synced': _playerSyncs,
   });
 
-  Future<void> _openPlayer(PlayRequest request) => _openPlayerPage(
+  Future<void> _openPlayer(PlayRequest request) {
+    _playerSyncs = request.watch != null;
+    return _openPlayerPage(
     () => PlayerScreen(
       request: request,
       page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
@@ -819,9 +825,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
     ),
   );
+  }
 
   /// Windows, xem nhiều ô (thử nghiệm): 2–4 video cùng lúc.
-  Future<void> _openMultiView(MultiPlayRequest request) => _openPlayerPage(
+  Future<void> _openMultiView(MultiPlayRequest request) {
+    _playerSyncs = false;
+    return _openPlayerPage(
     () => MultiViewScreen(
       items: request.items,
       page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
@@ -829,6 +838,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
     ),
   );
+  }
 
   Future<void> _openPlayerPage(Widget Function() page) async {
     _playerOpen = true;

@@ -102,11 +102,13 @@ class _TvHomeState extends State<TvHome> {
             request: request,
             remote: _rx.remote,
             page: PageLink(incoming: _rx.pageIn.stream, send: _rx.toPage),
+            // TV gửi thẳng về máy chủ khi có token (không phụ thuộc trang trên điện thoại); trang chỉ cập nhật giao diện
             onProgress: (key, pos, dur) => _rx.toPage({
               'type': 'progress',
               'key': key,
               'pos': pos.inMilliseconds / 1000,
               'dur': dur.inMilliseconds / 1000,
+              'synced': request.watch != null,
             }),
             onClosed: (key) {
               _rx.toPage({'type': 'closed', 'key': key});

@@ -8,6 +8,8 @@
 //
 // Messages back to the page go through `window.TorBoxStrmBridge.event(...)`.
 
+import 'player/watch_sync.dart';
+
 const bridgeHandlerName = 'torboxStrm';
 const bridgeVersion = 1;
 
@@ -25,15 +27,31 @@ class SubtitleRef {
 }
 
 class QueueItem {
-  const QueueItem({required this.key, required this.url, required this.title, this.subtitle});
+  const QueueItem({required this.key, required this.url, required this.title, this.subtitle, this.mid, this.spec});
   final String key;
   final Uri url;
   final String title;
   final SubtitleRef? subtitle;
+
+  /// Server's normalised media id (film / episode), independent of file, torrent or provider.
+  final String? mid;
+
+  /// Catalog / AIOStreams film or episode (`movie:<id>`, `tv:<id>:<s>:<e>`) for sources not in the library.
+  final String? spec;
 }
 
 class PlayRequest {
-  const PlayRequest({required this.queue, required this.index, required this.start, this.logo, this.group});
+  const PlayRequest({
+    required this.queue,
+    required this.index,
+    required this.start,
+    this.logo,
+    this.group,
+    this.watch,
+    this.startDur = Duration.zero,
+    this.title,
+    this.poster,
+  });
   final List<QueueItem> queue;
   final int index;
   final Duration start;
@@ -43,6 +61,16 @@ class PlayRequest {
 
   /// Show this queue belongs to (the page's group key), for per-show audio / subtitle memory.
   final String? group;
+
+  /// Where the player reports progress itself (server API + token); null = old page, the page reports.
+  final WatchTarget? watch;
+
+  /// Length of the source the resume position [start] was saved on (another source may differ).
+  final Duration startDur;
+
+  /// Film / show name and poster path (to show the item in Continue Watching when it is not in the library).
+  final String? title;
+  final String? poster;
 
   /// Parses and validates a `play` message. Throws [FormatException] with a
   /// user-facing (Vietnamese) reason when the message must be rejected.
@@ -64,12 +92,19 @@ class PlayRequest {
     final start = raw['start'];
     final seconds = start is num && start.isFinite && start > 0 ? start.toDouble() : 0.0;
     final logo = _httpUrl(raw['logo'], server);
+    final sd = raw['startDur'];
+    final meta = raw['meta'] is Map ? raw['meta'] as Map : const {};
+    String? text(Object? v, int max) => v is String && v.trim().isNotEmpty ? _clip(v.trim(), max) : null;
     return PlayRequest(
       queue: queue,
       index: index,
       start: Duration(milliseconds: (seconds * 1000).round()),
       logo: logo != null && logo.scheme == 'https' ? logo : null,
       group: raw['group'] is String && (raw['group'] as String).isNotEmpty && (raw['group'] as String).length <= 300 ? raw['group'] as String : null,
+      watch: WatchTarget.parse(raw['watch'], server),
+      startDur: sd is num && sd.isFinite && sd > 0 ? Duration(milliseconds: (sd * 1000).round()) : Duration.zero,
+      title: text(meta['title'], 200),
+      poster: text(meta['poster'], 300),
     );
   }
 
@@ -100,11 +135,15 @@ class PlayRequest {
         );
       }
     }
+    final mid = raw['mid'];
+    final spec = raw['spec'];
     return QueueItem(
       key: key,
       url: url,
       title: title is String && title.trim().isNotEmpty ? _clip(title.trim(), 200) : 'TorBox STRM',
       subtitle: subtitle,
+      mid: mid is String && mid.isNotEmpty && mid.length <= 300 ? mid : null,
+      spec: spec is String && RegExp(r'^(movie:\d+|tv:\d+:\d+:\d+)$').hasMatch(spec) ? spec : null,
     );
   }
 
