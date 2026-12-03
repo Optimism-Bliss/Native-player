@@ -1,4 +1,4 @@
-**Có gì mới trong 2.4.0**
+**Có gì mới trong 2.4.2**
 - **Xem tiếp đồng bộ mọi thiết bị:** trình phát (điện thoại, Android TV, Windows, Linux, iOS) tự gửi vị trí đang xem thẳng về máy chủ — xem dở trên điện thoại, mở TV hay máy tính là tiếp tục đúng chỗ. Phát trên TV cũng lưu được dù điện thoại đã tắt màn hình.
 - **Đổi bản / đổi nguồn không mất tiến độ:** tiến độ lưu theo phim / tập, không theo file. Bản khác thời lượng (cắt mở đầu, PAL…) thì tiếp tục theo tỉ lệ cho khớp.
 - **Mất mạng vẫn không mất vị trí:** lưu tạm trên máy, có mạng lại thì gửi bù.
