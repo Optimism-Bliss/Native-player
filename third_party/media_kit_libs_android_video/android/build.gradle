@@ -58,10 +58,10 @@ task downloadDependencies(type: Exec) {
 
         // Download all *.jar dependencies & verify their MD5 checksums.
         def filesToDownload = [
-            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-arm64-v8a.jar", "md5": "c2c317d252c255b67d9a094f087242d6", "destination": file("$buildDir/gpunext-1/full-arm64-v8a.jar")],
-            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-armeabi-v7a.jar", "md5": "28700e56672ccfed4ee469766488ac2a", "destination": file("$buildDir/gpunext-1/full-armeabi-v7a.jar")],
-            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-x86_64.jar", "md5": "723d5765f35485913a202c57bffe7aec", "destination": file("$buildDir/gpunext-1/full-x86_64.jar")],
-            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-x86.jar", "md5": "298c07f4e921cd34f1337cf7df46a28e", "destination": file("$buildDir/gpunext-1/full-x86.jar")]
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-2/full-arm64-v8a.jar", "md5": "38baad729ae35a8712c8a7b07de4e895", "destination": file("$buildDir/gpunext-2/full-arm64-v8a.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-2/full-armeabi-v7a.jar", "md5": "474eec20894bc8eb239337dd5b15d3a0", "destination": file("$buildDir/gpunext-2/full-armeabi-v7a.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-2/full-x86_64.jar", "md5": "9123ced9d50b3427c2e7b01110067668", "destination": file("$buildDir/gpunext-2/full-x86_64.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-2/full-x86.jar", "md5": "39e8af0145be2f3c5aa9e4bf139920dc", "destination": file("$buildDir/gpunext-2/full-x86.jar")]
         ]
 
         filesToDownload.each { fileInfo ->
