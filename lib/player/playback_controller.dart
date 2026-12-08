@@ -16,6 +16,7 @@ import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'media3_player.dart';
 import 'subtitle_style.dart';
+import 'tls_ca.dart';
 import 'player_settings.dart';
 import 'series_tracks.dart';
 import 'watch_sync.dart';
@@ -159,6 +160,18 @@ class PlayerHost {
     });
     final native = player.platform;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
+    if (native is NativePlayer && Platform.isAndroid) {
+      // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give mbedtls a CA bundle. Without one every
+      // https link fails, so fall back to no verification (the behaviour of the older libmpv) rather than no playback.
+      final ca = await TlsCa.prepare();
+      if (ca != null) {
+        await native.setProperty('tls-ca-file', ca);
+        await native.setProperty('tls-verify', 'yes');
+      } else {
+        await native.setProperty('tls-verify', 'no');
+      }
+      appLog('player: tls ${ca != null ? 'verify (cacert.pem)' : 'không kiểm chứng chỉ'}');
+    }
     if (native is NativePlayer) {
       // mpv's disk cache ("Failed to create file cache" on Android and Windows): a folder the app may write to
       try {

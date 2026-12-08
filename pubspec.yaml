@@ -70,6 +70,8 @@ dev_dependencies:
 flutter:
   assets:
     - assets/fonts/DroidSansFallback.ttf
+    # CA bundle for libmpv HTTPS on Android (Mozilla, via mpv-android; MPL-2.0)
+    - assets/tls/cacert.pem
     # subtitle fonts (Vietnamese), subset to Latin + Vietnamese, SIL OFL (assets/fonts/OFL-*.txt)
     - assets/fonts/BeVietnamPro-SemiBold.ttf
     - assets/fonts/BeVietnamPro-Bold.ttf
