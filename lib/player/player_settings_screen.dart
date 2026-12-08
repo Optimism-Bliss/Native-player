@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../util/tv_mode.dart';
 import 'pip.dart';
 import 'playback_controller.dart';
+import 'hdr/renderer.dart';
 import 'player_settings.dart';
 import 'subtitle_style.dart';
 import 'tv_playback_prefs.dart';
@@ -243,6 +244,21 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               PlayerSettings.multiView,
               (v) => _set(() => PlayerSettings.multiView = v),
               icon: IconsaxPlusLinear.element_3,
+            ),
+          ],
+          if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) ...[
+            _header('Hình ảnh (mpv)'),
+            _choices<VideoRenderer>(
+              'Bộ kết xuất video',
+              'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '
+                  'nếu không thì GPU cũ — lý do ghi trong chẩn đoán. Áp dụng khi mở lại app. Không áp dụng cho Media3.',
+              [for (final v in VideoRenderer.values) (v, v.label)],
+              PlayerSettings.renderer,
+              (v) => _set(() {
+                PlayerSettings.renderer = v;
+                if (v == VideoRenderer.gpuNext) PlayerSettings.gpuNextFailed = false;
+              }),
+              icon: IconsaxPlusLinear.video_square,
             ),
           ],
           _header('Chẩn đoán'),

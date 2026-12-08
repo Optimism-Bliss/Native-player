@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../media3_player.dart';
@@ -20,6 +22,7 @@ class DebugOverlay extends StatefulWidget {
 class _DebugOverlayState extends State<DebugOverlay> {
   Timer? _timer;
   List<(String, String)> _rows = const [];
+  bool _copied = false;
 
   @override
   void initState() {
@@ -68,7 +71,9 @@ class _DebugOverlayState extends State<DebugOverlay> {
         '${(ProcessInfo.currentRss / 1048576).round()} MB (đỉnh ${(ProcessInfo.maxRss / 1048576).round()} MB)',
       ),
       ('Vị trí', '${s.position.inSeconds}/${s.duration.inSeconds} s · ${s.rate}×'),
+      if (!media3) ('Phiên bản', [await p('mpv-version'), await p('ffmpeg-version')].where((x) => x.isNotEmpty).join(' · ')),
     ];
+    rows.addAll(await c.hdrRows());
     if (!mounted) return;
     setState(
       () => _rows = [
@@ -78,42 +83,76 @@ class _DebugOverlayState extends State<DebugOverlay> {
     );
   }
 
+  /// Every row as plain text (the overlay is cut off on small screens; this is what gets sent for support).
+  Future<void> _copy() async {
+    final text = [for (final (k, v) in _rows) '$k: $v'].join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     const style = TextStyle(fontFamily: 'monospace', fontSize: 11.5, height: 1.35, color: Colors.white);
-    return IgnorePointer(
-      child: SafeArea(
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(12, 140, 12, 12),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.62),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (k, v) in _rows)
-                  Text.rich(
-                    TextSpan(
+    // Only the copy button takes taps: the rows stay click-through so the player controls underneath keep working.
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 120, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Material(
+                color: Colors.black.withValues(alpha: 0.62),
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _rows.isEmpty ? null : _copy,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        TextSpan(
-                          text: '${k.padRight(13)} ',
-                          style: style.copyWith(color: Colors.white70),
-                        ),
-                        TextSpan(text: v),
+                        Icon(_copied ? Icons.check : Icons.copy, size: 16, color: Colors.white),
+                        const SizedBox(width: 6),
+                        Text(_copied ? 'Đã copy' : 'Copy thông số', style: style),
                       ],
                     ),
-                    style: style,
                   ),
-              ],
-            ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              IgnorePointer(child: _panel(style)),
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _panel(TextStyle style) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(8)),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (k, v) in _rows)
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: '${k.padRight(13)} ', style: style.copyWith(color: Colors.white70)),
+                TextSpan(text: v),
+              ],
+            ),
+            style: style,
+          ),
+      ],
+    ),
+  );
 }

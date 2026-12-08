@@ -9,6 +9,71 @@
 #include "video_output.h"
 
 #include <algorithm>
+#include <iostream>
+#include <string>
+
+// ---- gpu-next / renderer selection (client API 2.7, mpv >= 0.43 dev) -------------------------------------
+// Dart sets user-data/torbox/renderer-request ("auto" | "gpu-next" | "gpu") before the output is created.
+// The outcome is written back to user-data/torbox/renderer(-note) so the app can show what is really active.
+// Older libmpv (API < 2.7) has no renderer parameter: it always renders with the legacy gpu renderer.
+static const mpv_render_param_type kRenderParamRenderer =
+    static_cast<mpv_render_param_type>(23);  // MPV_RENDER_PARAM_RENDERER
+
+static std::string TorboxRendererRequest(mpv_handle* h) {
+  char* v = mpv_get_property_string(h, "user-data/torbox/renderer-request");
+  std::string s = v ? v : "auto";
+  if (v) mpv_free(v);
+  return s;
+}
+
+static void TorboxRendererReport(mpv_handle* h, const std::string& request,
+                                 const std::string& active,
+                                 const std::string& note) {
+  mpv_set_property_string(h, "user-data/torbox/renderer", active.c_str());
+  mpv_set_property_string(h, "user-data/torbox/renderer-note", note.c_str());
+  std::cout << "media_kit: renderer request=" << request
+            << " active=" << active
+            << (note.empty() ? "" : " note=" + note)
+            << " api=" << (mpv_client_api_version() >> 16) << "."
+            << (mpv_client_api_version() & 0xffff) << std::endl;
+}
+
+// Creates the render context with the renderer the request asks for; reports what happened.
+template <typename Fill>
+static int TorboxCreateRenderContext(mpv_render_context** ctx, mpv_handle* h,
+                                     Fill fill) {
+  const std::string request = TorboxRendererRequest(h);
+  const bool has_selector = mpv_client_api_version() >= MPV_MAKE_VERSION(2, 7);
+  auto attempt = [&](const char* renderer) {
+    mpv_render_param params[6];
+    int n = fill(params);
+    if (renderer != nullptr) {
+      params[n++] = {kRenderParamRenderer, const_cast<char*>(renderer)};
+    }
+    params[n] = {MPV_RENDER_PARAM_INVALID, nullptr};
+    return mpv_render_context_create(ctx, h, params);
+  };
+  if (!has_selector) {
+    int r = attempt(nullptr);
+    TorboxRendererReport(h, request, "gpu",
+                         "libmpv API < 2.7: no renderer selection (legacy gpu)");
+    return r;
+  }
+  if (request == "gpu" || request == "legacy") {
+    int r = attempt("gpu");
+    TorboxRendererReport(h, request, "gpu", r == 0 ? "requested" : "gpu failed");
+    return r;
+  }
+  int r = attempt("gpu-next");
+  if (r == 0) {
+    TorboxRendererReport(h, request, "gpu-next", "");
+    return 0;
+  }
+  const std::string why = std::string("gpu-next failed: ") + mpv_error_string(r);
+  r = attempt("gpu");
+  TorboxRendererReport(h, request, "gpu", why);
+  return r;
+}
 
 // Limit the frame size to 1080p in software rendering.
 // This is for performance reasons & to avoid allocating too much memory.
@@ -52,13 +117,15 @@ VideoOutput::VideoOutput(int64_t handle,
             },
             nullptr,
         };
-        mpv_render_param params[] = {
-            {MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_OPENGL},
-            {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl_init_params},
-            {MPV_RENDER_PARAM_INVALID, nullptr},
-        };
-        // Create render context.
-        if (mpv_render_context_create(&render_context_, handle_, params) == 0) {
+        // Create render context (renderer selected through the client API when libmpv has it).
+        if (TorboxCreateRenderContext(
+                &render_context_, handle_,
+                [&](mpv_render_param* p) {
+                  p[0] = {MPV_RENDER_PARAM_API_TYPE,
+                          const_cast<char*>(MPV_RENDER_API_TYPE_OPENGL)};
+                  p[1] = {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl_init_params};
+                  return 2;
+                }) == 0) {
           mpv_render_context_set_update_callback(
               render_context_,
               [](void* context) {

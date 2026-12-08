@@ -14,6 +14,7 @@ import '../util/format.dart';
 import '../util/fullscreen.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
+import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'pip.dart';
 import 'tv_playback_prefs.dart';
@@ -1259,6 +1260,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _MediaInfoChips(
                   player: c.player,
                   active: c.active,
+                  hdr: c.hdrPlan,
                   onTap: () => showPlaybackInfo(context, c.player, c.active.value),
                 ),
               ],
@@ -1292,9 +1294,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
 /// "4K · HEVC · HDR10" style chips, like Fladder's media info tag.
 class _MediaInfoChips extends StatelessWidget {
-  const _MediaInfoChips({required this.player, required this.active, required this.onTap});
+  const _MediaInfoChips({required this.player, required this.active, required this.hdr, required this.onTap});
   final Player player;
   final ValueListenable<ActiveTracks> active;
+
+  /// What the HDR pipeline decided: names Dolby Vision (profile and sub-profile), which mpv's params cannot.
+  final ValueListenable<HdrPlan?> hdr;
   final VoidCallback onTap;
 
   @override
@@ -1304,27 +1309,30 @@ class _MediaInfoChips extends StatelessWidget {
       initialData: player.state.videoParams,
       builder: (context, snap) {
         final v = snap.data ?? player.state.videoParams;
-        return ValueListenableBuilder<ActiveTracks>(
-          valueListenable: active,
-          builder: (context, act, _) {
-            final videoTrack = act.videoOf(player.state.tracks);
-            final chips = [
-              resolutionLabel(v.w, v.h),
-              codecLabel(videoTrack?.codec),
-              hdrLabel(v.primaries, v.gamma),
-            ].where((s) => s.isNotEmpty).toList();
-            if (chips.isEmpty) return const SizedBox.shrink();
-            return InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onTap,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  child: Text(chips.join(' · ')),
+        return ValueListenableBuilder<HdrPlan?>(
+          valueListenable: hdr,
+          builder: (context, plan, _) => ValueListenableBuilder<ActiveTracks>(
+            valueListenable: active,
+            builder: (context, act, _) {
+              final videoTrack = act.videoOf(player.state.tracks);
+              final chips = [
+                resolutionLabel(v.w, v.h),
+                codecLabel(videoTrack?.codec),
+                plan != null && plan.isDolbyVision ? plan.source : hdrLabel(v.primaries, v.gamma),
+              ].where((s) => s.isNotEmpty).toList();
+              if (chips.isEmpty) return const SizedBox.shrink();
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: onTap,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text(chips.join(' · ')),
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );

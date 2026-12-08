@@ -1,3 +1,12 @@
+**Có gì mới trong 2.5.0**
+- **Dolby Vision hết xanh / tím (Android):** phim Dolby Vision profile 5 (nhiều anime / phim web 4K) trước đây ra màu xanh lá – tím; nay được chuyển đổi đúng màu bằng libplacebo. App tự nhận ra loại file và tự chọn cách phát phù hợp, không cần chỉnh gì.
+- **Trình phát Android nâng cấp lõi:** mpv 0.42 + FFmpeg 9.1 + libplacebo 7.387 (trước đây là bản 2023). Kết nối HTTPS có kiểm chứng chỉ.
+- **Android TV (Media3):** Dolby Vision profile 7 / 8 trên máy không có giải mã Dolby Vision tương ứng nay phát bằng lớp HDR10 thay vì ra hình xám nhạt; file không thể hiện đúng màu thì báo rõ và gợi ý "Đổi bản / nguồn".
+- **Bộ kết xuất GPU Next (Android, Windows, Linux):** ánh xạ tông HDR đúng chuẩn hơn. Mặc định "Tự động"; nếu thấy hình lạ hoặc giật, vào Cài đặt trình phát → Hình ảnh (mpv) → Bộ kết xuất video → chọn "GPU cũ" rồi mở lại app.
+- **Windows:** lõi mpv mới (0.42).
+- **Đổi Vừa / Lấp đầy khi đang xem không còn khựng.**
+- **Chẩn đoán trình phát:** thêm tín hiệu HDR / Dolby Vision, bộ kết xuất, và nút **Copy thông số** để gửi khi cần hỗ trợ.
+
 **Có gì mới trong 2.4.2**
 - **Xem tiếp đồng bộ mọi thiết bị:** trình phát (điện thoại, Android TV, Windows, Linux, iOS) tự gửi vị trí đang xem thẳng về máy chủ — xem dở trên điện thoại, mở TV hay máy tính là tiếp tục đúng chỗ. Phát trên TV cũng lưu được dù điện thoại đã tắt màn hình.
 - **Đổi bản / đổi nguồn không mất tiến độ:** tiến độ lưu theo phim / tập, không theo file. Bản khác thời lượng (cắt mở đầu, PAL…) thì tiếp tục theo tỉ lệ cho khớp.
