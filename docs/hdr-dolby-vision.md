@@ -164,11 +164,11 @@ không có chuyển đổi Dolby Vision, ánh xạ tông chỉ bằng bộ kết
 
 **Bây giờ:** libmpv dựng lại ở `Optimism-Bliss/libmpv-android-gpunext` (nhánh `gpu-next`, release `gpunext-1`, cơ sở là
 media-kit v1.1.11): thêm libplacebo v6.338.2, **chỉ đường OpenGL ES** (như mpv-android; không Vulkan, không shaderc/glslang),
-`-Ddovi=enabled` (libplacebo tự chuyển đổi RPU), libdovi/lcms tắt. mpv vẫn `-Dgpl=false` (LGPL). Đã kiểm trên jar: `libmpv.so`
+`-Ddovi=enabled` (libplacebo tự chuyển đổi RPU), libdovi/lcms tắt (không có ICC/3DLUT). Yêu cầu GLES ≥ 3.0 (GPU rất cũ như Mali-450 chưa kiểm). mpv vẫn `-Dgpl=false` (LGPL). Đã kiểm trên jar: `libmpv.so`
 chứa `gpu-next`, `pl_shader_dovi_reshape`, `pl_hdr_rescale`; 4 ABI.
 
-**App:** `PlayerSettings.gpuNext` (mặc định bật, chỉ Android/libmpv) → `VideoControllerConfiguration(vo: 'gpu-next')`.
-Cài đặt trình phát → "Hình ảnh (mpv)" để tắt. Nếu mpv báo lỗi khởi tạo gpu-next thì app tự tắt cho lần mở sau.
+**App:** `PlayerSettings.gpuNext` (**mặc định TẮT** tới khi A/B SDR + phụ đề trên máy thật; chỉ Android/libmpv) → `VideoControllerConfiguration(vo: 'gpu-next')`.
+Cài đặt trình phát → "Hình ảnh (mpv)" để tắt. Chỉ khi mpv báo lỗi khởi tạo vo 2 lần trước khung hình đầu thì app tự tắt cho lần mở sau (không còn tắt vì lỗi shader giữa chừng).
 - HDR10 trong mpv: libplacebo ánh xạ tông (bt.2390 mặc định), vẫn `mediacodec-copy`; không chỉnh gamma/độ sáng thủ công.
 - DV profile 5 trong mpv: không còn bị chặn; `Pipeline.dolbyVisionConvert` + **giải mã mềm** (`hwdec=no`) vì ffmpeg chỉ đưa RPU
   cho libplacebo khi tự giải mã HEVC (MediaCodec làm mất RPU). Nặng ở 4K; có cảnh báo trong chẩn đoán và gợi ý đổi bản.
@@ -178,3 +178,5 @@ Cài đặt trình phát → "Hình ảnh (mpv)" để tắt. Nếu mpv báo l�
 **Chưa kiểm chứng trên máy thật:** gpu-next trên GLES của từng GPU (Mali/Adreno/PowerVR), hiệu năng giải mã mềm P5 ở 4K,
 màu P5 sau chuyển đổi, mức tăng kích thước APK (~1 MB/ABI so với jar cũ), hồi quy phụ đề (libass) dưới gpu-next.
 Windows/Linux/iOS không đổi (dùng libmpv riêng của media-kit).
+
+**Sửa sau review Opus (fafdb62):** `_hwdecForcedCopy` (1 cờ cho 2 trạng thái) → `_hwdecOverride` + `PlayerHost.baseHwdec` thống nhất; tự tắt gpu-next chặt hơn; gpu-next mặc định tắt. Đã ghi nhận chưa xử lý: Media3 P5 `FORMAT_UNSUPPORTED_SUBTYPE`, preflight chặn tới ~3 s mỗi file, Media3 toneMapToSdr chỉ là nhãn, hiệu năng copy HDR trên Mi Box.

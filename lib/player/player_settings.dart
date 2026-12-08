@@ -33,7 +33,7 @@ class PlayerSettings {
 
   /// Android (libmpv): bộ kết xuất libplacebo (`vo=gpu-next`): ánh xạ tông HDR10 đúng chuẩn, chuyển đổi Dolby Vision
   /// (profile 5 cần giải mã mềm). Tắt = `vo=gpu` cũ. Tự tắt nếu gpu-next không khởi tạo được.
-  static bool gpuNext = true;
+  static bool gpuNext = false;
 
   /// Android phones: ask for a screen refresh rate that fits the film (24 fps → 120 Hz) while playing.
   static bool phoneFrameRate = true;
@@ -74,7 +74,7 @@ class PlayerSettings {
     swipeGestures = p.getBool('ps_swipe') ?? true;
     autoPip = p.getBool('ps_auto_pip') ?? true;
     multiView = p.getBool('ps_multi_view') ?? false;
-    gpuNext = p.getBool('ps_gpu_next') ?? true;
+    gpuNext = p.getBool('ps_gpu_next') ?? false;
     phoneFrameRate = p.getBool('ps_phone_fps') ?? true;
     debugOverlay = p.getBool('ps_debug') ?? false;
   }

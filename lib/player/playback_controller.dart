@@ -85,13 +85,18 @@ class PlayerHost {
     if (pending == null) return; // not created yet: _create() reads the setting
     final native = (await pending).player.platform;
     if (native is! NativePlayer) return;
-    final hwdec = TvPlaybackPrefs.zeroCopy ? 'mediacodec,mediacodec-copy' : 'mediacodec-copy';
+    final hwdec = baseHwdec;
     await native.setProperty('hwdec', hwdec);
     appLog('player: decoding -> $hwdec');
   }
 
   /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
   static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
+
+  /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
+  static String get baseHwdec => TvPlaybackPrefs.zeroCopy
+      ? 'mediacodec,mediacodec-copy'
+      : (TvPlaybackPrefs.available ? 'mediacodec-copy' : 'auto-safe');
 
   static Future<PlayerHost> _create() async {
     MediaKit.ensureInitialized();
@@ -124,6 +129,11 @@ class PlayerHost {
     // libmpv's own warnings and errors (video output, decoder, network) into the app log: a black
     // picture with sound, or a stall, is explained there. Repeats are dropped, at most 300 lines a run.
     var mpvLines = 0;
+    var voFailures = 0;
+    var firstFrame = false;
+    player.stream.width.listen((w) {
+      if ((w ?? 0) > 0) firstFrame = true;
+    });
     String? lastMpv;
     player.stream.log.listen((l) {
       final line = 'mpv ${l.level} ${l.prefix}: ${l.text.trim()}';
@@ -131,13 +141,14 @@ class PlayerHost {
       lastMpv = line;
       mpvLines++;
       appLog(line);
-      if (PlayerSettings.gpuNext &&
-          l.level == 'error' &&
-          RegExp(r'gpu-next|libplacebo|selected video_out', caseSensitive: false).hasMatch(l.text)) {
-        // the renderer cannot start on this device: back to the old one from the next launch on
-        PlayerSettings.gpuNext = false;
-        unawaited(PlayerSettings.save());
-        appLog('player: gpu-next không khởi tạo được, đã tắt (dùng vo=gpu từ lần mở app sau)');
+      // Only a renderer that never started counts: the same init error twice before the first picture. Surface
+      // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
+      if (PlayerSettings.gpuNext && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
+        if (++voFailures >= 2) {
+          PlayerSettings.gpuNext = false;
+          unawaited(PlayerSettings.save());
+          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu, đã tắt (vo=gpu từ lần mở app sau)');
+        }
       }
     });
     final native = player.platform;
@@ -274,7 +285,8 @@ class PlaybackController {
   final ValueNotifier<HdrPlan?> hdrPlan = ValueNotifier(null);
   DoviConfig? _dovi;
   DeviceHdrCaps _caps = const DeviceHdrCaps.unknown();
-  bool _hwdecForcedCopy = false;
+  /// Per-file hwdec override set by [_applyDecodeFor] ('no' | 'mediacodec-copy'); null = base mode.
+  String? _hwdecOverride;
   PlayerEngine get _engine => isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
 
   final List<StreamSubscription<Object?>> _subs = [];
@@ -573,26 +585,19 @@ class PlaybackController {
   Future<void> _applyDecodeFor(HdrPlan plan) async {
     final n = player.platform;
     if (n is! NativePlayer) return;
-    if (plan.forceSoftwareDecode) {
-      await n.setProperty('hwdec', 'no');
-      _hwdecForcedCopy = true; // restored for the next file like the copy override
-      appLog('hdr: giải mã mềm cho ${plan.source} (gpu-next cần RPU từ ffmpeg)');
-      return;
-    }
-    if (!TvPlaybackPrefs.zeroCopy) {
-      if (_hwdecForcedCopy) {
-        await n.setProperty('hwdec', 'auto-safe'); // media_kit's default off TV
-        _hwdecForcedCopy = false;
-      }
-      return;
-    }
-    if (plan.forceCopyDecode && !_hwdecForcedCopy) {
-      await n.setProperty('hwdec', 'mediacodec-copy');
-      _hwdecForcedCopy = true;
-      appLog('hdr: giải mã mediacodec-copy cho ${plan.source} (zero-copy không ánh xạ tông được)');
-    } else if (!plan.forceCopyDecode && _hwdecForcedCopy) {
-      await n.setProperty('hwdec', 'mediacodec,mediacodec-copy');
-      _hwdecForcedCopy = false;
+    // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
+    // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
+    final want = plan.forceSoftwareDecode
+        ? 'no'
+        : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
+        ? 'mediacodec-copy'
+        : null;
+    if (want == _hwdecOverride) return;
+    await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
+    _hwdecOverride = want;
+    if (want != null) {
+      appLog('hdr: hwdec=$want cho ${plan.source} '
+          '(${want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được'})');
     }
   }
 
@@ -1261,11 +1266,11 @@ class PlaybackController {
       await player.stop();
       await player.setSubtitleTrack(SubtitleTrack.auto());
     }
-    if (_hwdecForcedCopy) {
-      // the libmpv instance is shared: back to the user's decoding mode for the next file
-      _hwdecForcedCopy = false;
+    if (_hwdecOverride != null) {
+      // the libmpv instance is shared: back to the base decoding mode for the next file
+      _hwdecOverride = null;
       final n = player.platform;
-      if (n is NativePlayer) await n.setProperty('hwdec', TvPlaybackPrefs.zeroCopy ? 'mediacodec,mediacodec-copy' : 'auto-safe');
+      if (n is NativePlayer) await n.setProperty('hwdec', PlayerHost.baseHwdec);
     }
     index.dispose();
     error.dispose();
