@@ -81,8 +81,12 @@ class AndroidVideoController extends PlatformVideoController {
       );
       // Instead of seeking to the start (Duration.zero), seek to the current playback position
       // without jumping the user to the start of the media.
-      final currentPosition = player.state.position;
-      await player.seek(currentPosition);
+      // TorBox STRM: only when paused (to redraw the still frame). While playing the next frame arrives on its own;
+      // a seek makes a software-decoded 4K stream go back to the previous keyframe (1–3 s stall on resize).
+      if (!player.state.playing) {
+        final currentPosition = player.state.position;
+        await player.seek(currentPosition);
+      }
     });
   }
 

@@ -543,6 +543,7 @@ class PlaybackController {
       ),
     );
     unawaited(_applySeries(generation));
+    if (!isMedia3 && _dovi == null && HdrService.enabled) unawaited(_dvEarly(generation));
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
@@ -665,6 +666,35 @@ class PlaybackController {
     if (want != null) {
       appLog('hdr: hwdec=$want cho ${plan.source} '
           '(${want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được'})');
+    }
+  }
+
+  /// The container probe before opening missed (slow first byte): as soon as mpv has read the tracks, before the first
+  /// frame is decoded, look at the Dolby Vision profile it reports and switch decoder / renderer then, instead of
+  /// after the first picture (green flash, decoder restarted mid-GOP).
+  Future<void> _dvEarly(int generation) async {
+    for (var i = 0; i < 300; i++) {
+      if (_disposed || generation != _openGeneration || _dovi != null) return;
+      if ((await _prop('current-tracks/video/id')).isNotEmpty) {
+        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
+        if (profile == null || profile <= 0) return;
+        _dovi = DoviConfig(
+          profile: profile,
+          level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
+        );
+        final plan = planHdr(
+          engine: _engine,
+          device: _caps,
+          dovi: _dovi,
+          zeroCopy: TvPlaybackPrefs.zeroCopy,
+          gpuNext: PlayerHost._gpuNextAvailable,
+        );
+        appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
+        hdrPlan.value = plan;
+        if (plan.forceSoftwareDecode || plan.forceCopyDecode) await _applyDecodeFor(plan);
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
   }
 
