@@ -58,10 +58,10 @@ task downloadDependencies(type: Exec) {
 
         // Download all *.jar dependencies & verify their MD5 checksums.
         def filesToDownload = [
-            ["url": "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.8/full-arm64-v8a.jar", "md5": "d8142f0317695da2b5970b49232a16fe", "destination": file("$buildDir/v1.1.8/full-arm64-v8a.jar")],
-            ["url": "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.8/full-armeabi-v7a.jar", "md5": "78d9b7a5875ab8907542cad8319d1761", "destination": file("$buildDir/v1.1.8/full-armeabi-v7a.jar")],
-            ["url": "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.8/full-x86_64.jar", "md5": "be8349d300f2cfaa59670b5b1a0368ce", "destination": file("$buildDir/v1.1.8/full-x86_64.jar")],
-            ["url": "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.8/full-x86.jar", "md5": "2b46056915db8e1aa8a0e79f39071543", "destination": file("$buildDir/v1.1.8/full-x86.jar")]
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-arm64-v8a.jar", "md5": "c2c317d252c255b67d9a094f087242d6", "destination": file("$buildDir/gpunext-1/full-arm64-v8a.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-armeabi-v7a.jar", "md5": "28700e56672ccfed4ee469766488ac2a", "destination": file("$buildDir/gpunext-1/full-armeabi-v7a.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-x86_64.jar", "md5": "723d5765f35485913a202c57bffe7aec", "destination": file("$buildDir/gpunext-1/full-x86_64.jar")],
+            ["url": "https://github.com/Optimism-Bliss/libmpv-android-gpunext/releases/download/gpunext-1/full-x86.jar", "md5": "298c07f4e921cd34f1337cf7df46a28e", "destination": file("$buildDir/gpunext-1/full-x86.jar")]
         ]
 
         filesToDownload.each { fileInfo ->

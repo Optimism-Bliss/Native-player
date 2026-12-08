@@ -156,3 +156,25 @@ Mở "Chẩn đoán" rồi ghi lại các hàng HDR, ảnh chụp màn hình và
   P7 → HDR10).
 - Hành vi "màn hình nhận DV" lấy từ `Display.HdrCapabilities`; nếu TV bật chế độ HDR khác trong cài đặt hệ thống,
   hệ thống có thể bỏ qua.
+
+## 8. libmpv có gpu-next (bổ sung)
+
+**Trước:** libmpv-android-video-build v1.1.8 dựng với `-Dlibplacebo=disabled -Dvulkan=disabled` → không có `vo=gpu-next`,
+không có chuyển đổi Dolby Vision, ánh xạ tông chỉ bằng bộ kết xuất `gpu` cũ.
+
+**Bây giờ:** libmpv dựng lại ở `Optimism-Bliss/libmpv-android-gpunext` (nhánh `gpu-next`, release `gpunext-1`, cơ sở là
+media-kit v1.1.11): thêm libplacebo v6.338.2, **chỉ đường OpenGL ES** (như mpv-android; không Vulkan, không shaderc/glslang),
+`-Ddovi=enabled` (libplacebo tự chuyển đổi RPU), libdovi/lcms tắt. mpv vẫn `-Dgpl=false` (LGPL). Đã kiểm trên jar: `libmpv.so`
+chứa `gpu-next`, `pl_shader_dovi_reshape`, `pl_hdr_rescale`; 4 ABI.
+
+**App:** `PlayerSettings.gpuNext` (mặc định bật, chỉ Android/libmpv) → `VideoControllerConfiguration(vo: 'gpu-next')`.
+Cài đặt trình phát → "Hình ảnh (mpv)" để tắt. Nếu mpv báo lỗi khởi tạo gpu-next thì app tự tắt cho lần mở sau.
+- HDR10 trong mpv: libplacebo ánh xạ tông (bt.2390 mặc định), vẫn `mediacodec-copy`; không chỉnh gamma/độ sáng thủ công.
+- DV profile 5 trong mpv: không còn bị chặn; `Pipeline.dolbyVisionConvert` + **giải mã mềm** (`hwdec=no`) vì ffmpeg chỉ đưa RPU
+  cho libplacebo khi tự giải mã HEVC (MediaCodec làm mất RPU). Nặng ở 4K; có cảnh báo trong chẩn đoán và gợi ý đổi bản.
+- DV P7/P8.x trong mpv: vẫn lớp nền HDR10 bằng phần cứng (không đổi).
+- Media3 (Android TV mặc định) không đổi.
+
+**Chưa kiểm chứng trên máy thật:** gpu-next trên GLES của từng GPU (Mali/Adreno/PowerVR), hiệu năng giải mã mềm P5 ở 4K,
+màu P5 sau chuyển đổi, mức tăng kích thước APK (~1 MB/ABI so với jar cũ), hồi quy phụ đề (libass) dưới gpu-next.
+Windows/Linux/iOS không đổi (dùng libmpv riêng của media-kit).
