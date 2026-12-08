@@ -106,11 +106,16 @@ class PlayerHost {
     if (multiView && PlayerSettings.renderer == VideoRenderer.auto) return 'gpu';
     return resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed);
   }
+  /// A per-file gpu-next (HDR / Dolby Vision on Android) is being set up: its init errors count towards switching
+  /// gpu-next off on this device, and [onGpuNextFailed] puts the playing file back on the legacy renderer at once.
+  static bool perFileGpuNextStarting = false;
+  static void Function()? onGpuNextFailed;
+
   static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
 
   /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
   /// for that file only, even when the setting keeps the legacy renderer for everything else.
-  static bool get _gpuNextAvailable => Platform.isAndroid;
+  static bool get _gpuNextAvailable => Platform.isAndroid && !PlayerSettings.gpuNextFailed;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
   static String get baseHwdec => TvPlaybackPrefs.zeroCopy
@@ -133,9 +138,13 @@ class PlayerHost {
     final zeroCopy = TvPlaybackPrefs.zeroCopy;
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
-    final request = _rendererManaged
-        ? desktopRendererRequest()
-        : 'gpu';
+    // Android "Tự động": the legacy renderer for ordinary (SDR) files, gpu-next switched on per file for HDR / Dolby
+    // Vision ([PlaybackController._applyDecodeFor]). Desktop picks the renderer once, when the output is created.
+    final request = !_rendererManaged
+        ? 'gpu'
+        : Platform.isAndroid && PlayerSettings.renderer == VideoRenderer.auto
+        ? 'gpu'
+        : desktopRendererRequest();
     renderer = RendererState(requested: request);
     final rendererTarget = player.platform;
     if (!Platform.isAndroid && _rendererManaged && rendererTarget is NativePlayer) {
@@ -173,11 +182,13 @@ class PlayerHost {
       appLog(line);
       // Only a renderer that never started counts: the same init error twice before the first picture. Surface
       // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
-      if (renderer.requested == 'gpu-next' && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
-        if (++voFailures >= 2) {
+      final starting = (renderer.requested == 'gpu-next' && !firstFrame) || perFileGpuNextStarting;
+      if (starting && l.level == 'error' && l.text.contains('selected video_out')) {
+        if (++voFailures >= 2 && !PlayerSettings.gpuNextFailed) {
           PlayerSettings.gpuNextFailed = true;
           unawaited(PlayerSettings.save());
-          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu: chế độ Tự động dùng GPU cũ từ lần mở app sau');
+          appLog('player: gpu-next không khởi tạo được 2 lần: dùng GPU cũ (ngay cho file này, và từ nay ở chế độ Tự động)');
+          onGpuNextFailed?.call();
         }
       }
     });
@@ -625,6 +636,16 @@ class PlaybackController {
 
   String? _voOverride;
 
+  /// gpu-next for this file: Dolby Vision profile 5 always (only libplacebo shows it right); HDR10 / HLG (and Dolby
+  /// Vision played as its HDR base layer) when the setting is "Tự động", for libplacebo's tone mapping. SDR files keep
+  /// the legacy renderer. Not when gpu-next already failed to start on this device.
+  bool _needsGpuNext(HdrPlan plan) {
+    if (!Platform.isAndroid || !PlayerHost._gpuNextAvailable) return false;
+    if (plan.forceSoftwareDecode) return true;
+    final hdr = plan.baseLayer == BaseLayer.hdr10 || plan.baseLayer == BaseLayer.hlg;
+    return hdr && PlayerSettings.renderer == VideoRenderer.auto;
+  }
+
   /// Render options changed for the current file, with the values they had before (restored afterwards).
   final Map<String, String> _renderSaved = {};
 
@@ -663,6 +684,11 @@ class PlaybackController {
     if (vo == _voOverride) return;
     final c = video == null ? null : await video!.platform.future;
     if (c is! AndroidVideoController) return;
+    if (vo == 'gpu-next') {
+      PlayerHost.perFileGpuNextStarting = true;
+      PlayerHost.onGpuNextFailed = () => unawaited(_setVoOverride(null));
+      Timer(const Duration(seconds: 10), () => PlayerHost.perFileGpuNextStarting = false);
+    }
     await c.setVoOverride(vo);
     _voOverride = vo;
     appLog('player: vo=${vo ?? 'mặc định'} cho file này');
@@ -683,7 +709,7 @@ class PlaybackController {
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
     // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
     // per-file gpu-next must not make the next one skip it.
-    await _setVoOverride(plan.forceSoftwareDecode && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
+    await _setVoOverride(_needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
     await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
@@ -763,11 +789,8 @@ class PlaybackController {
     await _verifyRenderer();
     hdrPlan.value = plan;
     appLog('hdr: $plan');
-    if (!isMedia3 &&
-        (plan.forceSoftwareDecode ||
-            (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec'))) {
-      await _applyDecodeFor(plan);
-    }
+    // Idempotent: only changes what differs (plain HDR10 is only known now, so its gpu-next switch happens here).
+    if (!isMedia3) await _applyDecodeFor(plan);
   }
 
   /// Reads what libmpv is really rendering with (never trusts the request) and logs it once per change.
@@ -1438,6 +1461,7 @@ class PlaybackController {
     if (_voOverride != null) {
       await _setVoOverride(null);
     }
+    PlayerHost.onGpuNextFailed = null;
     await _setLightRender(false);
     if (_hwdecOverride != null) {
       // the libmpv instance is shared: back to the base decoding mode for the next file
