@@ -98,7 +98,6 @@ class PlayerHost {
   /// what is verified active once a picture is up. Android: the bundled build has libplacebo; Windows / Linux:
   /// the native Render API side reports whether the libmpv in use can (client API >= 2.7).
   static RendererState renderer = const RendererState(requested: 'gpu');
-  static bool get _gpuNextActive => renderer.isGpuNext;
 
   /// Renderer to request for a desktop output created outside the main player. Multi-view runs 2–4 render contexts
   /// at once (unmeasured with libplacebo on integrated GPUs), so Auto keeps the legacy renderer there; an explicit
@@ -682,7 +681,9 @@ class PlaybackController {
         ? 'mediacodec-copy'
         : null;
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
-    await _setVoOverride(plan.forceSoftwareDecode && !PlayerHost._gpuNextActive ? 'gpu-next' : null);
+    // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
+    // per-file gpu-next must not make the next one skip it.
+    await _setVoOverride(plan.forceSoftwareDecode && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
     await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
@@ -775,6 +776,8 @@ class PlaybackController {
     if (p is! NativePlayer || !PlayerHost._rendererManaged) return;
     String active;
     String note = '';
+    // A per-file vo (Dolby Vision P5) is not the app's renderer: do not record it as the verified one.
+    if (_voOverride != null) return;
     if (Platform.isAndroid) {
       active = await _prop('current-vo'); // mpv reports the selected vo for the --vo path
       if (active.isEmpty) return;
