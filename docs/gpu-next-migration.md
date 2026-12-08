@@ -76,6 +76,20 @@ Phát hiện hữu ích: libplacebo từ chối bộ vẽ phần mềm (`allow_s
 
 CI (không phải bằng chứng hiển thị): `flutter analyze` sạch, 80 test (có `test/renderer_test.dart`); Windows build với libmpv API 2.7 và Android build với jar libplacebo thành công (run 48014210208); Linux x64 + arm64 sau khi sửa include (run 48015350329) xanh. Windows/Linux chỉ *biên dịch* phần C++ mới; chưa chạy thật.
 
+### 5b. Nguyên nhân gốc DV P5 màu xanh trên Android (tái hiện được trên máy này)
+
+Máy thật (Android, mpv gpunext-1) cho P5 xanh/tím dù đã giải mã mềm và `libplacebo chuyển đổi`; mpv-android chính thức (stack mới) đúng. Tái hiện bằng mẫu công khai Jellyfin "Test Jellyfin 1080p DV P5 / P8.1" (`repo.jellyfin.org/test-videos/HDR/Dolby Vision/`), `vo=gpu-next`, `hwdec=no`, llvmpipe; so P5 (reshape) với P8.1 (lớp nền HDR10, làm chuẩn) bằng PSNR:
+
+| Stack | Chế độ GL | PSNR P5 vs P8.1 | Kết luận |
+|---|---|---|---|
+| mpv 0.41 + FFmpeg 8.0.1 + libplacebo 7.360 | desktop GL | 45,1 dB | đúng |
+| mpv 0.41 + FFmpeg 8.0.1 + libplacebo 7.360 | **GLES 3.2** (`--opengl-es=yes`) | **46,3 dB** | đúng |
+| **mpv 78d43740 + FFmpeg n6.0 + libplacebo v6.338.2** (đúng stack `gpunext-1`, dựng lại bằng `evidence/build_old_stack.sh`) | desktop GL | 46,2 dB | đúng |
+| **cùng stack cũ** | **GLES 3.2** | **24,8 dB** | **SAI: xanh lục** (`dv_p5_old_es.jpg`) |
+
+Kết luận: lỗi chỉ xuất hiện khi **stack cũ chạy đường OpenGL ES** (libplacebo 6.338 / mpv 2023-10), không phải do RPU không tới decoder (FFmpeg 6.0 gắn `AV_FRAME_DATA_DOVI_METADATA` khi giải mã mềm, mpv ghi nhận) và không phải do hwdec. Stack mới đúng cả hai chế độ GL. Việc nâng libmpv Android lên mpv/FFmpeg/libplacebo mới (đang làm ở repo `libmpv-android-gpunext`, phiên Opus) là hướng sửa đã được bằng chứng ủng hộ; còn phải thử lại trên điện thoại thật, và thử `hwdec=mediacodec` / `mediacodec-copy` trước khi giữ đường giải mã mềm cho P5 (`forceSoftwareDecode` có thể không cần).
+Ghi chú: llvmpipe ≠ GPU di động (Mali/Adreno); đây là tái hiện logic, không thay thế thử máy thật.
+
 ## 6. Việc phải làm trên máy thật (chưa làm — KHÔNG tuyên bố parity)
 
 Ma trận (mỗi ô: ảnh chụp cùng khung + chẩn đoán "Bộ kết xuất" + số liệu): mpv độc lập (cùng bản `97f1d5071`) / app cũ / app mới × {SDR BT.709, HDR10, HDR10+, DV P5, P7, P8.1, HEVC Main10 4K, AV1} × {màn SDR, màn HDR} × {cửa sổ, toàn màn hình} + phụ đề (SRT/ASS), đồng bộ âm thanh, tua/resume, GPU %, khung rơi (`vo-drop-frame-count`, `decoder-frame-drop-count`), RAM. Lệnh gợi ý mpv độc lập: `mpv --vo=gpu-next --hwdec=auto <file>` rồi `Shift+I` / `Shift+O`.

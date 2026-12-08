@@ -1,8 +1,9 @@
+import os
 import socket, json, subprocess, sys, time, os
 clip, vo, out, extra = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 sock = f"/tmp/gn/val/{vo}.sock"
 if os.path.exists(sock): os.remove(sock)
-p = subprocess.Popen(["mpv","--no-config","--no-audio","--hwdec=no","--vo="+vo,"--gpu-api=opengl","--gpu-context=x11egl","--gpu-sw","--pause","--start=1","--geometry=1280x720","--no-osc","--osd-level=0","--input-ipc-server="+sock,"--msg-level=all=v",clip,*extra],stdout=open(out+".log","w"),stderr=subprocess.STDOUT)
+p = subprocess.Popen([os.environ.get("MPVBIN","mpv"),"--no-config","--no-audio","--hwdec=no","--vo="+vo,"--gpu-api=opengl","--gpu-context=x11egl","--gpu-sw","--pause","--start=3","--geometry=1280x720","--osd-level=0","--input-ipc-server="+sock,"--msg-level=all=v",clip,*extra],stdout=open(out+".log","w"),stderr=subprocess.STDOUT)
 for _ in range(100):
     if os.path.exists(sock): break
     time.sleep(0.1)
