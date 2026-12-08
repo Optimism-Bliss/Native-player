@@ -120,7 +120,7 @@ Không làm được ở môi trường này:
 
 | Việc | Trạng thái |
 | --- | --- |
-| Biên dịch Kotlin | CI xanh: run 48008058509 (job `android` dựng APK, `check` = analyze + test), commit 7a6f1ac… xem `git log` |
+| Biên dịch Kotlin | CI xanh: run 48008058509 (job `android` dựng APK, `check` = analyze + test), trên commit 4107896 |
 | So sánh với trình phát tham chiếu (mpv/VLC/Kodi trên cùng màn hình) | **chưa làm** |
 | SDR H.264, SDR HEVC, HDR10 HEVC Main10, DV P5, DV P7 MEL/FEL, DV P8.1, HDR10+ trên máy SDR / HDR10 / DV | **chưa thử trên máy thật** |
 | Phụ đề, âm thanh, tua, tiếp tục, tốc độ sau thay đổi | không đụng tới ngoài `open` (Dart thêm một bước preflight ≤ 3 s; thất bại thì mở như cũ) và renderer video; chưa chạy trên máy |
