@@ -84,6 +84,7 @@ class HdrService {
     required Uri url,
     required PlayerEngine engine,
     required bool zeroCopy,
+    bool gpuNext = false,
   }) async {
     final caps = await HdrService.caps();
     final dovi = caps.known ? await probe(key, url) : null;
@@ -92,6 +93,7 @@ class HdrService {
       device: caps,
       dovi: dovi,
       zeroCopy: zeroCopy,
+      gpuNext: gpuNext,
     );
     if (dovi != null) {
       appLog('hdr: ${dovi.label} level ${dovi.level} compat ${dovi.blCompat} -> $plan');

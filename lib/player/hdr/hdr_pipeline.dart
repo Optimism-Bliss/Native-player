@@ -146,6 +146,7 @@ class HdrPlan {
     this.fallbackReason,
     this.rewriteToBaseLayer = false,
     this.forceCopyDecode = false,
+    this.forceSoftwareDecode = false,
     this.blocked = false,
     this.baseLayer = BaseLayer.none,
   });
@@ -169,6 +170,10 @@ class HdrPlan {
   /// copy mode lets it tone-map.
   final bool forceCopyDecode;
 
+  /// mpv + gpu-next: Dolby Vision RPU only reaches libplacebo from ffmpeg's software HEVC decoder
+  /// (MediaCodec drops it), so profile 5 is decoded in software to be reshaped to a normal picture.
+  final bool forceSoftwareDecode;
+
   /// Do not start playback; show [fallbackReason] and the "Đổi bản / nguồn" choices.
   final bool blocked;
   final BaseLayer baseLayer;
@@ -183,6 +188,7 @@ class HdrPlan {
     'fallback': fallbackReason,
     'baseLayerRewrite': rewriteToBaseLayer,
     'forceCopy': forceCopyDecode,
+    'forceSoftware': forceSoftwareDecode,
     'blocked': blocked,
   };
 
@@ -201,6 +207,7 @@ HdrPlan planHdr({
   DoviConfig? dovi,
   VideoSignal? signal,
   bool zeroCopy = false,
+  bool gpuNext = false,
 }) {
   final transfer = signal?.transfer ?? Transfer.unknown;
   if (!device.known) {
@@ -294,6 +301,21 @@ HdrPlan planHdr({
         : device.dvDecoderProfiles.contains(dovi.profile)
         ? 'màn hình không hiển thị Dolby Vision nên dùng lớp nền'
         : 'bộ giải mã DV của máy không hỗ trợ profile ${dovi.profile}';
+    if (base == BaseLayer.none && engine == PlayerEngine.mpv && gpuNext) {
+      // libplacebo (gpu-next) reshapes IPTPQc2 using the RPU; ffmpeg only exposes the RPU when it decodes
+      // HEVC itself, so this path is software decoding (heavy at 4K): said out loud, never silent.
+      return HdrPlan(
+        pipeline: Pipeline.dolbyVisionConvert,
+        source: label,
+        output: 'SDR (libplacebo chuyển đổi Dolby Vision bằng RPU)',
+        reason: 'gpu-next đọc RPU của ${dovi.label}',
+        fallbackReason:
+            'giải mã mềm (không dùng phần cứng) để lấy RPU; có thể giật ở 4K trên máy yếu. '
+            'Nếu giật, chọn bản HDR10/SDR qua "Đổi bản / nguồn".',
+        forceSoftwareDecode: true,
+        baseLayer: base,
+      );
+    }
     if (base == BaseLayer.none) {
       // Profile 5 (and any profile without a compatible base layer): the picture is IPTPQc2,
       // which only a DV-aware decoder / renderer can show. Never pass it off as HDR10, never

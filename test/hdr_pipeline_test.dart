@@ -277,4 +277,46 @@ void main() {
     expect(m['baseLayerRewrite'], true);
     expect(DeviceHdrCaps.fromMap(dvTv.toMap()).dvDecoderProfiles, {5, 8});
   });
+
+  group('mpv with gpu-next (libplacebo)', () {
+    HdrPlan gn(DoviConfig? dovi, {DeviceHdrCaps? dev, Transfer t = Transfer.unknown}) => planHdr(
+      engine: PlayerEngine.mpv,
+      device: dev ?? hdr10Tv,
+      dovi: dovi,
+      signal: VideoSignal(transfer: t),
+      gpuNext: true,
+    );
+
+    test('P5 is converted by libplacebo with software decoding, not blocked', () {
+      final p = gn(p5);
+      expect(p.pipeline, Pipeline.dolbyVisionConvert);
+      expect(p.blocked, false);
+      expect(p.forceSoftwareDecode, true);
+      expect(p.fallbackReason, contains('giải mã mềm'));
+      expect(p.toMap()['forceSoftware'], true);
+    });
+
+    test('without gpu-next P5 stays blocked', () {
+      final p = planHdr(engine: PlayerEngine.mpv, device: hdr10Tv, dovi: p5);
+      expect(p.blocked, true);
+      expect(p.forceSoftwareDecode, false);
+    });
+
+    test('P7 / P8.1 keep the hardware-decoded base layer', () {
+      for (final d in [p7, p81]) {
+        final p = gn(d);
+        expect(p.pipeline, Pipeline.dolbyVisionBaseLayer);
+        expect(p.forceSoftwareDecode, false);
+      }
+    });
+
+    test('media3 ignores the flag', () {
+      final p = planHdr(engine: PlayerEngine.media3, device: hdr10Tv, dovi: p5, gpuNext: true);
+      expect(p.blocked, true);
+    });
+
+    test('plain HDR10 is unchanged', () {
+      expect(gn(null, t: Transfer.pq).pipeline, Pipeline.toneMapToSdr);
+    });
+  });
 }

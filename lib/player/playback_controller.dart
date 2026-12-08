@@ -90,6 +90,9 @@ class PlayerHost {
     appLog('player: decoding -> $hwdec');
   }
 
+  /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
+  static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
+
   static Future<PlayerHost> _create() async {
     MediaKit.ensureInitialized();
     final fontsDir = await SubtitleFonts.prepare();
@@ -106,14 +109,15 @@ class PlayerHost {
     final zeroCopy = TvPlaybackPrefs.zeroCopy;
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
+    final vo = _gpuNextActive ? 'gpu-next' : 'gpu';
     final video = VideoController(
       player,
       configuration: zeroCopy
-          ? const VideoControllerConfiguration(hwdec: 'mediacodec,mediacodec-copy')
-          : const VideoControllerConfiguration(enableHardwareAcceleration: true),
+          ? VideoControllerConfiguration(vo: vo, hwdec: 'mediacodec,mediacodec-copy')
+          : VideoControllerConfiguration(vo: vo, enableHardwareAcceleration: true),
     );
     appLog(
-      'player: ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
+      'player: vo=$vo, ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
       '${TvPlaybackPrefs.matchFrameRate ? ', frame-rate matching' : ''}',
     );
     final host = PlayerHost._(player, video);
@@ -127,6 +131,14 @@ class PlayerHost {
       lastMpv = line;
       mpvLines++;
       appLog(line);
+      if (PlayerSettings.gpuNext &&
+          l.level == 'error' &&
+          RegExp(r'gpu-next|libplacebo|selected video_out', caseSensitive: false).hasMatch(l.text)) {
+        // the renderer cannot start on this device: back to the old one from the next launch on
+        PlayerSettings.gpuNext = false;
+        unawaited(PlayerSettings.save());
+        appLog('player: gpu-next không khởi tạo được, đã tắt (dùng vo=gpu từ lần mở app sau)');
+      }
     });
     final native = player.platform;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
@@ -479,6 +491,7 @@ class PlaybackController {
       url: url,
       engine: _engine,
       zeroCopy: TvPlaybackPrefs.zeroCopy,
+      gpuNext: PlayerHost._gpuNextActive,
     );
     if (_disposed || generation != _openGeneration) return;
     _dovi = hdr.dovi;
@@ -559,7 +572,20 @@ class PlaybackController {
   /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
   Future<void> _applyDecodeFor(HdrPlan plan) async {
     final n = player.platform;
-    if (n is! NativePlayer || !TvPlaybackPrefs.zeroCopy) return;
+    if (n is! NativePlayer) return;
+    if (plan.forceSoftwareDecode) {
+      await n.setProperty('hwdec', 'no');
+      _hwdecForcedCopy = true; // restored for the next file like the copy override
+      appLog('hdr: giải mã mềm cho ${plan.source} (gpu-next cần RPU từ ffmpeg)');
+      return;
+    }
+    if (!TvPlaybackPrefs.zeroCopy) {
+      if (_hwdecForcedCopy) {
+        await n.setProperty('hwdec', 'auto-safe'); // media_kit's default off TV
+        _hwdecForcedCopy = false;
+      }
+      return;
+    }
     if (plan.forceCopyDecode && !_hwdecForcedCopy) {
       await n.setProperty('hwdec', 'mediacodec-copy');
       _hwdecForcedCopy = true;
@@ -591,6 +617,7 @@ class PlaybackController {
       dovi: _dovi,
       signal: VideoSignal(transfer: transfer, primaries: primaries),
       zeroCopy: TvPlaybackPrefs.zeroCopy,
+      gpuNext: PlayerHost._gpuNextActive,
     );
     if (_disposed) return;
     hdrPlan.value = plan;
@@ -1238,7 +1265,7 @@ class PlaybackController {
       // the libmpv instance is shared: back to the user's decoding mode for the next file
       _hwdecForcedCopy = false;
       final n = player.platform;
-      if (n is NativePlayer) await n.setProperty('hwdec', 'mediacodec,mediacodec-copy');
+      if (n is NativePlayer) await n.setProperty('hwdec', TvPlaybackPrefs.zeroCopy ? 'mediacodec,mediacodec-copy' : 'auto-safe');
     }
     index.dispose();
     error.dispose();
