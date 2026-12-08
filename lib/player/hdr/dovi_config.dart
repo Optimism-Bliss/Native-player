@@ -28,11 +28,13 @@ class DoviConfig {
 
   /// The compatibility id; for profiles whose id is fixed by definition it is implied when the
   /// record is missing (5 → none, 7 → HDR10). Other profiles stay null: P8 can be 8.1, 8.2 or 8.4.
-  int? get effectiveBlCompat => blCompat ?? switch (profile) {
-    5 => 0,
-    7 => 6,
-    _ => null,
-  };
+  int? get effectiveBlCompat =>
+      blCompat ??
+      switch (profile) {
+        5 => 0,
+        7 => 6,
+        _ => null,
+      };
 
   bool get hasEnhancementLayer => elPresent || profile == 7 || profile == 4;
   String get elKind => profile == 7 ? 'FEL/MEL' : 'EL';
@@ -68,7 +70,8 @@ class DoviConfig {
   static DoviConfig? fromCodecs(String? codecs) {
     if (codecs == null) return null;
     for (final part in codecs.split(',')) {
-      final m = RegExp(r'^\s*(dvhe|dvh1|dvav|dva1|dav1)\.(\d{2})\.(\d{2})\s*$').firstMatch(part);
+      final m = RegExp(r'^\s*(dvhe|dvh1|dvav|dva1|dav1)\.(\d{2})\.(\d{2})\s*$')
+          .firstMatch(part);
       if (m == null) continue;
       return DoviConfig(profile: int.parse(m[2]!), level: int.parse(m[3]!));
     }
@@ -80,7 +83,11 @@ class DoviConfig {
     final out = Uint8List(24);
     out[0] = 1;
     out[2] = (profile << 1) | (level >> 5);
-    out[3] = ((level & 31) << 3) | ((rpuPresent ? 1 : 0) << 2) | ((elPresent ? 1 : 0) << 1) | (blPresent ? 1 : 0);
+    out[3] =
+        ((level & 31) << 3) |
+        ((rpuPresent ? 1 : 0) << 2) |
+        ((elPresent ? 1 : 0) << 1) |
+        (blPresent ? 1 : 0);
     out[4] = (blCompat ?? 0) << 4;
     return out;
   }
@@ -95,5 +102,6 @@ class DoviConfig {
   };
 
   @override
-  String toString() => '$label level $level${blCompat != null ? ' compat $blCompat' : ''}';
+  String toString() =>
+      '$label level $level${blCompat != null ? ' compat $blCompat' : ''}';
 }

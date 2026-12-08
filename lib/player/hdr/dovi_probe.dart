@@ -26,12 +26,20 @@ class MemorySource implements RangeSource {
   @override
   Future<Uint8List?> read(int offset, int length) async {
     if (offset >= bytes.length) return Uint8List(0);
-    return Uint8List.sublistView(bytes, offset, (offset + length).clamp(0, bytes.length));
+    return Uint8List.sublistView(
+      bytes,
+      offset,
+      (offset + length).clamp(0, bytes.length),
+    );
   }
 }
 
 class HttpRangeSource implements RangeSource {
-  HttpRangeSource(this.url, {this.headers = const {}, this.timeout = const Duration(seconds: 3)});
+  HttpRangeSource(
+    this.url, {
+    this.headers = const {},
+    this.timeout = const Duration(seconds: 3),
+  });
   final Uri url;
   final Map<String, String> headers;
   final Duration timeout;
@@ -43,7 +51,10 @@ class HttpRangeSource implements RangeSource {
     try {
       final req = await client.getUrl(url).timeout(timeout);
       headers.forEach(req.headers.set);
-      req.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-${offset + length - 1}');
+      req.headers.set(
+        HttpHeaders.rangeHeader,
+        'bytes=$offset-${offset + length - 1}',
+      );
       final res = await req.close().timeout(timeout);
       if (res.statusCode == 416) return Uint8List(0);
       if (res.statusCode != 206 && !(res.statusCode == 200 && offset == 0)) {
@@ -72,7 +83,10 @@ const _maxMoov = 16 << 20;
 Future<DoviConfig?> probeDolbyVision(RangeSource src) async {
   final head = await src.read(0, _headBytes);
   if (head == null || head.length < 12) return null;
-  if (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3) {
+  if (head[0] == 0x1A &&
+      head[1] == 0x45 &&
+      head[2] == 0xDF &&
+      head[3] == 0xA3) {
     return doviFromMatroska(head);
   }
   if (_fourcc(head, 4) == 'ftyp') return _probeMp4(src, head);
@@ -173,7 +187,18 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end) {
     if (entryEnd > end || entryEnd <= at) return null;
     // visual sample entry: 78 bytes of fixed fields, then child boxes
     final childStart = at + hl + 78;
-    if (const {'hvc1', 'hev1', 'dvh1', 'dvhe', 'avc1', 'avc3', 'dva1', 'dvav', 'av01', 'dav1'}.contains(type) &&
+    if (const {
+          'hvc1',
+          'hev1',
+          'dvh1',
+          'dvhe',
+          'avc1',
+          'avc3',
+          'dva1',
+          'dvav',
+          'av01',
+          'dav1',
+        }.contains(type) &&
         childStart < entryEnd) {
       var c = childStart;
       while (c + 8 <= entryEnd) {
@@ -182,7 +207,9 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end) {
         final (ct, chl, csize) = ch;
         if (csize < chl || c + csize > entryEnd) break;
         if (ct == 'dvcC' || ct == 'dvvC' || ct == 'dvwC') {
-          final r = DoviConfig.fromRecord(Uint8List.sublistView(b, c + chl, c + csize));
+          final r = DoviConfig.fromRecord(
+            Uint8List.sublistView(b, c + chl, c + csize),
+          );
           if (r != null) return r;
         }
         c += csize;
@@ -218,7 +245,9 @@ DoviConfig? doviFromMatroska(Uint8List b) {
   while (at < segEnd) {
     final e = _ebmlElement(b, at, segEnd);
     if (e == null) return null;
-    if (e.id == _idTracks) return _scanTracks(b, e.dataStart, e.end.clamp(0, b.length));
+    if (e.id == _idTracks) {
+      return _scanTracks(b, e.dataStart, e.end.clamp(0, b.length));
+    }
     at = e.end;
   }
   return null;
@@ -316,5 +345,7 @@ int _vintLength(int first) {
   return n;
 }
 
-int _u32(Uint8List b, int at) => (b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3];
-String _fourcc(Uint8List b, int at) => String.fromCharCodes(b.sublist(at, at + 4));
+int _u32(Uint8List b, int at) =>
+    (b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3];
+String _fourcc(Uint8List b, int at) =>
+    String.fromCharCodes(b.sublist(at, at + 4));

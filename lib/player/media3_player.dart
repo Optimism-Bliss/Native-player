@@ -107,6 +107,7 @@ class Media3Player extends PlatformPlayer {
         if (t is Map) t,
     ];
 
+    final hdr = this.hdr;
     final audios = list('audio'), subs = list('subs'), videos = list('video');
     final tracks = Tracks(
       video: [VideoTrack.auto(), VideoTrack.no(), ...videos.map(video)],
@@ -121,7 +122,17 @@ class Media3Player extends PlatformPlayer {
       audio: selAudio == null ? AudioTrack.auto() : audio(selAudio),
       subtitle: s['subsOff'] == true || selSub == null ? SubtitleTrack.no() : sub(selSub),
     );
-    final params = VideoParams(w: w, h: h, dw: w, dh: h);
+    // colour signalling the decoder reported (HdrSupport.describeColor): the "HDR10" chip and the diagnostics
+    final input = hdr['input'] is Map ? hdr['input'] as Map : const {};
+    final params = VideoParams(
+      w: w,
+      h: h,
+      dw: w,
+      dh: h,
+      primaries: input['primaries'] as String?,
+      gamma: input['transfer'] as String?,
+      colorlevels: input['range'] as String?,
+    );
 
     state = state.copyWith(
       position: position,
@@ -154,6 +165,9 @@ class Media3Player extends PlatformPlayer {
     videoParamsController.add(params);
   }
 
+  /// Colour signalling, decoder type and Dolby Vision decision of the current file (Media3Host.kt `hdr`).
+  Map<Object?, Object?> get hdr => _info['hdr'] is Map ? _info['hdr'] as Map<Object?, Object?> : const {};
+
   /// Ids the app treats as "real" tracks (for its ActiveTracks).
   String get selectedAudioId => state.track.audio.id;
   String get selectedSubtitleId => state.track.subtitle.id;
@@ -180,7 +194,13 @@ class Media3Player extends PlatformPlayer {
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     if (playable is! Media) throw UnsupportedError('Media3: one file at a time');
-    await _call('open', {'url': playable.uri, 'startMs': playable.start?.inMilliseconds ?? 0, 'play': play});
+    await _call('open', {
+      'url': playable.uri,
+      'startMs': playable.start?.inMilliseconds ?? 0,
+      'play': play,
+      // the file's Dolby Vision record (lib/player/hdr), so the decoder choice does not depend on guesses
+      'dv': playable.extras?['dv'],
+    });
   }
 
   @override

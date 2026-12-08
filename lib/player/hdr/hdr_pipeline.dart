@@ -46,7 +46,10 @@ class DeviceHdrCaps {
     displayHlg: m['hlg'] == true,
     displayHdr10Plus: m['hdr10plus'] == true,
     displayDolbyVision: m['dv'] == true,
-    dvDecoderProfiles: {for (final p in (m['dvProfiles'] as List? ?? const [])) (p as num).toInt()},
+    dvDecoderProfiles: {
+      for (final p in (m['dvProfiles'] as List? ?? const []))
+        (p as num).toInt(),
+    },
     hevcMain10Hdr10Decoder: m['hevcHdr10'] != false,
     maxLuminance: (m['maxLuminance'] as num?)?.toDouble(),
   );
@@ -74,7 +77,11 @@ Transfer transferFromMpv(String? gamma) => switch (gamma) {
 
 /// Colour signal of the base picture (mpv `video-params`, Media3 `Format.colorInfo`).
 class VideoSignal {
-  const VideoSignal({this.transfer = Transfer.unknown, this.primaries, this.bitDepth});
+  const VideoSignal({
+    this.transfer = Transfer.unknown,
+    this.primaries,
+    this.bitDepth,
+  });
   final Transfer transfer;
   final String? primaries; // 'bt.2020', 'bt.709', …
   final int? bitDepth;
@@ -101,6 +108,9 @@ enum Pipeline {
 
   /// Cannot be shown with correct colour on this engine / device: explicit compatibility fallback.
   unsupported,
+
+  /// Device capabilities are unknown (desktop, iOS, native query failed): the player decides alone.
+  unmanaged,
 }
 
 /// What a Dolby Vision base layer carries.
@@ -193,13 +203,39 @@ HdrPlan planHdr({
   bool zeroCopy = false,
 }) {
   final transfer = signal?.transfer ?? Transfer.unknown;
+  if (!device.known) {
+    // Nothing is known about the display or the decoders (desktop builds of mpv may well do Dolby Vision
+    // themselves): describe the stream, change nothing.
+    final src =
+        dovi?.label ??
+        switch (transfer) {
+          Transfer.pq => 'HDR10',
+          Transfer.hlg => 'HLG',
+          _ => 'SDR',
+        };
+    return HdrPlan(
+      pipeline: Pipeline.unmanaged,
+      source: src,
+      output: 'do trình phát tự xử lý',
+      reason: 'không biết khả năng của thiết bị',
+    );
+  }
   // mpv shows HDR through its own renderer: SDR output only (no HDR swapchain on Android GL).
   final canOutputHdr = engine == PlayerEngine.media3;
   final copyNeeded = engine == PlayerEngine.mpv && zeroCopy;
 
-  HdrPlan baseOrHdr(String source, BaseLayer base, {bool dv = false, bool rewrite = false, String? reason, String? fallback}) {
+  HdrPlan baseOrHdr(
+    String source,
+    BaseLayer base, {
+    bool dv = false,
+    bool rewrite = false,
+    String? reason,
+    String? fallback,
+  }) {
     final hdrSignal = base == BaseLayer.hdr10 || base == BaseLayer.hlg;
-    final displayOk = base == BaseLayer.hdr10 ? device.displayHdr10 || device.displayHdr10Plus : device.displayHlg;
+    final displayOk = base == BaseLayer.hdr10
+        ? device.displayHdr10 || device.displayHdr10Plus
+        : device.displayHlg;
     final pipeline = dv
         ? Pipeline.dolbyVisionBaseLayer
         : !hdrSignal
@@ -213,9 +249,11 @@ HdrPlan planHdr({
     } else if (canOutputHdr && displayOk) {
       output = base == BaseLayer.hlg ? 'HLG trực tiếp' : 'HDR10 trực tiếp';
     } else if (!canOutputHdr) {
-      output = 'SDR (mpv ánh xạ tông, màn hình không nhận HDR từ trình phát này)';
+      output =
+          'SDR (mpv ánh xạ tông, màn hình không nhận HDR từ trình phát này)';
     } else {
-      output = 'SDR (ánh xạ tông; màn hình không báo hỗ trợ ${base == BaseLayer.hlg ? 'HLG' : 'HDR10'})';
+      output =
+          'SDR (ánh xạ tông; màn hình không báo hỗ trợ ${base == BaseLayer.hlg ? 'HLG' : 'HDR10'})';
     }
     return HdrPlan(
       pipeline: pipeline,
@@ -231,21 +269,30 @@ HdrPlan planHdr({
 
   if (dovi != null) {
     final label = dovi.label;
-    final nativeOk = engine == PlayerEngine.media3 && device.dvDecoderProfiles.contains(dovi.profile);
+    final base = baseLayerOf(dovi, transfer);
+    // Same rule as DvPolicy.plan (HdrSupport.kt): a DV decoder is used when it supports the profile and the
+    // display shows Dolby Vision, or when there is no base layer to fall back to (profile 5).
+    final nativeOk =
+        engine == PlayerEngine.media3 &&
+        device.dvDecoderProfiles.contains(dovi.profile) &&
+        (device.displayDolbyVision || base == BaseLayer.none);
     if (nativeOk) {
       return HdrPlan(
         pipeline: Pipeline.nativeDolbyVision,
         source: label,
-        output: device.displayDolbyVision ? 'Dolby Vision trực tiếp' : 'Dolby Vision (bộ giải mã tự chuyển cho màn hình)',
+        output: device.displayDolbyVision
+            ? 'Dolby Vision trực tiếp'
+            : 'Dolby Vision (bộ giải mã tự chuyển cho màn hình)',
         reason: 'bộ giải mã DV của máy hỗ trợ profile ${dovi.profile}',
-        baseLayer: baseLayerOf(dovi, transfer),
+        baseLayer: base,
       );
     }
-    final base = baseLayerOf(dovi, transfer);
     final why = engine == PlayerEngine.mpv
         ? 'libmpv không dùng bộ giải mã Dolby Vision'
         : device.dvDecoderProfiles.isEmpty
         ? 'máy không có bộ giải mã Dolby Vision'
+        : device.dvDecoderProfiles.contains(dovi.profile)
+        ? 'màn hình không hiển thị Dolby Vision nên dùng lớp nền'
         : 'bộ giải mã DV của máy không hỗ trợ profile ${dovi.profile}';
     if (base == BaseLayer.none) {
       // Profile 5 (and any profile without a compatible base layer): the picture is IPTPQc2,
@@ -262,13 +309,15 @@ HdrPlan planHdr({
         blocked: true,
       );
     }
-    if (!device.hevcMain10Hdr10Decoder && (base == BaseLayer.hdr10 || base == BaseLayer.hlg)) {
+    if (!device.hevcMain10Hdr10Decoder &&
+        (base == BaseLayer.hdr10 || base == BaseLayer.hlg)) {
       return HdrPlan(
         pipeline: Pipeline.unsupported,
         source: label,
         output: 'không giải mã được lớp nền',
         reason: 'thiếu bộ giải mã HEVC Main10 HDR10',
-        fallbackReason: 'máy không có bộ giải mã HEVC Main10 HDR10 để phát lớp nền của ${dovi.label}.',
+        fallbackReason:
+            'máy không có bộ giải mã HEVC Main10 HDR10 để phát lớp nền của ${dovi.label}.',
         blocked: true,
       );
     }
@@ -278,7 +327,9 @@ HdrPlan planHdr({
       dv: true,
       rewrite: engine == PlayerEngine.media3,
       reason: 'phát lớp nền ${_baseName(base)} ($why)',
-      fallback: dovi.hasEnhancementLayer ? 'bỏ lớp tăng cường (${dovi.elKind})' : null,
+      fallback: dovi.hasEnhancementLayer
+          ? 'bỏ lớp tăng cường (${dovi.elKind})'
+          : null,
     );
   }
 
