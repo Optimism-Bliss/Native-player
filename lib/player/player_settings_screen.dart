@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../util/tv_mode.dart';
 import 'pip.dart';
 import 'playback_controller.dart';
+import 'hdr/renderer.dart';
 import 'player_settings.dart';
 import 'subtitle_style.dart';
 import 'tv_playback_prefs.dart';
@@ -245,14 +246,18 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               icon: IconsaxPlusLinear.element_3,
             ),
           ],
-          if (Platform.isAndroid) ...[
+          if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) ...[
             _header('Hình ảnh (mpv)'),
-            _switch(
-              'Bộ kết xuất gpu-next (libplacebo)',
-              'Ánh xạ tông HDR10 đúng chuẩn và chuyển đổi Dolby Vision profile 5 (giải mã mềm). Áp dụng khi mở lại app; '
-                  'tự tắt nếu máy không khởi tạo được. Không áp dụng cho Media3 (Android TV mặc định).',
-              PlayerSettings.gpuNext,
-              (v) => _set(() => PlayerSettings.gpuNext = v),
+            _choices<VideoRenderer>(
+              'Bộ kết xuất video',
+              'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '
+                  'nếu không thì GPU cũ — lý do ghi trong chẩn đoán. Áp dụng khi mở lại app. Không áp dụng cho Media3.',
+              [for (final v in VideoRenderer.values) (v, v.label)],
+              PlayerSettings.renderer,
+              (v) => _set(() {
+                PlayerSettings.renderer = v;
+                if (v == VideoRenderer.gpuNext) PlayerSettings.gpuNextFailed = false;
+              }),
               icon: IconsaxPlusLinear.video_square,
             ),
           ],

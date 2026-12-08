@@ -12,6 +12,7 @@ import '../util/tv_mode.dart';
 import 'hdr/dovi_config.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
+import 'hdr/renderer.dart';
 import 'media3_player.dart';
 import 'subtitle_style.dart';
 import 'player_settings.dart';
@@ -90,8 +91,12 @@ class PlayerHost {
     appLog('player: decoding -> $hwdec');
   }
 
-  /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
-  static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
+  /// What libmpv was asked to render with ("gpu-next" | "gpu"), from the setting + this device's history, and
+  /// what is verified active once a picture is up. Android: the bundled build has libplacebo; Windows / Linux:
+  /// the native Render API side reports whether the libmpv in use can (client API >= 2.7).
+  static RendererState renderer = const RendererState(requested: 'gpu');
+  static bool get _gpuNextActive => renderer.isGpuNext;
+  static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
   static String get baseHwdec => TvPlaybackPrefs.zeroCopy
@@ -114,7 +119,18 @@ class PlayerHost {
     final zeroCopy = TvPlaybackPrefs.zeroCopy;
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
-    final vo = _gpuNextActive ? 'gpu-next' : 'gpu';
+    final request = _rendererManaged
+        ? resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed)
+        : 'gpu';
+    renderer = RendererState(requested: request);
+    final rendererTarget = player.platform;
+    if (!Platform.isAndroid && _rendererManaged && rendererTarget is NativePlayer) {
+      // read by the native Render API code when the output is created (before VideoController below)
+      await rendererTarget.setProperty('user-data/torbox/renderer-request', request);
+    }
+    // Android drives mpv with --vo (gpu / gpu-next); desktop keeps media_kit's `libmpv` output and picks the renderer
+    // through the Render API. Other platforms are untouched.
+    final vo = Platform.isAndroid ? request : null;
     final video = VideoController(
       player,
       configuration: zeroCopy
@@ -122,7 +138,7 @@ class PlayerHost {
           : VideoControllerConfiguration(vo: vo, enableHardwareAcceleration: true),
     );
     appLog(
-      'player: vo=$vo, ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
+      'player: renderer=$request (setting ${PlayerSettings.renderer.name}), ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
       '${TvPlaybackPrefs.matchFrameRate ? ', frame-rate matching' : ''}',
     );
     final host = PlayerHost._(player, video);
@@ -143,11 +159,11 @@ class PlayerHost {
       appLog(line);
       // Only a renderer that never started counts: the same init error twice before the first picture. Surface
       // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
-      if (PlayerSettings.gpuNext && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
+      if (renderer.requested == 'gpu-next' && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
         if (++voFailures >= 2) {
-          PlayerSettings.gpuNext = false;
+          PlayerSettings.gpuNextFailed = true;
           unawaited(PlayerSettings.save());
-          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu, đã tắt (vo=gpu từ lần mở app sau)');
+          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu: chế độ Tự động dùng GPU cũ từ lần mở app sau');
         }
       }
     });
@@ -625,11 +641,32 @@ class PlaybackController {
       gpuNext: PlayerHost._gpuNextActive,
     );
     if (_disposed) return;
+    await _verifyRenderer();
     hdrPlan.value = plan;
     appLog('hdr: $plan');
     if (!isMedia3 && plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec') {
       await _applyDecodeFor(plan);
     }
+  }
+
+  /// Reads what libmpv is really rendering with (never trusts the request) and logs it once per change.
+  Future<void> _verifyRenderer() async {
+    final p = player.platform;
+    if (p is! NativePlayer || !PlayerHost._rendererManaged) return;
+    String active;
+    String note = '';
+    if (Platform.isAndroid) {
+      active = await _prop('current-vo'); // mpv reports the selected vo for the --vo path
+      if (active.isEmpty) return;
+    } else {
+      active = await _prop('user-data/torbox/renderer');
+      note = await _prop('user-data/torbox/renderer-note');
+      if (active.isEmpty) return;
+    }
+    final prev = PlayerHost.renderer;
+    final next = prev.verified(active, note);
+    if (prev.active != next.active) appLog('player: $next');
+    PlayerHost.renderer = next;
   }
 
   /// Rows for the diagnostics overlay: the signal, the Dolby Vision record, the display, the decision.
@@ -659,6 +696,9 @@ class PlaybackController {
         ? 'hệ thống (compositor/màn hình)'
         : '${await _prop('tone-mapping')} · target-trc ${await _prop('target-trc')} · peak ${await _prop('hdr-compute-peak')}';
     return [
+      if (PlayerHost._rendererManaged)
+        ('Bộ kết xuất', '${PlayerHost.renderer} · cài đặt ${PlayerSettings.renderer.label}'
+            ' · vo ${await _prop('current-vo')} · mpv ${await _prop('mpv-version')}'),
       ('HDR', '${plan.source} → ${plan.output}'),
       ('Đường phát', '${plan.pipeline.name}${plan.reason.isEmpty ? '' : ' · ${plan.reason}'}'),
       if (plan.fallbackReason != null) ('Dự phòng', plan.fallbackReason!),

@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hdr/renderer.dart';
+
 import '../util/tv_mode.dart';
 
 /// Player settings (Settings → Trình phát), after Fladder's player settings page.
@@ -31,9 +33,11 @@ class PlayerSettings {
   /// Windows, thử nghiệm (ẩn): nút ▦ Ô trên trang phim và màn hình xem 2–4 video cùng lúc.
   static bool multiView = false;
 
-  /// Android (libmpv): bộ kết xuất libplacebo (`vo=gpu-next`): ánh xạ tông HDR10 đúng chuẩn, chuyển đổi Dolby Vision
-  /// (profile 5 cần giải mã mềm). Tắt = `vo=gpu` cũ. Tự tắt nếu gpu-next không khởi tạo được.
-  static bool gpuNext = false;
+  /// libmpv: bộ kết xuất video. Tự động = GPU Next (libplacebo) khi bản libmpv hỗ trợ, nếu không thì GPU cũ.
+  static VideoRenderer renderer = VideoRenderer.auto;
+
+  /// GPU Next đã không khởi tạo được trên máy này (giữ giữa các lần mở app): Tự động dùng GPU cũ, có ghi log.
+  static bool gpuNextFailed = false;
 
   /// Android phones: ask for a screen refresh rate that fits the film (24 fps → 120 Hz) while playing.
   static bool phoneFrameRate = true;
@@ -74,7 +78,8 @@ class PlayerSettings {
     swipeGestures = p.getBool('ps_swipe') ?? true;
     autoPip = p.getBool('ps_auto_pip') ?? true;
     multiView = p.getBool('ps_multi_view') ?? false;
-    gpuNext = p.getBool('ps_gpu_next') ?? false;
+    renderer = VideoRenderer.parse(p.getString('ps_renderer'));
+    gpuNextFailed = p.getBool('ps_gpu_next_failed') ?? false;
     phoneFrameRate = p.getBool('ps_phone_fps') ?? true;
     debugOverlay = p.getBool('ps_debug') ?? false;
   }
@@ -91,7 +96,8 @@ class PlayerSettings {
     await p.setBool('ps_swipe', swipeGestures);
     await p.setBool('ps_auto_pip', autoPip);
     await p.setBool('ps_multi_view', multiView);
-    await p.setBool('ps_gpu_next', gpuNext);
+    await p.setString('ps_renderer', renderer.name);
+    await p.setBool('ps_gpu_next_failed', gpuNextFailed);
     await p.setBool('ps_phone_fps', phoneFrameRate);
     await p.setBool('ps_debug', debugOverlay);
   }

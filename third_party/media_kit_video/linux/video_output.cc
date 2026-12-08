@@ -15,6 +15,70 @@
 #include <gdk/gdkwayland.h>
 #include <gdk/gdkx.h>
 
+// ---- gpu-next / renderer selection (client API 2.7, mpv >= 0.43 dev) -------------------------------------
+// Dart sets user-data/torbox/renderer-request ("auto" | "gpu-next" | "gpu") before the output is created.
+// The outcome is written back to user-data/torbox/renderer(-note) so the app can show what is really active.
+// Older libmpv (API < 2.7) has no renderer parameter: it always renders with the legacy gpu renderer.
+static const mpv_render_param_type kRenderParamRenderer =
+    static_cast<mpv_render_param_type>(23);  // MPV_RENDER_PARAM_RENDERER
+
+static std::string TorboxRendererRequest(mpv_handle* h) {
+  char* v = mpv_get_property_string(h, "user-data/torbox/renderer-request");
+  std::string s = v ? v : "auto";
+  if (v) mpv_free(v);
+  return s;
+}
+
+static void TorboxRendererReport(mpv_handle* h, const std::string& request,
+                                 const std::string& active,
+                                 const std::string& note) {
+  mpv_set_property_string(h, "user-data/torbox/renderer", active.c_str());
+  mpv_set_property_string(h, "user-data/torbox/renderer-note", note.c_str());
+  std::cout << "media_kit: renderer request=" << request
+            << " active=" << active
+            << (note.empty() ? "" : " note=" + note)
+            << " api=" << (mpv_client_api_version() >> 16) << "."
+            << (mpv_client_api_version() & 0xffff) << std::endl;
+}
+
+// Creates the render context with the renderer the request asks for; reports what happened.
+template <typename Fill>
+static int TorboxCreateRenderContext(mpv_render_context** ctx, mpv_handle* h,
+                                     Fill fill) {
+  const std::string request = TorboxRendererRequest(h);
+  const bool has_selector = mpv_client_api_version() >= MPV_MAKE_VERSION(2, 7);
+  auto attempt = [&](const char* renderer) {
+    mpv_render_param params[6];
+    int n = fill(params);
+    if (renderer != nullptr) {
+      params[n++] = {kRenderParamRenderer, const_cast<char*>(renderer)};
+    }
+    params[n] = {MPV_RENDER_PARAM_INVALID, nullptr};
+    return mpv_render_context_create(ctx, h, params);
+  };
+  if (!has_selector) {
+    int r = attempt(nullptr);
+    TorboxRendererReport(h, request, "gpu",
+                         "libmpv API < 2.7: no renderer selection (legacy gpu)");
+    return r;
+  }
+  if (request == "gpu" || request == "legacy") {
+    int r = attempt("gpu");
+    TorboxRendererReport(h, request, "gpu", r == 0 ? "requested" : "gpu failed");
+    return r;
+  }
+  int r = attempt("gpu-next");
+  if (r == 0) {
+    TorboxRendererReport(h, request, "gpu-next", "");
+    return 0;
+  }
+  const std::string why = std::string("gpu-next failed: ") + mpv_error_string(r);
+  r = attempt("gpu");
+  TorboxRendererReport(h, request, "gpu", why);
+  return r;
+}
+
+
 struct _VideoOutput {
   GObject parent_instance;
   TextureGL* texture_gl;
@@ -228,22 +292,25 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
               [](auto, auto name) { return (void*)eglGetProcAddress(name); },
               NULL,
           };
-          mpv_render_param params[] = {
-              {MPV_RENDER_PARAM_API_TYPE, (void*)MPV_RENDER_API_TYPE_OPENGL},
-              {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, (void*)&gl_init_params},
-              {MPV_RENDER_PARAM_INVALID, (void*)0},
-              {MPV_RENDER_PARAM_INVALID, (void*)0},
-          };
           // VAAPI acceleration requires passing X11/Wayland display.
-          if (GDK_IS_WAYLAND_DISPLAY(display)) {
-            params[2].type = MPV_RENDER_PARAM_WL_DISPLAY;
-            params[2].data = gdk_wayland_display_get_wl_display(display);
-          } else if (GDK_IS_X11_DISPLAY(display)) {
-            params[2].type = MPV_RENDER_PARAM_X11_DISPLAY;
-            params[2].data = gdk_x11_display_get_xdisplay(display);
-          }
-          if (mpv_render_context_create(&self->render_context, self->handle,
-                                        params) == 0) {
+          GdkDisplay* gdk_display = display;
+          if (TorboxCreateRenderContext(
+                  &self->render_context, self->handle,
+                  [&](mpv_render_param* p) {
+                    int n = 0;
+                    p[n++] = {MPV_RENDER_PARAM_API_TYPE,
+                              (void*)MPV_RENDER_API_TYPE_OPENGL};
+                    p[n++] = {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                              (void*)&gl_init_params};
+                    if (GDK_IS_WAYLAND_DISPLAY(gdk_display)) {
+                      p[n++] = {MPV_RENDER_PARAM_WL_DISPLAY,
+                                gdk_wayland_display_get_wl_display(gdk_display)};
+                    } else if (GDK_IS_X11_DISPLAY(gdk_display)) {
+                      p[n++] = {MPV_RENDER_PARAM_X11_DISPLAY,
+                                gdk_x11_display_get_xdisplay(gdk_display)};
+                    }
+                    return n;
+                  }) == 0) {
             mpv_render_context_set_update_callback(
                 self->render_context,
                 [](void* data) {
