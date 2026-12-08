@@ -250,8 +250,11 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             _header('Hình ảnh (mpv)'),
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
-              'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '
-                  'nếu không thì GPU cũ — lý do ghi trong chẩn đoán. Áp dụng khi mở lại app. Không áp dụng cho Media3.',
+              Platform.isAndroid
+                  ? 'Tự động: phim thường dùng GPU cũ (nhẹ); phim HDR / Dolby Vision tự chuyển sang GPU Next (libplacebo, '
+                        'ánh xạ tông và chuyển đổi Dolby Vision đúng chuẩn). Áp dụng khi mở lại app. Không áp dụng cho Media3.'
+                  : 'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '
+                        'nếu không thì GPU cũ — lý do ghi trong chẩn đoán. Áp dụng khi mở lại app. Không áp dụng cho Media3.',
               [for (final v in VideoRenderer.values) (v, v.label)],
               PlayerSettings.renderer,
               (v) => _set(() {
