@@ -601,6 +601,39 @@ class PlaybackController {
 
   String? _voOverride;
 
+  /// Render options changed for the current file, with the values they had before (restored afterwards).
+  final Map<String, String> _renderSaved = {};
+
+  /// 4K Dolby Vision through gpu-next on a phone: the decoder keeps up but presenting does not (display drops).
+  /// Light rendering for that file, as mpv's `fast` profile: plain bilinear downscaling of the 4K picture instead of
+  /// linear-light / anti-aliased passes, and no per-frame peak detection (the Dolby Vision RPU already carries the
+  /// scene brightness). Colour handling (reshaping, tone and gamut mapping) is unchanged.
+  static const _lightRender = {
+    'dscale': 'bilinear',
+    'correct-downscaling': 'no',
+    'linear-downscaling': 'no',
+    'sigmoid-upscaling': 'no',
+    'hdr-compute-peak': 'no',
+    'allow-delayed-peak-detect': 'yes',
+  };
+
+  Future<void> _setLightRender(bool on) async {
+    final n = player.platform;
+    if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
+    if (on) {
+      for (final e in _lightRender.entries) {
+        _renderSaved[e.key] = await _prop(e.key);
+        await n.setProperty(e.key, e.value);
+      }
+      appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
+    } else {
+      for (final e in _renderSaved.entries) {
+        if (e.value.isNotEmpty) await n.setProperty(e.key, e.value);
+      }
+      _renderSaved.clear();
+    }
+  }
+
   /// Per-file video output (media_kit keeps it across surface re-creation); null = the app's renderer.
   Future<void> _setVoOverride(String? vo) async {
     if (vo == _voOverride) return;
@@ -625,6 +658,7 @@ class PlaybackController {
         : null;
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
     await _setVoOverride(plan.forceSoftwareDecode && !PlayerHost._gpuNextActive ? 'gpu-next' : null);
+    await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
     _hwdecOverride = want;
@@ -1308,6 +1342,7 @@ class PlaybackController {
     if (_voOverride != null) {
       await _setVoOverride(null);
     }
+    await _setLightRender(false);
     if (_hwdecOverride != null) {
       // the libmpv instance is shared: back to the base decoding mode for the next file
       _hwdecOverride = null;
