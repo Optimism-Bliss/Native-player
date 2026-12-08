@@ -15,6 +15,9 @@
 #include <gdk/gdkwayland.h>
 #include <gdk/gdkx.h>
 
+#include <iostream>
+#include <string>
+
 // ---- gpu-next / renderer selection (client API 2.7, mpv >= 0.43 dev) -------------------------------------
 // Dart sets user-data/torbox/renderer-request ("auto" | "gpu-next" | "gpu") before the output is created.
 // The outcome is written back to user-data/torbox/renderer(-note) so the app can show what is really active.
