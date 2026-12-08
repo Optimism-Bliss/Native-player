@@ -70,6 +70,11 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     private var dropped = 0L
     private var released = true
 
+    // HDR10 / Dolby Vision (HdrSupport.kt): what the decoder is given and what it reported
+    private var dvPolicy: DvPolicy? = null
+    private var inputColor: Map<String, Any?> = emptyMap()
+    private var decoderSoftware = false
+
     private val tick = object : Runnable {
         override fun run() {
             sendState()
@@ -95,6 +100,17 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 pendingTextId = null
                 matchedFps = 0f
                 dropped = 0
+                inputColor = emptyMap()
+                dvPolicy?.let { pol ->
+                    pol.reset()
+                    // the file's own Dolby Vision record (container probe in Dart); null when it was not readable
+                    (call.argument<Map<String, Any?>>("dv"))?.let { d ->
+                        val profile = (d["profile"] as? Number)?.toInt()
+                        if (profile != null) {
+                            pol.hint = DvPolicy.Hint(profile, (d["level"] as? Number)?.toInt() ?: 0, (d["blCompat"] as? Number)?.toInt())
+                        }
+                    }
+                }
                 p!!.setMediaItem(MediaItem.Builder().setUri(u).build(), (call.argument<Number>("startMs") ?: 0).toLong())
                 p.prepare()
                 p.playWhenReady = call.argument<Boolean>("play") != false
@@ -158,7 +174,9 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
             .setUserAgent("TorBoxSTRM-TV")
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
-        val renderers = DefaultRenderersFactory(activity)
+        val policy = DvPolicy(activity) { log(it) }
+        dvPolicy = policy
+        val renderers = DvAwareRenderersFactory(activity, policy)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val selector = DefaultTrackSelector(activity).apply {
@@ -288,7 +306,9 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
         override fun onVideoSizeChanged(videoSize: VideoSize) = sendState()
 
         override fun onPlayerError(error: PlaybackException) {
-            val message = "${error.errorCodeName}: ${error.cause?.message ?: error.message}"
+            val blocked = dvPolicy?.blocked
+            val message = if (blocked != null) "DOLBY_VISION_UNSUPPORTED: $blocked"
+            else "${error.errorCodeName}: ${error.cause?.message ?: error.message}"
             log("media3: error $message")
             // the Dart controller reopens the link (renews an expired CDN link) or shows the message
             handler.post { channel.invokeMethod("error", message) }
@@ -301,7 +321,8 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
             initializedTimestampMs: Long, initializationDurationMs: Long,
         ) {
             videoDecoder = decoderName
-            log("media3: video decoder $decoderName")
+            decoderSoftware = HdrSupport.isSoftwareDecoder(decoderName)
+            log("media3: video decoder $decoderName (${if (decoderSoftware) "phần mềm" else "phần cứng"})")
         }
 
         override fun onAudioDecoderInitialized(
@@ -317,7 +338,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
 
         override fun onVideoInputFormatChanged(
             eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?,
-        ) {}
+        ) {
+            inputColor = HdrSupport.describeColor(format)
+            log("media3: video input ${inputColor["mime"]} ${inputColor["codecs"] ?: ""} primaries=${inputColor["primaries"]} " +
+                "transfer=${inputColor["transfer"]} range=${inputColor["range"]} depth=${inputColor["bitDepth"]} " +
+                "maxCLL=${inputColor["maxCll"]} maxFALL=${inputColor["maxFall"]}")
+        }
     }
 
     private fun selectedVideoFormat(): Format? {
@@ -373,6 +399,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 "videoDecoder" to videoDecoder,
                 "container" to (video?.containerMimeType ?: ""),
                 "dropped" to dropped,
+                "hdr" to mapOf(
+                    "input" to inputColor,
+                    "dvNote" to (dvPolicy?.note ?: ""),
+                    "blocked" to dvPolicy?.blocked,
+                    "software" to decoderSoftware,
+                ),
                 "fps" to (video?.frameRate?.takeIf { it > 0 }?.toDouble()),
             ),
         )

@@ -1,0 +1,109 @@
+/// Glue between the file, the device and the pipeline choice (hdr_pipeline.dart).
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../../util/log.dart';
+import 'dovi_config.dart';
+import 'dovi_probe.dart';
+import 'hdr_pipeline.dart';
+
+class HdrPreflight {
+  const HdrPreflight({required this.plan, required this.caps, this.dovi});
+  final HdrPlan plan;
+  final DeviceHdrCaps caps;
+
+  /// The file's Dolby Vision record, null for a plain file or when it could not be read.
+  final DoviConfig? dovi;
+}
+
+class HdrService {
+  HdrService._();
+
+  static const _channel = MethodChannel('torboxstrm/hdr');
+  static Future<DeviceHdrCaps>? _caps;
+  static final Map<String, DoviConfig?> _dovi = {};
+
+  /// The decision only matters where the platform tells us what it can do (Android).
+  static bool get enabled => defaultTargetPlatform == TargetPlatform.android;
+
+  /// Display HDR types and decoders of this device, asked once.
+  static Future<DeviceHdrCaps> caps() => _caps ??= _query();
+
+  static Future<DeviceHdrCaps> _query() async {
+    if (!enabled) return const DeviceHdrCaps.unknown();
+    try {
+      final m = await _channel
+          .invokeMapMethod<Object?, Object?>('caps')
+          .timeout(const Duration(seconds: 3));
+      if (m == null) return const DeviceHdrCaps.unknown();
+      final c = DeviceHdrCaps.fromMap(m);
+      appLog(
+        'hdr: display ${[if (c.displayHdr10) 'HDR10', if (c.displayHlg) 'HLG', if (c.displayHdr10Plus) 'HDR10+', if (c.displayDolbyVision) 'DV'].join('/')}'
+        '${c.displayHdr ? '' : 'SDR'}'
+        ' · giải mã DV profile ${c.dvDecoderProfiles.isEmpty ? 'không' : c.dvDecoderProfiles.join(',')}'
+        ' · HEVC Main10 ${c.hevcMain10Hdr10Decoder ? 'có' : 'không'}',
+      );
+      return c;
+    } catch (e) {
+      appLog('hdr: không đọc được khả năng thiết bị ($e)');
+      return const DeviceHdrCaps.unknown();
+    }
+  }
+
+  /// Reads the Dolby Vision record of [url] (one ranged request, cached per [key]); never throws and
+  /// never waits more than [budget]: a file that cannot be probed plays as before.
+  static Future<DoviConfig?> probe(
+    String key,
+    Uri url, {
+    Duration budget = const Duration(milliseconds: 2500),
+  }) async {
+    if (!enabled || !(url.scheme == 'http' || url.scheme == 'https')) {
+      return null;
+    }
+    if (_dovi.containsKey(key)) return _dovi[key];
+    final src = HttpRangeSource(url, timeout: budget);
+    try {
+      final r = await probeDolbyVision(src)
+          .timeout(budget + const Duration(milliseconds: 500));
+      _dovi[key] = r;
+      return r;
+    } on Object {
+      return null; // not cached: a later open may succeed
+    } finally {
+      src.close();
+    }
+  }
+
+  /// Before the file is opened: the Dolby Vision record decides everything that cannot wait for the decoder.
+  static Future<HdrPreflight> preflight({
+    required String key,
+    required Uri url,
+    required PlayerEngine engine,
+    required bool zeroCopy,
+    bool gpuNext = false,
+  }) async {
+    final caps = await HdrService.caps();
+    final dovi = caps.known ? await probe(key, url) : null;
+    final plan = planHdr(
+      engine: engine,
+      device: caps,
+      dovi: dovi,
+      zeroCopy: zeroCopy,
+      gpuNext: gpuNext,
+    );
+    if (dovi != null) {
+      appLog('hdr: ${dovi.label} level ${dovi.level} compat ${dovi.blCompat} -> $plan');
+    }
+    return HdrPreflight(plan: plan, caps: caps, dovi: dovi);
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _caps = null;
+    _dovi.clear();
+  }
+}

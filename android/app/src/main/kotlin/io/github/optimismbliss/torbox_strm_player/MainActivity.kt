@@ -82,6 +82,15 @@ class MainActivity : FlutterActivity() {
         val host = Media3Host(this, media3Channel)
         media3 = host
         media3Channel.setMethodCallHandler { call, result -> host.handle(call, result) }
+        // HDR10 / Dolby Vision: what the display and the decoders of this device offer (HdrSupport.kt) —
+        // the Dart side (lib/player/hdr) picks the pipeline from it, on phones as well as TVs.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/hdr")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "caps" -> result.success(HdrSupport.query(this))
+                    else -> result.notImplemented()
+                }
+            }
         // Opens the web UI's "intent://…" links for external players (VLC, MX Player…)
         // exactly as Chrome would, including S.browser_fallback_url.
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/intent")

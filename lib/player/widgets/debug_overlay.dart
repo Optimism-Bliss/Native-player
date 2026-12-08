@@ -69,6 +69,7 @@ class _DebugOverlayState extends State<DebugOverlay> {
       ),
       ('Vị trí', '${s.position.inSeconds}/${s.duration.inSeconds} s · ${s.rate}×'),
     ];
+    rows.addAll(await c.hdrRows());
     if (!mounted) return;
     setState(
       () => _rows = [

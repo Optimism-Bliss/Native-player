@@ -245,6 +245,17 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               icon: IconsaxPlusLinear.element_3,
             ),
           ],
+          if (Platform.isAndroid) ...[
+            _header('Hình ảnh (mpv)'),
+            _switch(
+              'Bộ kết xuất gpu-next (libplacebo)',
+              'Ánh xạ tông HDR10 đúng chuẩn và chuyển đổi Dolby Vision profile 5 (giải mã mềm). Áp dụng khi mở lại app; '
+                  'tự tắt nếu máy không khởi tạo được. Không áp dụng cho Media3 (Android TV mặc định).',
+              PlayerSettings.gpuNext,
+              (v) => _set(() => PlayerSettings.gpuNext = v),
+              icon: IconsaxPlusLinear.video_square,
+            ),
+          ],
           _header('Chẩn đoán'),
           _switch(
             'Hiện thông tin chẩn đoán',

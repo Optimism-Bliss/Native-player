@@ -9,6 +9,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../bridge.dart';
 import '../util/tv_mode.dart';
+import 'hdr/dovi_config.dart';
+import 'hdr/hdr_pipeline.dart';
+import 'hdr/hdr_service.dart';
 import 'media3_player.dart';
 import 'subtitle_style.dart';
 import 'player_settings.dart';
@@ -82,10 +85,18 @@ class PlayerHost {
     if (pending == null) return; // not created yet: _create() reads the setting
     final native = (await pending).player.platform;
     if (native is! NativePlayer) return;
-    final hwdec = TvPlaybackPrefs.zeroCopy ? 'mediacodec,mediacodec-copy' : 'mediacodec-copy';
+    final hwdec = baseHwdec;
     await native.setProperty('hwdec', hwdec);
     appLog('player: decoding -> $hwdec');
   }
+
+  /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
+  static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
+
+  /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
+  static String get baseHwdec => TvPlaybackPrefs.zeroCopy
+      ? 'mediacodec,mediacodec-copy'
+      : (TvPlaybackPrefs.available ? 'mediacodec-copy' : 'auto-safe');
 
   static Future<PlayerHost> _create() async {
     MediaKit.ensureInitialized();
@@ -103,20 +114,26 @@ class PlayerHost {
     final zeroCopy = TvPlaybackPrefs.zeroCopy;
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
+    final vo = _gpuNextActive ? 'gpu-next' : 'gpu';
     final video = VideoController(
       player,
       configuration: zeroCopy
-          ? const VideoControllerConfiguration(hwdec: 'mediacodec,mediacodec-copy')
-          : const VideoControllerConfiguration(enableHardwareAcceleration: true),
+          ? VideoControllerConfiguration(vo: vo, hwdec: 'mediacodec,mediacodec-copy')
+          : VideoControllerConfiguration(vo: vo, enableHardwareAcceleration: true),
     );
     appLog(
-      'player: ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
+      'player: vo=$vo, ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
       '${TvPlaybackPrefs.matchFrameRate ? ', frame-rate matching' : ''}',
     );
     final host = PlayerHost._(player, video);
     // libmpv's own warnings and errors (video output, decoder, network) into the app log: a black
     // picture with sound, or a stall, is explained there. Repeats are dropped, at most 300 lines a run.
     var mpvLines = 0;
+    var voFailures = 0;
+    var firstFrame = false;
+    player.stream.width.listen((w) {
+      if ((w ?? 0) > 0) firstFrame = true;
+    });
     String? lastMpv;
     player.stream.log.listen((l) {
       final line = 'mpv ${l.level} ${l.prefix}: ${l.text.trim()}';
@@ -124,6 +141,15 @@ class PlayerHost {
       lastMpv = line;
       mpvLines++;
       appLog(line);
+      // Only a renderer that never started counts: the same init error twice before the first picture. Surface
+      // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
+      if (PlayerSettings.gpuNext && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
+        if (++voFailures >= 2) {
+          PlayerSettings.gpuNext = false;
+          unawaited(PlayerSettings.save());
+          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu, đã tắt (vo=gpu từ lần mở app sau)');
+        }
+      }
     });
     final native = player.platform;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
@@ -254,6 +280,14 @@ class PlaybackController {
 
   /// True while the stable link is being reopened (expired CDN link, network change).
   final ValueNotifier<bool> recovering = ValueNotifier(false);
+
+  /// HDR10 / Dolby Vision decision for the file now playing (lib/player/hdr); null until the file is open.
+  final ValueNotifier<HdrPlan?> hdrPlan = ValueNotifier(null);
+  DoviConfig? _dovi;
+  DeviceHdrCaps _caps = const DeviceHdrCaps.unknown();
+  /// Per-file hwdec override set by [_applyDecodeFor] ('no' | 'mediacodec-copy'); null = base mode.
+  String? _hwdecOverride;
+  PlayerEngine get _engine => isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
 
   final List<StreamSubscription<Object?>> _subs = [];
 
@@ -463,7 +497,32 @@ class PlaybackController {
     appLog('play: open "${item.title}"${start > Duration.zero ? ' at ${start.inSeconds}s' : ''}');
     final url = _urlOverride[item.key] ?? item.url;
     _seriesSubDone = false;
-    await player.open(Media(url.toString(), start: start > Duration.zero ? start : null));
+    // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
+    final hdr = await HdrService.preflight(
+      key: '${item.key}|${_urlOverride[item.key] ?? ''}',
+      url: url,
+      engine: _engine,
+      zeroCopy: TvPlaybackPrefs.zeroCopy,
+      gpuNext: PlayerHost._gpuNextActive,
+    );
+    if (_disposed || generation != _openGeneration) return;
+    _dovi = hdr.dovi;
+    _caps = hdr.caps;
+    hdrPlan.value = hdr.plan;
+    if (hdr.plan.blocked) {
+      appLog('hdr: không phát: ${hdr.plan.fallbackReason}');
+      unawaited(player.stop());
+      error.value = '${hdr.plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.';
+      return;
+    }
+    await _applyDecodeFor(hdr.plan);
+    await player.open(
+      Media(
+        url.toString(),
+        start: start > Duration.zero ? start : null,
+        extras: {if (hdr.dovi != null) 'dv': hdr.dovi!.toMap()},
+      ),
+    );
     unawaited(_applySeries(generation));
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
@@ -521,6 +580,109 @@ class PlaybackController {
         ' · đệm ${cached.toStringAsFixed(0)} s';
   }
 
+  /// mpv with zero-copy MediaCodec cannot tone-map (the renderer never sees the PQ frames, so HDR looks
+  /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
+  Future<void> _applyDecodeFor(HdrPlan plan) async {
+    final n = player.platform;
+    if (n is! NativePlayer) return;
+    // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
+    // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
+    final want = plan.forceSoftwareDecode
+        ? 'no'
+        : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
+        ? 'mediacodec-copy'
+        : null;
+    if (want == _hwdecOverride) return;
+    await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
+    _hwdecOverride = want;
+    if (want != null) {
+      appLog('hdr: hwdec=$want cho ${plan.source} '
+          '(${want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được'})');
+    }
+  }
+
+  /// Once the picture is up the decoder reports the colour signal: plain HDR10 / HLG (no Dolby Vision
+  /// record) is only known now. Re-plans with it and logs the result.
+  Future<void> _hdrAfterLoad() async {
+    if (!HdrService.enabled || _disposed) return;
+    final p = player.platform;
+    final Transfer transfer;
+    String? primaries;
+    if (p is Media3Player) {
+      final input = p.hdr['input'];
+      transfer = transferFromMpv(input is Map ? input['transfer'] as String? : null);
+      primaries = input is Map ? input['primaries'] as String? : null;
+    } else {
+      transfer = transferFromMpv(await _prop('video-params/gamma'));
+      primaries = await _prop('video-params/primaries');
+    }
+    final plan = planHdr(
+      engine: _engine,
+      device: _caps,
+      dovi: _dovi,
+      signal: VideoSignal(transfer: transfer, primaries: primaries),
+      zeroCopy: TvPlaybackPrefs.zeroCopy,
+      gpuNext: PlayerHost._gpuNextActive,
+    );
+    if (_disposed) return;
+    hdrPlan.value = plan;
+    appLog('hdr: $plan');
+    if (!isMedia3 && plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec') {
+      await _applyDecodeFor(plan);
+    }
+  }
+
+  /// Rows for the diagnostics overlay: the signal, the Dolby Vision record, the display, the decision.
+  Future<List<(String, String)>> hdrRows() async {
+    final plan = hdrPlan.value;
+    if (plan == null) return const [];
+    final p = player.platform;
+    String signal;
+    if (p is Media3Player) {
+      final i = p.hdr['input'];
+      final m = i is Map ? i : const {};
+      String v(String k) => m[k] == null ? '?' : '${m[k]}';
+      signal =
+          'màu ${v('primaries')} · truyền ${v('transfer')} · ${v('range')} · ${v('bitDepth')} bit'
+          '${m['maxCll'] != null ? ' · MaxCLL ${m['maxCll']} MaxFALL ${m['maxFall']}' : ''}';
+    } else {
+      final peak = await _prop('video-params/sig-peak');
+      signal =
+          'màu ${await _prop('video-params/primaries')} · ma trận ${await _prop('video-params/colormatrix')}'
+          ' · truyền ${await _prop('video-params/gamma')} · ${await _prop('video-params/colorlevels')}'
+          ' · ${await _prop('video-params/pixelformat')}${peak.isNotEmpty ? ' · đỉnh $peak' : ''}';
+    }
+    final d = _dovi;
+    final c = _caps;
+    final dvNote = p is Media3Player ? '${p.hdr['dvNote'] ?? ''}' : '';
+    final tone = p is Media3Player
+        ? 'hệ thống (compositor/màn hình)'
+        : '${await _prop('tone-mapping')} · target-trc ${await _prop('target-trc')} · peak ${await _prop('hdr-compute-peak')}';
+    return [
+      ('HDR', '${plan.source} → ${plan.output}'),
+      ('Đường phát', '${plan.pipeline.name}${plan.reason.isEmpty ? '' : ' · ${plan.reason}'}'),
+      if (plan.fallbackReason != null) ('Dự phòng', plan.fallbackReason!),
+      if (d != null)
+        (
+          'Dolby Vision',
+          '${d.label} lv${d.level} · compat ${d.blCompat ?? '?'} · lớp nền ${plan.baseLayer.name}'
+              ' · RPU ${d.rpuPresent ? 'có' : 'không'} · EL ${d.elPresent ? 'có' : 'không'}',
+        ),
+      if (dvNote.isNotEmpty) ('Giải mã DV', dvNote),
+      ('Tín hiệu', signal),
+      ('Ánh xạ tông', tone),
+      if (c.known)
+        (
+          'Thiết bị HDR',
+          'màn ${[if (c.displayHdr10) 'HDR10', if (c.displayHlg) 'HLG', if (c.displayHdr10Plus) 'HDR10+', if (c.displayDolbyVision) 'DV'].join('/')}'
+              '${c.displayHdr ? '' : 'SDR'}'
+              ' · decoder DV ${c.dvDecoderProfiles.isEmpty ? '—' : 'P${c.dvDecoderProfiles.join(',P')}'}'
+              '${c.maxLuminance != null ? ' · ${c.maxLuminance!.round()} nit' : ''}',
+        ),
+      if (p is Media3Player) ('Giải mã', p.hdr['software'] == true ? 'phần mềm' : 'phần cứng'),
+    ];
+  }
+
   Future<void> _logStream() async {
     final codec = await _prop('video-codec');
     final w = await _prop('width'), h = await _prop('height');
@@ -536,6 +698,7 @@ class PlaybackController {
       _playingLogged = true;
       appLog('play: picture after $_t');
       unawaited(_logStream());
+      unawaited(_hdrAfterLoad());
       unawaited(_matchFrameRate());
     } else if (_playingLogged) {
       if (buffering) {
@@ -560,6 +723,14 @@ class PlaybackController {
 
   void _onError(String message) {
     debugPrint('mpv error: $message');
+    if (message.startsWith('DOLBY_VISION_UNSUPPORTED')) {
+      // Media3Host.kt backstop: the file's profile has no usable decoder / base layer here
+      recovering.value = false;
+      error.value =
+          'Dolby Vision không hiển thị đúng màu trên thiết bị này (${message.substring(message.indexOf(':') + 1).trim()}). '
+          'Bấm "Đổi bản / nguồn" để chọn bản HDR10 hoặc SDR.';
+      return;
+    }
     final lower = message.toLowerCase();
     final fatal =
         lower.contains('failed to open') ||
@@ -1095,9 +1266,16 @@ class PlaybackController {
       await player.stop();
       await player.setSubtitleTrack(SubtitleTrack.auto());
     }
+    if (_hwdecOverride != null) {
+      // the libmpv instance is shared: back to the base decoding mode for the next file
+      _hwdecOverride = null;
+      final n = player.platform;
+      if (n is NativePlayer) await n.setProperty('hwdec', PlayerHost.baseHwdec);
+    }
     index.dispose();
     error.dispose();
     recovering.dispose();
+    hdrPlan.dispose();
     serverSubtitles.dispose();
     localSubtitles.dispose();
     search.dispose();
