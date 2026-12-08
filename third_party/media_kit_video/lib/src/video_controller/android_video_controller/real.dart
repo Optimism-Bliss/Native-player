@@ -45,6 +45,17 @@ class AndroidVideoController extends PlatformVideoController {
     }
   }
 
+  /// TorBox STRM: per-file video output (e.g. `gpu-next` for a Dolby Vision profile 5 file) that survives the
+  /// surface re-creation below (rotation, PiP); null = [configuration.vo].
+  String? voOverride;
+
+  /// Switches the video output now (when a surface is attached) and keeps it for later surface changes.
+  Future<void> setVoOverride(String? vo) async {
+    if (vo == voOverride) return;
+    voOverride = vo;
+    if ((wid.value ?? 0) != 0) await widListener();
+  }
+
   /// Listener for updating the --wid property.
   Future<void> widListener() {
     return lock.synchronized(() async {
@@ -53,7 +64,7 @@ class AndroidVideoController extends PlatformVideoController {
       final androidSurfaceSizeValue = [width, height].join('x');
       final widValue = wid.value?.toString() ?? '0';
       // When --wid is 0, vo=null is required to avoid SIGSEGV.
-      final voValue = widValue == '0' ? 'null' : configuration.vo!;
+      final voValue = widValue == '0' ? 'null' : (voOverride ?? configuration.vo!);
       final vidValue = widValue == '0' ? 'no' : 'auto';
       // It is important to re-initialize --vo after --android-surface-size.
       await setProperty('vo', 'null');
@@ -70,8 +81,12 @@ class AndroidVideoController extends PlatformVideoController {
       );
       // Instead of seeking to the start (Duration.zero), seek to the current playback position
       // without jumping the user to the start of the media.
-      final currentPosition = player.state.position;
-      await player.seek(currentPosition);
+      // TorBox STRM: only when paused (to redraw the still frame). While playing the next frame arrives on its own;
+      // a seek makes a software-decoded 4K stream go back to the previous keyframe (1–3 s stall on resize).
+      if (!player.state.playing) {
+        final currentPosition = player.state.position;
+        await player.seek(currentPosition);
+      }
     });
   }
 

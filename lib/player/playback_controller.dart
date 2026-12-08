@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+// ignore: implementation_imports
+import 'package:media_kit_video/src/video_controller/android_video_controller/real.dart' show AndroidVideoController;
 
 import '../bridge.dart';
 import '../util/tv_mode.dart';
@@ -14,6 +16,7 @@ import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'media3_player.dart';
 import 'subtitle_style.dart';
+import 'tls_ca.dart';
 import 'player_settings.dart';
 import 'series_tracks.dart';
 import 'watch_sync.dart';
@@ -93,6 +96,10 @@ class PlayerHost {
   /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
   static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
 
+  /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
+  /// for that file only, even when the setting keeps the legacy renderer for everything else.
+  static bool get _gpuNextAvailable => Platform.isAndroid;
+
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
   static String get baseHwdec => TvPlaybackPrefs.zeroCopy
       ? 'mediacodec,mediacodec-copy'
@@ -153,6 +160,18 @@ class PlayerHost {
     });
     final native = player.platform;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
+    if (native is NativePlayer && Platform.isAndroid) {
+      // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give mbedtls a CA bundle. Without one every
+      // https link fails, so fall back to no verification (the behaviour of the older libmpv) rather than no playback.
+      final ca = await TlsCa.prepare();
+      if (ca != null) {
+        await native.setProperty('tls-ca-file', ca);
+        await native.setProperty('tls-verify', 'yes');
+      } else {
+        await native.setProperty('tls-verify', 'no');
+      }
+      appLog('player: tls ${ca != null ? 'verify (cacert.pem)' : 'không kiểm chứng chỉ'}');
+    }
     if (native is NativePlayer) {
       // mpv's disk cache ("Failed to create file cache" on Android and Windows): a folder the app may write to
       try {
@@ -503,7 +522,7 @@ class PlaybackController {
       url: url,
       engine: _engine,
       zeroCopy: TvPlaybackPrefs.zeroCopy,
-      gpuNext: PlayerHost._gpuNextActive,
+      gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed || generation != _openGeneration) return;
     _dovi = hdr.dovi;
@@ -524,6 +543,7 @@ class PlaybackController {
       ),
     );
     unawaited(_applySeries(generation));
+    if (!isMedia3 && _dovi == null && HdrService.enabled) unawaited(_dvEarly(generation));
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
@@ -580,6 +600,51 @@ class PlaybackController {
         ' · đệm ${cached.toStringAsFixed(0)} s';
   }
 
+  String? _voOverride;
+
+  /// Render options changed for the current file, with the values they had before (restored afterwards).
+  final Map<String, String> _renderSaved = {};
+
+  /// 4K Dolby Vision through gpu-next on a phone: the decoder keeps up but presenting does not (display drops).
+  /// Light rendering for that file, as mpv's `fast` profile: plain bilinear downscaling of the 4K picture instead of
+  /// linear-light / anti-aliased passes, and no per-frame peak detection (the Dolby Vision RPU already carries the
+  /// scene brightness). Colour handling (reshaping, tone and gamut mapping) is unchanged.
+  static const _lightRender = {
+    'dscale': 'bilinear',
+    'correct-downscaling': 'no',
+    'linear-downscaling': 'no',
+    'sigmoid-upscaling': 'no',
+    'hdr-compute-peak': 'no',
+    'allow-delayed-peak-detect': 'yes',
+  };
+
+  Future<void> _setLightRender(bool on) async {
+    final n = player.platform;
+    if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
+    if (on) {
+      for (final e in _lightRender.entries) {
+        _renderSaved[e.key] = await _prop(e.key);
+        await n.setProperty(e.key, e.value);
+      }
+      appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
+    } else {
+      for (final e in _renderSaved.entries) {
+        if (e.value.isNotEmpty) await n.setProperty(e.key, e.value);
+      }
+      _renderSaved.clear();
+    }
+  }
+
+  /// Per-file video output (media_kit keeps it across surface re-creation); null = the app's renderer.
+  Future<void> _setVoOverride(String? vo) async {
+    if (vo == _voOverride) return;
+    final c = video == null ? null : await video!.platform.future;
+    if (c is! AndroidVideoController) return;
+    await c.setVoOverride(vo);
+    _voOverride = vo;
+    appLog('player: vo=${vo ?? 'mặc định'} cho file này');
+  }
+
   /// mpv with zero-copy MediaCodec cannot tone-map (the renderer never sees the PQ frames, so HDR looks
   /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
   Future<void> _applyDecodeFor(HdrPlan plan) async {
@@ -592,12 +657,44 @@ class PlaybackController {
         : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
         ? 'mediacodec-copy'
         : null;
+    // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
+    await _setVoOverride(plan.forceSoftwareDecode && !PlayerHost._gpuNextActive ? 'gpu-next' : null);
+    await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
     _hwdecOverride = want;
     if (want != null) {
       appLog('hdr: hwdec=$want cho ${plan.source} '
           '(${want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được'})');
+    }
+  }
+
+  /// The container probe before opening missed (slow first byte): as soon as mpv has read the tracks, before the first
+  /// frame is decoded, look at the Dolby Vision profile it reports and switch decoder / renderer then, instead of
+  /// after the first picture (green flash, decoder restarted mid-GOP).
+  Future<void> _dvEarly(int generation) async {
+    for (var i = 0; i < 300; i++) {
+      if (_disposed || generation != _openGeneration || _dovi != null) return;
+      if ((await _prop('current-tracks/video/id')).isNotEmpty) {
+        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
+        if (profile == null || profile <= 0) return;
+        _dovi = DoviConfig(
+          profile: profile,
+          level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
+        );
+        final plan = planHdr(
+          engine: _engine,
+          device: _caps,
+          dovi: _dovi,
+          zeroCopy: TvPlaybackPrefs.zeroCopy,
+          gpuNext: PlayerHost._gpuNextAvailable,
+        );
+        appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
+        hdrPlan.value = plan;
+        if (plan.forceSoftwareDecode || plan.forceCopyDecode) await _applyDecodeFor(plan);
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
   }
 
@@ -615,6 +712,19 @@ class PlaybackController {
     } else {
       transfer = transferFromMpv(await _prop('video-params/gamma'));
       primaries = await _prop('video-params/primaries');
+      if (_dovi == null) {
+        // The container probe before opening can time out (slow first byte, no Range): mpv's demuxer reports the
+        // Dolby Vision profile of the track itself, so a P5 file is still recognised and switched to the
+        // reshaping path instead of staying green / purple.
+        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
+        if (profile != null && profile > 0) {
+          _dovi = DoviConfig(
+            profile: profile,
+            level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
+          );
+          appLog('hdr: mpv báo Dolby Vision P$profile (probe trước khi mở không đọc được)');
+        }
+      }
     }
     final plan = planHdr(
       engine: _engine,
@@ -622,12 +732,14 @@ class PlaybackController {
       dovi: _dovi,
       signal: VideoSignal(transfer: transfer, primaries: primaries),
       zeroCopy: TvPlaybackPrefs.zeroCopy,
-      gpuNext: PlayerHost._gpuNextActive,
+      gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed) return;
     hdrPlan.value = plan;
     appLog('hdr: $plan');
-    if (!isMedia3 && plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec') {
+    if (!isMedia3 &&
+        (plan.forceSoftwareDecode ||
+            (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec'))) {
       await _applyDecodeFor(plan);
     }
   }
@@ -671,6 +783,12 @@ class PlaybackController {
       if (dvNote.isNotEmpty) ('Giải mã DV', dvNote),
       ('Tín hiệu', signal),
       ('Ánh xạ tông', tone),
+      if (p is! Media3Player)
+        (
+          'Bộ kết xuất',
+          'vo ${await _prop('current-vo')} · hwdec ${await _prop('hwdec-current')}'
+              ' · ma trận ${await _prop('video-params/colormatrix')}',
+        ),
       if (c.known)
         (
           'Thiết bị HDR',
@@ -1266,6 +1384,10 @@ class PlaybackController {
       await player.stop();
       await player.setSubtitleTrack(SubtitleTrack.auto());
     }
+    if (_voOverride != null) {
+      await _setVoOverride(null);
+    }
+    await _setLightRender(false);
     if (_hwdecOverride != null) {
       // the libmpv instance is shared: back to the base decoding mode for the next file
       _hwdecOverride = null;
