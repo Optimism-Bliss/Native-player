@@ -13,6 +13,7 @@ import '../bridge.dart';
 import '../util/tv_mode.dart';
 import 'hdr/dovi_config.dart';
 import 'hdr/hdr_pipeline.dart';
+import 'hdr/alt_pick.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
 import 'media3_player.dart';
@@ -487,6 +488,57 @@ class PlaybackController {
 
   String? _pendingAltLabel;
 
+  /// Files for which another version was already picked automatically (no loop if that one is unplayable too).
+  final Set<String> _dvAutoTried = {};
+
+  /// The file is Dolby Vision this device cannot show in correct colours (profile 5 without a Dolby Vision decoder,
+  /// gpu-next unavailable): instead of stopping on an error, ask the server for the other versions / sources and play
+  /// the best one that is not Dolby Vision only ([pickCompatibleAlternative]). Error with the reason when none fits.
+  Future<void> _dvFallback(String reason) async {
+    final key = current.key;
+    String fail(String more) => '$reason $more Bấm "Đổi bản / nguồn" để chọn bản khác.'.trim();
+    if (_disposed) return;
+    if (page == null || _dvAutoTried.contains(key)) {
+      error.value = fail('');
+      return;
+    }
+    _dvAutoTried.add(key);
+    appLog('hdr: tự tìm bản khác cho $key ($reason)');
+    _say('Máy này không hiện đúng màu Dolby Vision của bản này, đang tìm bản khác…');
+    await requestAlternatives();
+    final deadline = DateTime.now().add(const Duration(seconds: 41));
+    while (!_disposed && alternativesLoading.value && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (_disposed || current.key != key) return;
+    final alts = alternatives.value;
+    final pick = alts == null ? null : pickCompatibleAlternative(alts, hdrDisplay: _caps.displayHdr);
+    if (pick == null) {
+      error.value = fail('Không tìm thấy bản khác phát được trên máy này.');
+      return;
+    }
+    appLog('hdr: tự chọn bản thay thế "${pick.label}"');
+    await pickAlternative(pick);
+  }
+
+  /// Media3 with a Dolby Vision profile it cannot decode leaves the video track unselected (sound over a black
+  /// picture, no error): watch the policy's verdict for a while after opening.
+  Future<void> _watchMedia3Blocked(int generation) async {
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (_disposed || generation != _openGeneration) return;
+      final p = player.platform;
+      if (p is! Media3Player) return;
+      final blocked = p.hdr['blocked'];
+      if (blocked is String && blocked.isNotEmpty) {
+        appLog('hdr: Media3 chặn Dolby Vision ($blocked)');
+        unawaited(player.stop());
+        unawaited(_dvFallback('Dolby Vision không hiển thị đúng màu trên thiết bị này ($blocked).'));
+        return;
+      }
+    }
+  }
+
   /// Plays another version / source in place of the current file, from about the same position.
   Future<void> pickAlternative(AltOption o) async {
     if (o.library && o.url != null) return _switchTo(o.url!, o.label);
@@ -565,7 +617,7 @@ class PlaybackController {
     if (hdr.plan.blocked) {
       appLog('hdr: không phát: ${hdr.plan.fallbackReason}');
       unawaited(player.stop());
-      error.value = '${hdr.plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.';
+      unawaited(_dvFallback('${hdr.plan.fallbackReason}'));
       return;
     }
     await _applyDecodeFor(hdr.plan);
@@ -578,6 +630,7 @@ class PlaybackController {
     );
     unawaited(_applySeries(generation));
     if (!isMedia3 && _dovi == null && HdrService.enabled) unawaited(_dvEarly(generation));
+    if (isMedia3) unawaited(_watchMedia3Blocked(generation));
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
@@ -742,6 +795,11 @@ class PlaybackController {
         );
         appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
         hdrPlan.value = plan;
+        if (plan.blocked) {
+          unawaited(player.stop());
+          unawaited(_dvFallback(plan.fallbackReason ?? ''));
+          return;
+        }
         if (plan.forceSoftwareDecode || plan.forceCopyDecode) await _applyDecodeFor(plan);
         return;
       }
@@ -789,6 +847,11 @@ class PlaybackController {
     await _verifyRenderer();
     hdrPlan.value = plan;
     appLog('hdr: $plan');
+    if (plan.blocked && !isMedia3) {
+      unawaited(player.stop());
+      unawaited(_dvFallback(plan.fallbackReason ?? ''));
+      return;
+    }
     // Idempotent: only changes what differs (plain HDR10 is only known now, so its gpu-next switch happens here).
     if (!isMedia3) await _applyDecodeFor(plan);
   }
@@ -918,9 +981,9 @@ class PlaybackController {
     if (message.startsWith('DOLBY_VISION_UNSUPPORTED')) {
       // Media3Host.kt backstop: the file's profile has no usable decoder / base layer here
       recovering.value = false;
-      error.value =
-          'Dolby Vision không hiển thị đúng màu trên thiết bị này (${message.substring(message.indexOf(':') + 1).trim()}). '
-          'Bấm "Đổi bản / nguồn" để chọn bản HDR10 hoặc SDR.';
+      unawaited(
+        _dvFallback('Dolby Vision không hiển thị đúng màu trên thiết bị này (${message.substring(message.indexOf(':') + 1).trim()}).'),
+      );
       return;
     }
     final lower = message.toLowerCase();
