@@ -58,6 +58,9 @@ Android: mpv `78d43740` (0.37-dev) + libplacebo 6.338 là cặp tương thích �
 - Giữ nguyên: UI, hwdec (zero-copy/copy/auto-safe, ghi đè theo file đã sửa ở nhánh DV), phụ đề (libass), tốc độ, tua/resume, direct streaming. Không đặt tone-mapping/gamma/độ sáng thủ công → mpv tự quyết định, không tone-map hai lần (một renderer duy nhất).
 - Metadata Dolby Vision: libplacebo (`-Ddovi=enabled`) đọc RPU/metadata từ khung FFmpeg; P5 cần giải mã mềm (xem `docs/hdr-dolby-vision.md` §8).
 
+- **Xem nhiều ô (Windows):** mỗi ô là một Player + output riêng; trước đây không đặt yêu cầu renderer nên native mặc định gpu-next. Nay mỗi ô đặt `user-data/torbox/renderer-request` trước khi tạo output (`PlayerHost.desktopRendererRequest(multiView: true)`): **Tự động → GPU cũ** (2–4 context libplacebo cùng lúc chưa đo trên iGPU), "GPU Next" chọn tay vẫn được tôn trọng, "GPU cũ" luôn GPU cũ.
+- `resolveRenderer(supported:)` luôn nhận `true`: trên desktop, việc build có hỗ trợ hay không do **native** quyết định (API < 2.7 → renderer cũ + note); chỉ Android dựa vào cờ `gpuNextFailed` (lỗi `selected video_out`). Chẩn đoán hiện cả `renderer-note` (nằm trong `RendererState.toString`).
+
 ## 5. Bằng chứng kỹ thuật đã có (Phase 5, phần làm được trên máy này)
 
 Máy này không có GPU, màn hình HDR, thiết bị Android hay mẫu DV. Chỉ làm được **so sánh renderer của mpv 0.41 (libplacebo 7.360) trên llvmpipe** với clip tổng hợp (`docs/gpu-next/evidence/`: `make_clips.sh`, `shot.py`, `cmp.py`, ảnh chụp). Đây là bằng chứng về **hành vi hai renderer của mpv**, không phải của app.
@@ -79,9 +82,11 @@ Ma trận (mỗi ô: ảnh chụp cùng khung + chẩn đoán "Bộ kết xuất
 
 ## 7. Giới hạn tương thích
 
-- Windows x64 chạy libmpv **dev chưa phát hành**; ARM64/Linux/macOS/iOS không hưởng; Linux chỉ khi distro có API ≥ 2.7.
+- Windows x64 chạy libmpv **dev chưa phát hành** (nguồn shinchiro; `DonutWare/mpv-winbuild-cmake` không có commit riêng nên đổi nguồn không mất bản vá; CMake chỉ kiểm MD5, sha256 chỉ ở comment). **Windows aarch64 vẫn bản 2024 (API < 2.7) → luôn renderer cũ.** ARM64/Linux/macOS/iOS không hưởng; Linux chỉ khi distro có API ≥ 2.7.
 - Đầu ra Flutter texture 8-bit SDR: không HDR passthrough qua mpv; HDR trực tiếp chỉ ở Media3.
 - libplacebo Android chỉ GLES (cần GLES ≥ 3.0; GPU rất cũ chưa kiểm), không Vulkan, không lcms (không ICC/3DLUT).
+- libplacebo qua ANGLE (GLES 3.0/3.1 trên D3D11): dò đỉnh sáng (peak detection) cần compute shader (GLES 3.1) — chưa thử iGPU Intel/AMD cũ; thiếu thì tự bỏ tính năng hoặc không khởi tạo (có log + fallback).
+- Tự động đổi renderer cho **mọi** người dùng Windows + Android mpv: cần A/B SDR + phụ đề libass (vị trí, `sub-use-margins`, viền đen), Xem nhiều ô và hiệu năng trên máy thật **trước khi phát hành**; ghi chú phát hành phải nêu cách quay về "GPU cũ".
 - GPU Next từ chối GPU phần mềm / không có GPU (§5).
 - DV P5 trong mpv = giải mã mềm (nặng ở 4K). P7/P8.x = lớp nền HDR10 (không EL).
 - Bản Windows shinchiro là GPL (như bản trước); Android vẫn `-Dgpl=false`.

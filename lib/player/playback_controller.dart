@@ -96,6 +96,14 @@ class PlayerHost {
   /// the native Render API side reports whether the libmpv in use can (client API >= 2.7).
   static RendererState renderer = const RendererState(requested: 'gpu');
   static bool get _gpuNextActive => renderer.isGpuNext;
+
+  /// Renderer to request for a desktop output created outside the main player. Multi-view runs 2–4 render contexts
+  /// at once (unmeasured with libplacebo on integrated GPUs), so Auto keeps the legacy renderer there; an explicit
+  /// "GPU Next" still wins.
+  static String desktopRendererRequest({bool multiView = false}) {
+    if (multiView && PlayerSettings.renderer == VideoRenderer.auto) return 'gpu';
+    return resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed);
+  }
   static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
@@ -120,7 +128,7 @@ class PlayerHost {
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
     final request = _rendererManaged
-        ? resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed)
+        ? desktopRendererRequest()
         : 'gpu';
     renderer = RendererState(requested: request);
     final rendererTarget = player.platform;
