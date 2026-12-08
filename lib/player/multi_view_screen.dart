@@ -8,7 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../bridge.dart';
 import '../util/fullscreen.dart';
-import 'playback_controller.dart' show PageLink;
+import 'playback_controller.dart' show PageLink, PlayerHost;
 import '../util/log.dart';
 
 String _hms(Duration d) {
@@ -22,13 +22,12 @@ class _Tile {
   _Tile(this.item)
     : player = Player(
         configuration: const PlayerConfiguration(title: 'TorBox STRM', bufferSize: 32 * 1024 * 1024, logLevel: MPVLogLevel.warn),
-      ) {
-    video = VideoController(player, configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
-  }
+      );
 
   QueueItem item;
   final Player player;
-  late final VideoController video;
+  /// Created in [open], after the renderer request is on the player (the native output reads it at creation).
+  VideoController? video;
   double volume = 100;
   bool muted = false;
   String? error;
@@ -38,6 +37,14 @@ class _Tile {
 
   Future<void> open() async {
     final native = player.platform;
+    if (video == null) {
+      if (native is NativePlayer) {
+        try {
+          await native.setProperty('user-data/torbox/renderer-request', PlayerHost.desktopRendererRequest(multiView: true));
+        } catch (_) {}
+      }
+      video = VideoController(player, configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
+    }
     if (native is NativePlayer) {
       // như trình phát thường, bộ đệm nhỏ hơn vì 4 luồng cùng lúc
       for (final (k, v) in const [
@@ -450,7 +457,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Video(controller: t.video, controls: NoVideoControls, fill: Colors.black),
+              if (t.video != null) Video(controller: t.video!, controls: NoVideoControls, fill: Colors.black),
               if (t.error != null)
                 Center(
                   child: Padding(

@@ -67,9 +67,12 @@ endfunction()
 # Detect architecture and set appropriate libmpv archive
 if(${FLUTTER_TARGET_PLATFORM} STREQUAL "windows-x64")
   set(LIBMPV_ARCH "x86_64")
-  set(LIBMPV "mpv-dev-x86_64-20260531-git-13a3e3a.7z")
-  set(LIBMPV_MD5 "69141eef346f9c82640274e6a0f36e7a")
-  set(LIBMPV_URL "https://github.com/DonutWare/mpv-winbuild-cmake/releases/download/20260531/${LIBMPV}")
+  # Upstream mpv v0.42.0-248-g97f1d5071 (2026-12-03): client API 2.7 (MPV_RENDER_PARAM_RENDERER, gpu-next by default
+  # in the render API). shinchiro's official daily build; sha256 eab23d8f7ccdc68e09c12372338a23fee8e279e6f74ddccc5b449cf2919ad201.
+  # Rollback: the 20260531 / 13a3e3a (md5 69141eef346f9c82640274e6a0f36e7a) archive from DonutWare/mpv-winbuild-cmake.
+  set(LIBMPV "mpv-dev-x86_64-20261204-git-97f1d50712.7z")
+  set(LIBMPV_MD5 "8d48c36ebc43e9b859d75995657aba86")
+  set(LIBMPV_URL "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261204/${LIBMPV}")
 else()
   set(LIBMPV_ARCH "aarch64")
   set(LIBMPV "mpv-dev-aarch64-20241021-git-0f78584.7z")
