@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+// ignore: implementation_imports
+import 'package:media_kit_video/src/video_controller/android_video_controller/real.dart' show AndroidVideoController;
 
 import '../bridge.dart';
 import '../util/tv_mode.dart';
@@ -92,6 +94,10 @@ class PlayerHost {
 
   /// libplacebo renderer in libmpv (Android build with libplacebo only; user can turn it off).
   static bool get _gpuNextActive => Platform.isAndroid && PlayerSettings.gpuNext;
+
+  /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
+  /// for that file only, even when the setting keeps the legacy renderer for everything else.
+  static bool get _gpuNextAvailable => Platform.isAndroid;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
   static String get baseHwdec => TvPlaybackPrefs.zeroCopy
@@ -503,7 +509,7 @@ class PlaybackController {
       url: url,
       engine: _engine,
       zeroCopy: TvPlaybackPrefs.zeroCopy,
-      gpuNext: PlayerHost._gpuNextActive,
+      gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed || generation != _openGeneration) return;
     _dovi = hdr.dovi;
@@ -580,6 +586,18 @@ class PlaybackController {
         ' · đệm ${cached.toStringAsFixed(0)} s';
   }
 
+  String? _voOverride;
+
+  /// Per-file video output (media_kit keeps it across surface re-creation); null = the app's renderer.
+  Future<void> _setVoOverride(String? vo) async {
+    if (vo == _voOverride) return;
+    final c = video == null ? null : await video!.platform.future;
+    if (c is! AndroidVideoController) return;
+    await c.setVoOverride(vo);
+    _voOverride = vo;
+    appLog('player: vo=${vo ?? 'mặc định'} cho file này');
+  }
+
   /// mpv with zero-copy MediaCodec cannot tone-map (the renderer never sees the PQ frames, so HDR looks
   /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
   Future<void> _applyDecodeFor(HdrPlan plan) async {
@@ -592,6 +610,8 @@ class PlaybackController {
         : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
         ? 'mediacodec-copy'
         : null;
+    // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
+    await _setVoOverride(plan.forceSoftwareDecode && !PlayerHost._gpuNextActive ? 'gpu-next' : null);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
     _hwdecOverride = want;
@@ -622,7 +642,7 @@ class PlaybackController {
       dovi: _dovi,
       signal: VideoSignal(transfer: transfer, primaries: primaries),
       zeroCopy: TvPlaybackPrefs.zeroCopy,
-      gpuNext: PlayerHost._gpuNextActive,
+      gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed) return;
     hdrPlan.value = plan;
@@ -671,6 +691,12 @@ class PlaybackController {
       if (dvNote.isNotEmpty) ('Giải mã DV', dvNote),
       ('Tín hiệu', signal),
       ('Ánh xạ tông', tone),
+      if (p is! Media3Player)
+        (
+          'Bộ kết xuất',
+          'vo ${await _prop('current-vo')} · hwdec ${await _prop('hwdec-current')}'
+              ' · ma trận ${await _prop('video-params/colormatrix')}',
+        ),
       if (c.known)
         (
           'Thiết bị HDR',
@@ -1265,6 +1291,9 @@ class PlaybackController {
     } else {
       await player.stop();
       await player.setSubtitleTrack(SubtitleTrack.auto());
+    }
+    if (_voOverride != null) {
+      await _setVoOverride(null);
     }
     if (_hwdecOverride != null) {
       // the libmpv instance is shared: back to the base decoding mode for the next file
