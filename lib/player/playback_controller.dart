@@ -682,6 +682,19 @@ class PlaybackController {
     } else {
       transfer = transferFromMpv(await _prop('video-params/gamma'));
       primaries = await _prop('video-params/primaries');
+      if (_dovi == null) {
+        // The container probe before opening can time out (slow first byte, no Range): mpv's demuxer reports the
+        // Dolby Vision profile of the track itself, so a P5 file is still recognised and switched to the
+        // reshaping path instead of staying green / purple.
+        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
+        if (profile != null && profile > 0) {
+          _dovi = DoviConfig(
+            profile: profile,
+            level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
+          );
+          appLog('hdr: mpv báo Dolby Vision P$profile (probe trước khi mở không đọc được)');
+        }
+      }
     }
     final plan = planHdr(
       engine: _engine,
@@ -694,7 +707,9 @@ class PlaybackController {
     if (_disposed) return;
     hdrPlan.value = plan;
     appLog('hdr: $plan');
-    if (!isMedia3 && plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec') {
+    if (!isMedia3 &&
+        (plan.forceSoftwareDecode ||
+            (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec'))) {
       await _applyDecodeFor(plan);
     }
   }
