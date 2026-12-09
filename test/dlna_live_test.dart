@@ -37,7 +37,7 @@ void main() {
         final before = s.status.value.position;
         await s.setSubtitle(const DlnaSubtitle(id: 'x', label: 'Tiếng Việt', text: 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nXin chào\n'));
         await Future<void>.delayed(const Duration(seconds: 5));
-        print('sau đổi phụ đề: ${s.status.value.position} (trước ${before})');
+        print('sau đổi phụ đề: ${s.status.value.position} (trước $before)');
         expect(s.subtitle.value?.label, 'Tiếng Việt');
         expect(s.status.value.position, greaterThanOrEqualTo(before - const Duration(seconds: 3)));
       }
