@@ -12,6 +12,7 @@ import 'package:media_kit_video/src/video_controller/android_video_controller/re
 import '../bridge.dart';
 import '../util/tv_mode.dart';
 import 'hdr/dovi_config.dart';
+import '../cast/dlna/session.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
@@ -365,6 +366,23 @@ class PlaybackController {
   bool get initialized => _initialized;
 
   QueueItem get current => request.queue[index.value];
+
+  /// What is playing now, from where it is, for "Phát lên TV (DLNA)".
+  DlnaMedia dlnaMedia() {
+    final item = current;
+    final now = player.state.position;
+    return DlnaMedia(
+      key: item.key,
+      url: _urlOverride[item.key] ?? item.url,
+      title: item.title,
+      subtitle: item.subtitle?.url,
+      start: now > Duration.zero ? now : _lastPosition,
+      mid: item.mid,
+      spec: item.spec,
+      watch: request.watch,
+      poster: request.poster,
+    );
+  }
   bool get hasNext => index.value + 1 < request.queue.length;
   bool get hasPrevious => index.value > 0;
 

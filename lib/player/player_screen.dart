@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,8 @@ import '../util/format.dart';
 import '../util/fullscreen.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
+import '../cast/dlna/session.dart';
+import '../cast/dlna_ui.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'pip.dart';
@@ -1008,6 +1011,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
               builder: (context, i, _) => _Title(title: widget.request.queue[i].title, logo: widget.request.logo),
             ),
           ),
+          if (!isTvDevice && !Platform.isIOS)
+            IconButton(
+              tooltip: 'Phát lên TV (DLNA)',
+              onPressed: _castDlna,
+              icon: const Icon(IconsaxPlusLinear.screenmirroring),
+            ),
           IconButton(
             tooltip: 'Cài đặt trình phát',
             onPressed: () async {
@@ -1023,6 +1032,46 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ],
       ),
     );
+  }
+
+  /// Hands the film (same position) to a DLNA TV, closes the player and opens the TV remote.
+  Future<void> _castDlna() async {
+    _hideTimer?.cancel();
+    final nav = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final wasPlaying = c.player.state.playing;
+    await c.player.pause();
+    if (!mounted) return;
+    final tv = await pickDlnaRenderer(context);
+    if (tv == null || !mounted) {
+      if (wasPlaying) await c.player.play();
+      _restartHideTimer();
+      return;
+    }
+    final session = DlnaSession(tv, c.dlnaMedia());
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 20),
+          Expanded(child: Text('Đang mở trên ${tv.name}…')),
+        ]),
+      ),
+    ));
+    try {
+      await session.start();
+    } on Object catch (e) {
+      nav.pop();
+      await session.close(stopTv: false);
+      messenger?.showSnackBar(SnackBar(content: Text('$e')));
+      if (wasPlaying) await c.player.play();
+      return;
+    }
+    nav.pop();
+    await _close();
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: session))));
   }
 
   Widget _bottomPanel(BuildContext context) {
