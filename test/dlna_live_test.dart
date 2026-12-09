@@ -29,6 +29,18 @@ void main() {
       await s.seekTo(const Duration(seconds: 80));
       await Future<void>.delayed(const Duration(seconds: 3));
       expect(s.status.value.position, greaterThanOrEqualTo(const Duration(seconds: 78)));
+      if (relay) {
+        // âm lượng qua RenderingControl
+        await s.setVolume(37);
+        expect(await s.volume(), 37);
+        // đổi phụ đề: mở lại đúng chỗ đang xem
+        final before = s.status.value.position;
+        await s.setSubtitle(const DlnaSubtitle(id: 'x', label: 'Tiếng Việt', text: 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nXin chào\n'));
+        await Future<void>.delayed(const Duration(seconds: 5));
+        print('sau đổi phụ đề: ${s.status.value.position} (trước ${before})');
+        expect(s.subtitle.value?.label, 'Tiếng Việt');
+        expect(s.status.value.position, greaterThanOrEqualTo(before - const Duration(seconds: 3)));
+      }
       await s.togglePause();
       await Future<void>.delayed(const Duration(seconds: 2));
       expect(s.status.value.state, 'PAUSED_PLAYBACK');

@@ -112,6 +112,82 @@ class DlnaRemoteScreen extends StatefulWidget {
 
 class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
   double? _drag;
+  int? _volume;
+  bool _muted = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readVolume());
+  }
+
+  Future<void> _readVolume() async {
+    try {
+      final v = await widget.session.volume();
+      final m = await widget.session.muted();
+      if (mounted) {
+        setState(() {
+          _volume = v;
+          _muted = m ?? false;
+        });
+      }
+    } on Object {
+      // TV không báo âm lượng
+    }
+  }
+
+  /// Mọi nút: TV có thể bận / mất kết nối — báo lỗi thay vì văng.
+  Future<void> _run(Future<void> Function() f) async {
+    try {
+      await f();
+    } on Object catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+    }
+  }
+
+  Future<void> _stepVolume(int d) => _run(() async {
+        final v = ((_volume ?? 20) + d).clamp(0, 100);
+        await widget.session.setVolume(v);
+        if (mounted) setState(() => _volume = v);
+      });
+
+  Future<void> _pickSubtitle() async {
+    final s = widget.session;
+    final cur = s.subtitle.value;
+    final picked = await showModalBottomSheet<(DlnaSubtitle?,)>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(
+              title: Text('Phụ đề trên TV'),
+              subtitle: Text('Đổi phụ đề thì phim được mở lại trên TV đúng chỗ đang xem (mất vài giây). '
+                  'Phụ đề có sẵn trong file MKV: chọn bằng remote của TV.'),
+            ),
+            ListTile(
+              leading: Icon(cur == null ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.record),
+              title: const Text('Tắt phụ đề'),
+              onTap: () => Navigator.pop(context, (null,)),
+            ),
+            for (final x in s.media.subtitles)
+              ListTile(
+                leading: Icon(cur?.id == x.id ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.record),
+                title: Text(x.label),
+                onTap: () => Navigator.pop(context, (x,)),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked.$1?.id == cur?.id) return;
+    setState(() => _busy = true);
+    await _run(() => s.setSubtitle(picked.$1));
+    if (mounted) setState(() => _busy = false);
+  }
 
   @override
   void dispose() {
@@ -161,7 +237,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                 onChanged: dur <= 0 ? null : (v) => setState(() => _drag = v),
                 onChangeEnd: (v) async {
                   setState(() => _drag = null);
-                  await s.seekTo(Duration(milliseconds: v.round()));
+                  await _run(() => s.seekTo(Duration(milliseconds: v.round())));
                 },
               ),
               Row(
@@ -174,24 +250,66 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                 children: [
                   IconButton.filledTonal(
                     iconSize: 32,
-                    onPressed: () => s.seekTo(st.position - const Duration(seconds: 10)),
+                    onPressed: () => _run(() => s.seekTo(st.position - const Duration(seconds: 10))),
                     icon: const Icon(IconsaxPlusLinear.backward_10_seconds),
                   ),
                   const SizedBox(width: 16),
                   IconButton.filled(
                     iconSize: 48,
-                    onPressed: s.togglePause,
+                    onPressed: () => _run(s.togglePause),
                     icon: Icon(st.playing ? IconsaxPlusBold.pause : IconsaxPlusBold.play),
                   ),
                   const SizedBox(width: 16),
                   IconButton.filledTonal(
                     iconSize: 32,
-                    onPressed: () => s.seekTo(st.position + const Duration(seconds: 10)),
+                    onPressed: () => _run(() => s.seekTo(st.position + const Duration(seconds: 10))),
                     icon: const Icon(IconsaxPlusLinear.forward_10_seconds),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              if (s.hasVolume) ...[
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: 'Nhỏ hơn',
+                      onPressed: () => _stepVolume(-2),
+                      icon: const Icon(IconsaxPlusLinear.volume_low),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: _muted ? 'Bật tiếng' : 'Tắt tiếng',
+                      onPressed: () => _run(() async {
+                        await s.setMute(!_muted);
+                        if (mounted) setState(() => _muted = !_muted);
+                      }),
+                      icon: Icon(_muted ? IconsaxPlusLinear.volume_slash : IconsaxPlusLinear.volume_high),
+                    ),
+                    SizedBox(
+                      width: 56,
+                      child: Text(_volume == null ? '—' : '$_volume', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'To hơn',
+                      onPressed: () => _stepVolume(2),
+                      icon: const Icon(IconsaxPlusLinear.volume_high),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              ValueListenableBuilder<DlnaSubtitle?>(
+                valueListenable: s.subtitle,
+                builder: (context, sub, _) => OutlinedButton.icon(
+                  onPressed: _busy ? null : _pickSubtitle,
+                  icon: _busy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(IconsaxPlusLinear.subtitle),
+                  label: Text(sub == null ? 'Phụ đề: tắt' : 'Phụ đề: ${sub.label}', overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(IconsaxPlusLinear.stop),

@@ -94,30 +94,36 @@ class PositionInfo {
   final Duration? duration;
 }
 
-/// One renderer's AVTransport (instance 0).
+/// One renderer's AVTransport (instance 0) and RenderingControl (volume).
 class AvTransport {
   AvTransport(this.renderer, {HttpClient? http}) : _http = http ?? (HttpClient()..connectionTimeout = const Duration(seconds: 4));
   final DlnaRenderer renderer;
   final HttpClient _http;
   static const _ns = 'urn:schemas-upnp-org:service:AVTransport:1';
+  static const _rcNs = 'urn:schemas-upnp-org:service:RenderingControl:1';
 
-  Future<Map<String, String>> _call(String action, [Map<String, String> args = const {}]) async {
+  Future<Map<String, String>> _call(String action, [Map<String, String> args = const {}, Duration wait = const Duration(seconds: 8)]) =>
+      _soap(renderer.avTransport, _ns, action, args, wait);
+
+  /// SOAP action on a service. [wait]: some TVs (LG) fetch the media before answering SetAVTransportURI —
+  /// through the phone's relay and a slow first byte that takes well over the usual few seconds.
+  Future<Map<String, String>> _soap(Uri url, String ns, String action, Map<String, String> args, Duration wait) async {
     final body = StringBuffer()
       ..write('<?xml version="1.0" encoding="utf-8"?>'
           '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-          '<s:Body><u:$action xmlns:u="$_ns"><InstanceID>0</InstanceID>');
+          '<s:Body><u:$action xmlns:u="$ns"><InstanceID>0</InstanceID>');
     args.forEach((k, v) => body.write('<$k>${xmlEscape(v)}</$k>'));
     body.write('</u:$action></s:Body></s:Envelope>');
     final bytes = utf8.encode(body.toString());
-    final req = await _http.postUrl(renderer.avTransport).timeout(const Duration(seconds: 5));
+    final req = await _http.postUrl(url).timeout(const Duration(seconds: 5));
     // many renderers (libupnp, most TVs) close the connection after each request: never reuse one
     req.persistentConnection = false;
     req.headers
       ..set(HttpHeaders.contentTypeHeader, 'text/xml; charset="utf-8"')
-      ..set('SOAPACTION', '"$_ns#$action"')
+      ..set('SOAPACTION', '"$ns#$action"')
       ..contentLength = bytes.length;
     req.add(bytes);
-    final res = await req.close().timeout(const Duration(seconds: 8));
+    final res = await req.close().timeout(wait);
     final text = await res.transform(utf8.decoder).join();
     final out = <String, String>{};
     try {
@@ -137,8 +143,9 @@ class AvTransport {
     return out;
   }
 
-  Future<void> setUri(Uri url, String didl) => _call('SetAVTransportURI', {'CurrentURI': url.toString(), 'CurrentURIMetaData': didl});
-  Future<void> play() => _call('Play', {'Speed': '1'});
+  Future<void> setUri(Uri url, String didl) =>
+      _call('SetAVTransportURI', {'CurrentURI': url.toString(), 'CurrentURIMetaData': didl}, const Duration(seconds: 30));
+  Future<void> play() => _call('Play', {'Speed': '1'}, const Duration(seconds: 20));
   Future<void> pause() => _call('Pause');
   Future<void> stop() => _call('Stop');
   Future<void> seek(Duration to) => _call('Seek', {'Unit': 'REL_TIME', 'Target': formatUpnpTime(to)});
@@ -149,6 +156,36 @@ class AvTransport {
   Future<PositionInfo> position() async {
     final r = await _call('GetPositionInfo');
     return PositionInfo(parseUpnpTime(r['RelTime']), parseUpnpTime(r['TrackDuration']));
+  }
+
+  bool get hasVolume => renderer.renderingControl != null;
+
+  /// 0–100 (null when the TV has no RenderingControl or does not answer).
+  Future<int?> volume() async {
+    final rc = renderer.renderingControl;
+    if (rc == null) return null;
+    final r = await _soap(rc, _rcNs, 'GetVolume', {'Channel': 'Master'}, const Duration(seconds: 6));
+    return int.tryParse(r['CurrentVolume'] ?? '');
+  }
+
+  Future<void> setVolume(int v) async {
+    final rc = renderer.renderingControl;
+    if (rc == null) return;
+    await _soap(rc, _rcNs, 'SetVolume', {'Channel': 'Master', 'DesiredVolume': '${v.clamp(0, 100)}'}, const Duration(seconds: 6));
+  }
+
+  Future<bool?> muted() async {
+    final rc = renderer.renderingControl;
+    if (rc == null) return null;
+    final r = await _soap(rc, _rcNs, 'GetMute', {'Channel': 'Master'}, const Duration(seconds: 6));
+    final v = r['CurrentMute'];
+    return v == null ? null : (v == '1' || v.toLowerCase() == 'true');
+  }
+
+  Future<void> setMute(bool on) async {
+    final rc = renderer.renderingControl;
+    if (rc == null) return;
+    await _soap(rc, _rcNs, 'SetMute', {'Channel': 'Master', 'DesiredMute': on ? '1' : '0'}, const Duration(seconds: 6));
   }
 
   void close() => _http.close(force: true);

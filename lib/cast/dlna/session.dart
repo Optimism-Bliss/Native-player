@@ -14,6 +14,18 @@ import 'avtransport.dart';
 import 'device.dart';
 import 'relay.dart';
 
+/// A subtitle the TV can be given: text already on the phone (file from the device, the one playing), or a
+/// server / addon subtitle fetched through the page when picked.
+class DlnaSubtitle {
+  const DlnaSubtitle({required this.id, required this.label, this.text});
+  final String id;
+  final String label;
+  final String? text;
+}
+
+/// Fetches a server subtitle's text by id (through the page that opened the player); null when it cannot.
+typedef DlnaSubtitleFetch = Future<String?> Function(DlnaSubtitle sub);
+
 class DlnaMedia {
   const DlnaMedia({
     required this.key,
@@ -25,6 +37,9 @@ class DlnaMedia {
     this.spec,
     this.watch,
     this.poster,
+    this.subtitles = const [],
+    this.current,
+    this.fetch,
   });
   final String key;
   final Uri url;
@@ -35,6 +50,11 @@ class DlnaMedia {
   final String? spec;
   final WatchTarget? watch;
   final String? poster;
+
+  /// Subtitles that can be picked on the TV remote, and the one on when the film was handed over.
+  final List<DlnaSubtitle> subtitles;
+  final DlnaSubtitle? current;
+  final DlnaSubtitleFetch? fetch;
 }
 
 enum DlnaPath { direct, relay }
@@ -70,6 +90,10 @@ class DlnaSession {
   WatchSync? _sync;
   bool _closed = false;
   bool _seeked = false;
+  late Duration _resume = media.start;
+
+  /// Subtitle showing on the TV now (null = none).
+  final subtitle = ValueNotifier<DlnaSubtitle?>(null);
   int _failures = 0;
 
   /// Tries the server's link directly; when the TV does not start it within [wait] (HTTPS, redirect, headers),
@@ -79,7 +103,12 @@ class DlnaSession {
       _sync = WatchSync(media.watch!, client: 'dlna-${renderer.brand}', title: media.title, poster: media.poster)..begin(media.key);
     }
     String? subText;
-    if (media.subtitle != null) subText = await _fetchText(media.subtitle!);
+    final cur = media.current;
+    if (cur != null) {
+      subText = cur.text ?? await media.fetch?.call(cur);
+      if (subText != null) subtitle.value = cur;
+    }
+    if (subText == null && media.subtitle != null) subText = await _fetchText(media.subtitle!);
     if (!forceRelay && subText == null) {
       if (await _tryPath(DlnaPath.direct, wait)) return _run();
       appLog('dlna: ${renderer.name} không phát được link trực tiếp → chuyển qua điện thoại');
@@ -166,12 +195,12 @@ class DlnaSession {
       final dur = p.duration ?? status.value.duration;
       status.value = status.value.copy(state: st, position: pos, duration: dur, clearError: true);
       // resume point: seek once the TV plays (most reject Seek before)
-      if (!_seeked && st == 'PLAYING' && media.start > const Duration(seconds: 5)) {
+      if (!_seeked && st == 'PLAYING' && _resume > const Duration(seconds: 5)) {
         _seeked = true;
         try {
-          await av.seek(media.start);
+          await av.seek(_resume);
         } on Object catch (e) {
-          appLog('dlna: tua tới ${media.start.inSeconds}s lỗi: $e');
+          appLog('dlna: tua tới ${_resume.inSeconds}s lỗi: $e');
         }
       } else if (st == 'PLAYING') {
         _seeked = true;
@@ -193,6 +222,30 @@ class DlnaSession {
       appLog('dlna: hỏi trạng thái lỗi: $e');
     }
   }
+
+  /// Shows another subtitle (or none): TVs only read the subtitle when a link is opened, so the film is reopened on
+  /// the TV (through the relay) at the current position.
+  Future<void> setSubtitle(DlnaSubtitle? sub) async {
+    String? text;
+    if (sub != null) {
+      text = sub.text ?? await media.fetch?.call(sub);
+      if (text == null) throw DlnaError('Không tải được phụ đề "${sub.label}"');
+    }
+    final pos = status.value.position;
+    _poll?.cancel();
+    _resume = pos;
+    _seeked = false;
+    final ok = await _tryPath(DlnaPath.relay, const Duration(seconds: 15), subText: text);
+    _run();
+    if (!ok) throw DlnaError('${renderer.name} không mở lại được phim với phụ đề mới');
+    subtitle.value = sub;
+  }
+
+  bool get hasVolume => av.hasVolume;
+  Future<int?> volume() => av.volume();
+  Future<void> setVolume(int v) => av.setVolume(v);
+  Future<bool?> muted() => av.muted();
+  Future<void> setMute(bool on) => av.setMute(on);
 
   Future<void> togglePause() async {
     if (status.value.playing) {
