@@ -76,15 +76,25 @@ class DlnaRelay {
         res.statusCode = HttpStatus.notFound;
         return;
       }
-      final up = await _http.openUrl(req.method == 'HEAD' ? 'HEAD' : 'GET', v.upstream);
-      final range = req.headers.value(HttpHeaders.rangeHeader);
+      // HEAD (TVs ask first): many CDNs refuse HEAD on signed links -> one byte with GET, size from Content-Range
+      final head = req.method == 'HEAD';
+      final up = await _http.openUrl('GET', v.upstream);
+      final range = head ? 'bytes=0-0' : req.headers.value(HttpHeaders.rangeHeader);
       if (range != null) up.headers.set(HttpHeaders.rangeHeader, range);
       final ur = await up.close();
-      res.statusCode = ur.statusCode;
-      for (final h in [HttpHeaders.contentLengthHeader, HttpHeaders.contentRangeHeader]) {
-        final value = ur.headers.value(h);
-        if (value != null) res.headers.set(h, value);
+      if (head) {
+        final total = RegExp(r'/(\d+)\s*$').firstMatch(ur.headers.value(HttpHeaders.contentRangeHeader) ?? '')?.group(1);
+        res.statusCode = ur.statusCode == HttpStatus.partialContent || ur.statusCode == HttpStatus.ok ? HttpStatus.ok : ur.statusCode;
+        final len = total ?? (ur.statusCode == HttpStatus.ok ? ur.headers.value(HttpHeaders.contentLengthHeader) : null);
+        if (len != null) res.headers.set(HttpHeaders.contentLengthHeader, len);
+      } else {
+        res.statusCode = ur.statusCode;
+        for (final h in [HttpHeaders.contentLengthHeader, HttpHeaders.contentRangeHeader]) {
+          final value = ur.headers.value(h);
+          if (value != null) res.headers.set(h, value);
+        }
       }
+      if (ur.statusCode >= 400) appLog('dlna relay: nguồn trả HTTP ${ur.statusCode}');
       res.headers
         ..set(HttpHeaders.contentTypeHeader, v.mime)
         ..set(HttpHeaders.acceptRangesHeader, 'bytes')
@@ -95,8 +105,9 @@ class DlnaRelay {
       if (sid != null && req.headers.value('getcaptionInfo.sec') != null) {
         res.headers.set('CaptionInfo.sec', 'http://$host:${_server.port}/t/$sid.srt');
       }
-      if (req.method == 'HEAD') {
-        await ur.drain<void>();
+      if (head) {
+        // only the first byte was asked for; drop the connection instead of reading a 200 body to the end
+        ur.listen(null).cancel().ignore();
         return;
       }
       await res.addStream(ur);

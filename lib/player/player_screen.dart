@@ -17,6 +17,8 @@ import '../util/log.dart';
 import '../util/tv_mode.dart';
 import '../cast/dlna/session.dart';
 import '../cast/dlna_ui.dart';
+import '../cast/dlna/compat.dart';
+import '../cast/dlna/device.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'pip.dart';
@@ -1097,6 +1099,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _restartHideTimer();
       return;
     }
+    await _castTo(tv, wasPlaying, nav, messenger);
+  }
+
+  /// Opens the current version on [tv]. When the TV cannot play it (4K, HEVC 10-bit, HDR / Dolby Vision on an older
+  /// or Full HD set), offers the other versions of the same film / episode, most TV-friendly first; the one picked
+  /// is switched to here and sent to the same TV.
+  Future<void> _castTo(DlnaRenderer tv, bool wasPlaying, NavigatorState nav, ScaffoldMessengerState? messenger, {bool offerAlt = true}) async {
     final session = DlnaSession(tv, c.dlnaMedia());
     unawaited(showDialog<void>(
       context: context,
@@ -1114,13 +1123,81 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } on Object catch (e) {
       nav.pop();
       await session.close(stopTv: false);
-      messenger?.showSnackBar(SnackBar(content: Text('$e')));
-      if (wasPlaying) await c.player.play();
-      return;
+      if (!mounted) return;
+      final alt = offerAlt && c.page != null ? await _pickTvVersion(tv) : null;
+      if (alt == null || !mounted) {
+        messenger?.showSnackBar(SnackBar(content: Text('$e')));
+        if (wasPlaying && mounted) await c.player.play();
+        return;
+      }
+      final before = c.dlnaMedia().url;
+      await c.pickAlternative(alt);
+      final until = DateTime.now().add(const Duration(seconds: 45));
+      while (mounted && c.dlnaMedia().url == before && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      if (!mounted) return;
+      if (c.dlnaMedia().url == before) {
+        messenger?.showSnackBar(const SnackBar(content: Text('Không chuyển được sang bản đã chọn')));
+        return;
+      }
+      await c.player.pause();
+      return _castTo(tv, wasPlaying, nav, messenger, offerAlt: false);
     }
     nav.pop();
     await _close();
     unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: session))));
+  }
+
+  /// Other versions of this film / episode for a TV that refused the current one, most TV-friendly first.
+  Future<AltOption?> _pickTvVersion(DlnaRenderer tv) async {
+    unawaited(c.requestAlternatives());
+    return showModalBottomSheet<AltOption>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ValueListenableBuilder<bool>(
+          valueListenable: c.alternativesLoading,
+          builder: (context, loading, _) => ValueListenableBuilder<Alternatives?>(
+            valueListenable: c.alternatives,
+            builder: (context, alts, _) {
+              final list = alts == null ? const <AltOption>[] : rankForTv(alts);
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(
+                    title: Text('${tv.name} không phát được bản này'),
+                    subtitle: const Text(
+                      'TV đời cũ / Full HD thường không phát được 4K, HEVC 10-bit, HDR hay Dolby Vision. '
+                      'Chọn bản khác (trên cùng là bản dễ phát nhất: 1080p / 720p, H.264):',
+                    ),
+                  ),
+                  if (loading)
+                    const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
+                  else if (list.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: Text(alts?.message.isNotEmpty == true ? alts!.message : 'Không có bản khác của phim / tập này.'),
+                    )
+                  else
+                    for (final (i, o) in list.indexed)
+                      ListTile(
+                        leading: Icon(i == 0 && tvScore(o.label) > 0 ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.video_square),
+                        title: Text(o.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        subtitle: Text([
+                          if (i == 0 && tvScore(o.label) > 0) 'Hợp TV nhất',
+                          o.library ? 'Trong kho' : 'Nguồn ngoài',
+                        ].join(' · ')),
+                        onTap: () => Navigator.pop(context, o),
+                      ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _bottomPanel(BuildContext context) {
