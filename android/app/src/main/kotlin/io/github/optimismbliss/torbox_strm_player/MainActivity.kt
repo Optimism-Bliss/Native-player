@@ -99,6 +99,14 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     // Android TV / Google TV / TV boxes: the app becomes a "Play on TV" receiver.
                     "isTv" -> result.success(isTv())
+                    "castService" -> {
+                        try {
+                            CastService.set(applicationContext, call.argument<Boolean>("on") == true, call.argument<String>("title"), call.argument<String>("text"))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
                     // "Phát lên TV (DLNA)": Android drops multicast (SSDP) packets unless the app holds this lock
                     "multicastLock" -> {
                         val on = call.argument<Boolean>("on") == true

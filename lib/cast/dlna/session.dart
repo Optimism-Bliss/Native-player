@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../util/log.dart';
 import '../../player/watch_sync.dart';
@@ -81,6 +82,11 @@ class DlnaStatus {
 class DlnaSession {
   DlnaSession(this.renderer, this.media) : av = AvTransport(renderer);
 
+  /// The session still playing on a TV after its remote was left (back button): the player's cast button reopens
+  /// its remote instead of starting another one.
+  static DlnaSession? active;
+  bool get closed => _closed;
+
   final DlnaRenderer renderer;
   final DlnaMedia media;
   final AvTransport av;
@@ -109,17 +115,59 @@ class DlnaSession {
       if (subText != null) subtitle.value = cur;
     }
     if (subText == null && media.subtitle != null) subText = await _fetchText(media.subtitle!);
-    if (!forceRelay && subText == null) {
-      if (await _tryPath(DlnaPath.direct, wait)) return _run();
+    await _castService(true);
+    if (!forceRelay) {
+      // The server's link answers with a redirect to the CDN, which many TVs do not follow: give the TV the CDN link
+      // itself. When the TV plays it, the phone is free (subtitles, if any, are fetched from the phone once at start).
+      final cdn = await _resolve(media.url);
+      for (final u in {cdn, media.url}) {
+        if (u == null) continue;
+        if (await _tryPath(DlnaPath.direct, wait, subText: subText, direct: u)) return _run();
+      }
       appLog('dlna: ${renderer.name} không phát được link trực tiếp → chuyển qua điện thoại');
     }
-    // subtitles always go through the relay (TVs want plain HTTP + SRT)
     if (!await _tryPath(DlnaPath.relay, wait, subText: subText)) {
+      await _castService(false);
       final msg = '${renderer.name} không phát được file này (định dạng / mã hoá TV không hỗ trợ?)';
       status.value = status.value.copy(error: msg);
       throw DlnaError(msg);
     }
     _run();
+  }
+
+  /// Where the server's link redirects to (the CDN), asked with a 1-byte range so nothing is downloaded.
+  Future<Uri?> _resolve(Uri u) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final rq = await c.getUrl(u);
+      rq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final res = await rq.close().timeout(const Duration(seconds: 15));
+      unawaited(res.listen(null).cancel());
+      if (res.statusCode >= 400 || res.redirects.isEmpty) return null;
+      var at = u;
+      for (final r in res.redirects) {
+        at = at.resolveUri(r.location);
+      }
+      return at == u ? null : at;
+    } on Object catch (e) {
+      appLog('dlna: không lấy được link CDN: $e');
+      return null;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// Android: a foreground service (notification "Đang phát lên TV", Wi-Fi + CPU kept awake) so the screen can turn
+  /// off or another app be used while the TV plays — needed by the relay path and for "Xem tiếp" progress.
+  bool _service = false;
+  Future<void> _castService(bool on) async {
+    if (!Platform.isAndroid || on == _service) return;
+    _service = on;
+    try {
+      await const MethodChannel('torboxstrm/intent').invokeMethod('castService', {'on': on, 'title': 'Đang phát lên ${renderer.name}', 'text': media.title});
+    } on Object catch (e) {
+      appLog('dlna: dịch vụ nền: $e');
+    }
   }
 
   Future<String?> _fetchText(Uri u) async {
@@ -136,10 +184,11 @@ class DlnaSession {
     }
   }
 
-  Future<bool> _tryPath(DlnaPath path, Duration wait, {String? subText}) async {
-    Uri url = media.url;
+  Future<bool> _tryPath(DlnaPath path, Duration wait, {String? subText, Uri? direct}) async {
+    Uri url = direct ?? media.url;
     Uri? sub;
-    if (path == DlnaPath.relay) {
+    // subtitles are always served by the phone (TVs want plain HTTP + SRT); the video only on the relay path
+    if (path == DlnaPath.relay || subText != null) {
       final relay = _relay ??= await DlnaRelay.start(renderer.host);
       String? sid;
       if (subText != null) {
@@ -147,7 +196,7 @@ class DlnaSession {
         sid = id;
         sub = u;
       }
-      url = relay.video(media.url, subtitleId: sid);
+      if (path == DlnaPath.relay) url = relay.video(media.url, subtitleId: sid);
     }
     status.value = status.value.copy(state: 'TRANSITIONING', path: path, clearError: true);
     try {
@@ -264,6 +313,7 @@ class DlnaSession {
   Future<void> close({bool stopTv = true}) async {
     if (_closed) return;
     _closed = true;
+    if (active == this) active = null;
     _poll?.cancel();
     final s = status.value;
     if (_sync != null && s.duration > Duration.zero) {
@@ -278,6 +328,7 @@ class DlnaSession {
     }
     av.close();
     await _relay?.close();
+    await _castService(false);
   }
 
   /// The relay needs this app running; the direct path does not.

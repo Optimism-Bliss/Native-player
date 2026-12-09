@@ -189,9 +189,17 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// "Dừng phát trên TV" stops; leaving with ← keeps the TV playing (the session runs on in the background).
+  bool _stop = false;
+
   @override
   void dispose() {
-    unawaited(widget.session.close());
+    final s = widget.session;
+    if (_stop || s.status.value.error != null) {
+      unawaited(s.close());
+    } else {
+      DlnaSession.active = s;
+    }
     super.dispose();
   }
 
@@ -221,9 +229,14 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                    'TV đang nhận phim qua máy này: giữ app mở và máy ở cùng Wi-Fi tới khi xem xong.',
+                    'TV đang nhận phim qua máy này (TV không mở được link của máy chủ): giữ máy cùng Wi-Fi tới khi xem xong.',
                     style: TextStyle(color: Colors.orange),
                   ),
+                )
+              else if (st.path == DlnaPath.direct)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('TV tự tải phim từ máy chủ — không cần điện thoại.', style: TextStyle(color: Colors.green)),
                 ),
               if (st.error != null)
                 Padding(
@@ -311,9 +324,19 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context),
+                onPressed: () {
+                  _stop = true;
+                  Navigator.pop(context);
+                },
                 icon: const Icon(IconsaxPlusLinear.stop),
                 label: const Text('Dừng phát trên TV'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                st.path == DlnaPath.relay
+                    ? 'Bấm ← để thoát: TV vẫn phát. Điện thoại có thể tắt màn hình hoặc dùng app khác, chỉ đừng vuốt tắt hẳn TorBox STRM.'
+                    : 'Bấm ← để thoát: TV vẫn phát, điện thoại tự do (tắt app cũng được; khi đó không lưu được tiến độ Xem tiếp).',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           );

@@ -148,7 +148,24 @@ class AvTransport {
   Future<void> play() => _call('Play', {'Speed': '1'}, const Duration(seconds: 20));
   Future<void> pause() => _call('Pause');
   Future<void> stop() => _call('Stop');
-  Future<void> seek(Duration to) => _call('Seek', {'Unit': 'REL_TIME', 'Target': formatUpnpTime(to)});
+  /// Seek form the TV accepted (renderers differ: REL_TIME / ABS_TIME, "00:01:05" / "0:01:05").
+  String? _seekMode;
+
+  Future<void> seek(Duration to) async {
+    String target(String m) => m.endsWith('2') ? formatUpnpTime(to) : formatUpnpTime(to).replaceFirst(RegExp(r'^0(?=\d:)'), '');
+    final modes = _seekMode != null ? [_seekMode!] : const ['rel2', 'rel1', 'abs2', 'abs1'];
+    Object? last;
+    for (final m in modes) {
+      try {
+        await _call('Seek', {'Unit': m.startsWith('rel') ? 'REL_TIME' : 'ABS_TIME', 'Target': target(m)}, const Duration(seconds: 15));
+        _seekMode = m;
+        return;
+      } on DlnaError catch (e) {
+        last = e;
+      }
+    }
+    throw last ?? DlnaError('${renderer.name}: không tua được');
+  }
 
   /// PLAYING | PAUSED_PLAYBACK | STOPPED | TRANSITIONING | NO_MEDIA_PRESENT
   Future<String> state() async => (await _call('GetTransportInfo'))['CurrentTransportState'] ?? '';
