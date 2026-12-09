@@ -132,6 +132,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _ready.then((_) {
       if (!mounted) return;
       _applyFit();
+      unawaited(_restoreLevels());
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
         // phones: Home while playing shrinks the film into a small window
@@ -146,6 +147,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<double>? _volumeSub, _rateSub;
+  Timer? _saveLevels;
+
+  /// Độ sáng / âm lượng / tốc độ của lần trước (Cài đặt trình phát → Ghi nhớ), rồi theo dõi để nhớ thay đổi mới.
+  Future<void> _restoreLevels() async {
+    final p = c.player;
+    if (PlayerSettings.rememberVolume && PlayerSettings.lastVolume != null) {
+      await p.setVolume(PlayerSettings.lastVolume!.clamp(0, 100));
+    }
+    if (PlayerSettings.rememberRate && PlayerSettings.lastRate != null && PlayerSettings.lastRate != 1) {
+      await p.setRate(PlayerSettings.lastRate!.clamp(0.25, 4));
+    }
+    if (_touch && !isTvDevice && PlayerSettings.rememberBrightness && PlayerSettings.lastBrightness != null) {
+      try {
+        await DeviceControls.setBrightness(PlayerSettings.lastBrightness);
+        _brightnessChanged = true;
+      } on Object {
+        // máy không cho chỉnh
+      }
+    }
+    if (!mounted) return;
+    void later() {
+      _saveLevels?.cancel();
+      _saveLevels = Timer(const Duration(seconds: 1), () => unawaited(PlayerSettings.saveLast()));
+    }
+
+    _volumeSub = p.stream.volume.listen((v) {
+      if (!PlayerSettings.rememberVolume) return;
+      PlayerSettings.lastVolume = v;
+      later();
+    });
+    _rateSub = p.stream.rate.listen((r) {
+      if (!PlayerSettings.rememberRate) return;
+      PlayerSettings.lastRate = r;
+      later();
+    });
+  }
 
   @override
   void dispose() {
@@ -156,6 +194,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _playFocus.dispose();
     _playingSub?.cancel();
+    _volumeSub?.cancel();
+    _rateSub?.cancel();
+    if (_saveLevels?.isActive ?? false) {
+      _saveLevels!.cancel();
+      unawaited(PlayerSettings.saveLast());
+    }
     Pip.active.removeListener(_onPip);
     Pip.onDismissed = null;
     Pip.arm(false);
@@ -306,6 +350,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (brightness) {
       _brightnessChanged = true;
       DeviceControls.setBrightness(_swipeValue).catchError((_) {});
+      if (PlayerSettings.rememberBrightness) {
+        PlayerSettings.lastBrightness = _swipeValue;
+        _saveLevels?.cancel();
+        _saveLevels = Timer(const Duration(seconds: 1), () => unawaited(PlayerSettings.saveLast()));
+      }
     } else {
       DeviceControls.setVolume(_swipeValue).catchError((_) {});
     }
