@@ -12,6 +12,7 @@ import 'package:media_kit_video/src/video_controller/android_video_controller/re
 import '../bridge.dart';
 import '../util/tv_mode.dart';
 import 'hdr/dovi_config.dart';
+import '../cast/dlna/session.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
@@ -365,6 +366,50 @@ class PlaybackController {
   bool get initialized => _initialized;
 
   QueueItem get current => request.queue[index.value];
+
+  /// What is playing now, from where it is, for "Phát lên TV (DLNA)": with the subtitle that is on and the others
+  /// that can be picked on the TV remote (server ones are fetched through the page when picked).
+  DlnaMedia dlnaMedia() {
+    final item = current;
+    final now = player.state.position;
+    final key = item.key;
+    final link = page;
+    final subs = [
+      for (final s in [...serverSubtitles.value, ...localSubtitles.value])
+        DlnaSubtitle(id: s.id, label: s.label, text: _subTexts[s.id] ?? _localTexts[s.id]),
+    ];
+    final onId = serverSubtitleId.value;
+    final on = onId == null ? null : subs.where((s) => s.id == onId).firstOrNull;
+    Future<String?> fetch(DlnaSubtitle sub) async {
+      if (link == null) return null;
+      final got = link.incoming
+          .where((m) => m is SubtitleText && m.key == key && m.id == sub.id)
+          .cast<SubtitleText>()
+          .first
+          .timeout(const Duration(seconds: 25));
+      await link.send({'type': 'subGet', 'key': key, 'id': sub.id, 'lang': '', 'label': sub.label});
+      try {
+        return (await got).text;
+      } on Object {
+        return null;
+      }
+    }
+
+    return DlnaMedia(
+      subtitles: subs,
+      current: on,
+      fetch: fetch,
+      key: item.key,
+      url: _urlOverride[item.key] ?? item.url,
+      title: item.title,
+      subtitle: item.subtitle?.url,
+      start: now > Duration.zero ? now : _lastPosition,
+      mid: item.mid,
+      spec: item.spec,
+      watch: request.watch,
+      poster: request.poster,
+    );
+  }
   bool get hasNext => index.value + 1 < request.queue.length;
   bool get hasPrevious => index.value > 0;
 
@@ -1139,6 +1184,7 @@ class PlaybackController {
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
+    _subTexts[sub.id] = sub.text;
     await player.setSubtitleTrack(SubtitleTrack.data(sub.text, title: sub.label, language: sub.language));
     serverSubtitleId.value = sub.id;
     _say('Đã bật phụ đề: ${sub.label}');
@@ -1193,6 +1239,9 @@ class PlaybackController {
   /// Subtitle files picked from the device during this session.
   final ValueNotifier<List<ServerSubtitle>> localSubtitles = ValueNotifier(const []);
   final Map<String, String> _localTexts = {};
+
+  /// Text of every server / device subtitle loaded in this session (handed to "Phát lên TV").
+  final Map<String, String> _subTexts = {};
   String? _localKey;
 
   /// Loads a subtitle file from the device (srt/ass/ssa/vtt).

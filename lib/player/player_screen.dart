@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,10 @@ import '../util/format.dart';
 import '../util/fullscreen.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
+import '../cast/dlna/session.dart';
+import '../cast/dlna_ui.dart';
+import '../cast/dlna/compat.dart';
+import '../cast/dlna/device.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'pip.dart';
@@ -129,6 +134,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _ready.then((_) {
       if (!mounted) return;
       _applyFit();
+      unawaited(_restoreLevels());
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
         // phones: Home while playing shrinks the film into a small window
@@ -143,6 +149,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<double>? _volumeSub, _rateSub;
+  Timer? _saveLevels;
+
+  /// Độ sáng / âm lượng / tốc độ của lần trước (Cài đặt trình phát → Ghi nhớ), rồi theo dõi để nhớ thay đổi mới.
+  Future<void> _restoreLevels() async {
+    final p = c.player;
+    if (PlayerSettings.rememberVolume && PlayerSettings.lastVolume != null) {
+      await p.setVolume(PlayerSettings.lastVolume!.clamp(0, 100));
+    }
+    if (PlayerSettings.rememberRate && PlayerSettings.lastRate != null && PlayerSettings.lastRate != 1) {
+      await p.setRate(PlayerSettings.lastRate!.clamp(0.25, 4));
+    }
+    if (_touch && !isTvDevice && PlayerSettings.rememberBrightness && PlayerSettings.lastBrightness != null) {
+      try {
+        await DeviceControls.setBrightness(PlayerSettings.lastBrightness);
+        _brightnessChanged = true;
+      } on Object {
+        // máy không cho chỉnh
+      }
+    }
+    if (!mounted) return;
+    void later() {
+      _saveLevels?.cancel();
+      _saveLevels = Timer(const Duration(seconds: 1), () => unawaited(PlayerSettings.saveLast()));
+    }
+
+    _volumeSub = p.stream.volume.listen((v) {
+      if (!PlayerSettings.rememberVolume) return;
+      PlayerSettings.lastVolume = v;
+      later();
+    });
+    _rateSub = p.stream.rate.listen((r) {
+      if (!PlayerSettings.rememberRate) return;
+      PlayerSettings.lastRate = r;
+      later();
+    });
+  }
 
   @override
   void dispose() {
@@ -153,6 +196,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _playFocus.dispose();
     _playingSub?.cancel();
+    _volumeSub?.cancel();
+    _rateSub?.cancel();
+    if (_saveLevels?.isActive ?? false) {
+      _saveLevels!.cancel();
+      unawaited(PlayerSettings.saveLast());
+    }
     Pip.active.removeListener(_onPip);
     Pip.onDismissed = null;
     Pip.arm(false);
@@ -303,6 +352,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (brightness) {
       _brightnessChanged = true;
       DeviceControls.setBrightness(_swipeValue).catchError((_) {});
+      if (PlayerSettings.rememberBrightness) {
+        PlayerSettings.lastBrightness = _swipeValue;
+        _saveLevels?.cancel();
+        _saveLevels = Timer(const Duration(seconds: 1), () => unawaited(PlayerSettings.saveLast()));
+      }
     } else {
       DeviceControls.setVolume(_swipeValue).catchError((_) {});
     }
@@ -1008,6 +1062,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
               builder: (context, i, _) => _Title(title: widget.request.queue[i].title, logo: widget.request.logo),
             ),
           ),
+          if (PlayerSettings.dlnaCast && !isTvDevice && !Platform.isIOS)
+            IconButton(
+              tooltip: 'Phát lên TV (DLNA)',
+              onPressed: _castDlna,
+              icon: const Icon(IconsaxPlusLinear.screenmirroring),
+            ),
           IconButton(
             tooltip: 'Cài đặt trình phát',
             onPressed: () async {
@@ -1021,6 +1081,132 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           if (_touch) IconButton(onPressed: _close, tooltip: 'Dừng', icon: const Icon(IconsaxPlusLinear.close_square)),
         ],
+      ),
+    );
+  }
+
+  /// Hands the film (same position) to a DLNA TV, closes the player and opens the TV remote.
+  Future<void> _castDlna() async {
+    _hideTimer?.cancel();
+    final nav = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    // still playing on a TV: back to its remote
+    final running = DlnaSession.active;
+    if (running != null && !running.closed) {
+      if (running.media.key == c.current.key) {
+        await c.player.pause();
+        await nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: running)));
+        return;
+      }
+      // another film: the TV takes this one instead
+      await running.close();
+    }
+    final wasPlaying = c.player.state.playing;
+    await c.player.pause();
+    if (!mounted) return;
+    final tv = await pickDlnaRenderer(context);
+    if (tv == null || !mounted) {
+      if (wasPlaying) await c.player.play();
+      _restartHideTimer();
+      return;
+    }
+    await _castTo(tv, wasPlaying, nav, messenger);
+  }
+
+  /// Opens the current version on [tv]. When the TV cannot play it (4K, HEVC 10-bit, HDR / Dolby Vision on an older
+  /// or Full HD set), offers the other versions of the same film / episode, most TV-friendly first; the one picked
+  /// is switched to here and sent to the same TV.
+  Future<void> _castTo(DlnaRenderer tv, bool wasPlaying, NavigatorState nav, ScaffoldMessengerState? messenger, {bool offerAlt = true}) async {
+    final session = DlnaSession(tv, c.dlnaMedia());
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 20),
+          Expanded(child: Text('Đang mở trên ${tv.name}…')),
+        ]),
+      ),
+    ));
+    try {
+      await session.start();
+    } on Object catch (e) {
+      nav.pop();
+      await session.close(stopTv: false);
+      if (!mounted) return;
+      final alt = offerAlt && c.page != null ? await _pickTvVersion(tv) : null;
+      if (alt == null || !mounted) {
+        messenger?.showSnackBar(SnackBar(content: Text('$e')));
+        if (wasPlaying && mounted) await c.player.play();
+        return;
+      }
+      final before = c.dlnaMedia().url;
+      await c.pickAlternative(alt);
+      final until = DateTime.now().add(const Duration(seconds: 45));
+      while (mounted && c.dlnaMedia().url == before && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      if (!mounted) return;
+      if (c.dlnaMedia().url == before) {
+        messenger?.showSnackBar(const SnackBar(content: Text('Không chuyển được sang bản đã chọn')));
+        return;
+      }
+      await c.player.pause();
+      return _castTo(tv, wasPlaying, nav, messenger, offerAlt: false);
+    }
+    nav.pop();
+    await _close();
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: session))));
+  }
+
+  /// Other versions of this film / episode for a TV that refused the current one, most TV-friendly first.
+  Future<AltOption?> _pickTvVersion(DlnaRenderer tv) async {
+    unawaited(c.requestAlternatives());
+    return showModalBottomSheet<AltOption>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ValueListenableBuilder<bool>(
+          valueListenable: c.alternativesLoading,
+          builder: (context, loading, _) => ValueListenableBuilder<Alternatives?>(
+            valueListenable: c.alternatives,
+            builder: (context, alts, _) {
+              final list = alts == null ? const <AltOption>[] : rankForTv(alts);
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(
+                    title: Text('${tv.name} không phát được bản này'),
+                    subtitle: const Text(
+                      'TV đời cũ / Full HD thường không phát được 4K, HEVC 10-bit, HDR hay Dolby Vision. '
+                      'Chọn bản khác (trên cùng là bản dễ phát nhất: 1080p / 720p, H.264):',
+                    ),
+                  ),
+                  if (loading)
+                    const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
+                  else if (list.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: Text(alts?.message.isNotEmpty == true ? alts!.message : 'Không có bản khác của phim / tập này.'),
+                    )
+                  else
+                    for (final (i, o) in list.indexed)
+                      ListTile(
+                        leading: Icon(i == 0 && tvScore(o.label) > 0 ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.video_square),
+                        title: Text(o.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        subtitle: Text([
+                          if (i == 0 && tvScore(o.label) > 0) 'Hợp TV nhất',
+                          o.library ? 'Trong kho' : 'Nguồn ngoài',
+                        ].join(' · ')),
+                        onTap: () => Navigator.pop(context, o),
+                      ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }

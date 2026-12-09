@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'pip.dart';
 import 'playback_controller.dart';
@@ -124,6 +125,40 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             PlayerSettings.bufferMb,
             (v) => _set(() => PlayerSettings.bufferMb = v),
             icon: IconsaxPlusLinear.cpu,
+          ),
+          if (!isTvDevice && !Platform.isIOS) ...[
+            _header('Phát lên TV'),
+            _switch(
+              'Phát lên TV qua DLNA',
+              'Hiện nút chiếu trong trình phát: gửi phim sang TV LG / Samsung / Sony… cùng Wi-Fi, không cần cài gì lên TV. '
+                  'TV đời cũ có thể cần điện thoại chuyển tiếp phim (giữ máy cùng Wi-Fi), hoặc không phát được 4K / HDR.',
+              PlayerSettings.dlnaCast,
+              (v) => _set(() => PlayerSettings.dlnaCast = v),
+              icon: IconsaxPlusLinear.screenmirroring,
+            ),
+          ],
+          _header('Ghi nhớ khi mở lại'),
+          if (!isDesktop)
+            _switch(
+              'Nhớ độ sáng',
+              'Mức sáng đã vuốt (nửa trái màn hình) được dùng lại lần sau; thoát trình phát thì trả lại độ sáng hệ thống',
+              PlayerSettings.rememberBrightness,
+              (v) => _set(() => PlayerSettings.rememberBrightness = v),
+              icon: IconsaxPlusLinear.sun_1,
+            ),
+          _switch(
+            'Nhớ âm lượng',
+            'Âm lượng của trình phát (thanh âm lượng, phím ↑ ↓). Âm lượng hệ thống của điện thoại vốn tự giữ',
+            PlayerSettings.rememberVolume,
+            (v) => _set(() => PlayerSettings.rememberVolume = v),
+            icon: IconsaxPlusLinear.volume_high,
+          ),
+          _switch(
+            'Nhớ tốc độ phát',
+            'Tốc độ đã chọn (0,5× – 2×) dùng lại cho phim sau',
+            PlayerSettings.rememberRate,
+            (v) => _set(() => PlayerSettings.rememberRate = v),
+            icon: IconsaxPlusLinear.timer_1,
           ),
           _header('Ngôn ngữ'),
           _choices(
