@@ -7,6 +7,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await PlayerSettings.load();
     expect(PlayerSettings.rememberBrightness && PlayerSettings.rememberVolume && PlayerSettings.rememberRate, true);
+    expect(PlayerSettings.dlnaCast, false, reason: 'DLNA là tuỳ chọn, mặc định tắt');
     expect(PlayerSettings.lastVolume, isNull);
 
     PlayerSettings.lastBrightness = 0.35;

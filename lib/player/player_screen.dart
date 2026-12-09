@@ -1062,7 +1062,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               builder: (context, i, _) => _Title(title: widget.request.queue[i].title, logo: widget.request.logo),
             ),
           ),
-          if (!isTvDevice && !Platform.isIOS)
+          if (PlayerSettings.dlnaCast && !isTvDevice && !Platform.isIOS)
             IconButton(
               tooltip: 'Phát lên TV (DLNA)',
               onPressed: _castDlna,

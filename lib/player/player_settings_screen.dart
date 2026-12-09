@@ -126,6 +126,17 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             (v) => _set(() => PlayerSettings.bufferMb = v),
             icon: IconsaxPlusLinear.cpu,
           ),
+          if (!isTvDevice && !Platform.isIOS) ...[
+            _header('Phát lên TV'),
+            _switch(
+              'Phát lên TV qua DLNA',
+              'Hiện nút chiếu trong trình phát: gửi phim sang TV LG / Samsung / Sony… cùng Wi-Fi, không cần cài gì lên TV. '
+                  'TV đời cũ có thể cần điện thoại chuyển tiếp phim (giữ máy cùng Wi-Fi), hoặc không phát được 4K / HDR.',
+              PlayerSettings.dlnaCast,
+              (v) => _set(() => PlayerSettings.dlnaCast = v),
+              icon: IconsaxPlusLinear.screenmirroring,
+            ),
+          ],
           _header('Ghi nhớ khi mở lại'),
           if (!isDesktop)
             _switch(

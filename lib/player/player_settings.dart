@@ -43,6 +43,9 @@ class PlayerSettings {
   static bool phoneFrameRate = true;
 
   /// Ghi nhớ giữa các lần mở trình phát: độ sáng (vuốt nửa trái, điện thoại), âm lượng của trình phát, tốc độ.
+  /// Nút "Phát lên TV (DLNA)" trong trình phát (tuỳ chọn, mặc định tắt).
+  static bool dlnaCast = false;
+
   static bool rememberBrightness = true;
   static bool rememberVolume = true;
   static bool rememberRate = true;
@@ -98,6 +101,7 @@ class PlayerSettings {
     renderer = VideoRenderer.parse(p.getString('ps_renderer'));
     gpuNextFailed = p.getBool('ps_gpu_next_failed') ?? false;
     phoneFrameRate = p.getBool('ps_phone_fps') ?? true;
+    dlnaCast = p.getBool('ps_dlna') ?? false;
     rememberBrightness = p.getBool('ps_rem_brightness') ?? true;
     rememberVolume = p.getBool('ps_rem_volume') ?? true;
     rememberRate = p.getBool('ps_rem_rate') ?? true;
@@ -122,6 +126,7 @@ class PlayerSettings {
     await p.setString('ps_renderer', renderer.name);
     await p.setBool('ps_gpu_next_failed', gpuNextFailed);
     await p.setBool('ps_phone_fps', phoneFrameRate);
+    await p.setBool('ps_dlna', dlnaCast);
     await p.setBool('ps_rem_brightness', rememberBrightness);
     await p.setBool('ps_rem_volume', rememberVolume);
     await p.setBool('ps_rem_rate', rememberRate);
