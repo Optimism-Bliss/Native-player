@@ -1089,6 +1089,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _castDlna() async {
     _hideTimer?.cancel();
     final nav = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     // still playing on a TV: back to its remote
     final running = DlnaSession.active;
     if (running != null && !running.closed) {
@@ -1100,7 +1101,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // another film: the TV takes this one instead
       await running.close();
     }
-    final messenger = ScaffoldMessenger.maybeOf(context);
     final wasPlaying = c.player.state.playing;
     await c.player.pause();
     if (!mounted) return;
