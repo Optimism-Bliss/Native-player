@@ -282,6 +282,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                 ),
             const Divider(height: 12),
             _SubtitleTuning(player: player),
+            _TranslateRow(c: c),
             _SubtitleExtras(c: c, tracks: embedded),
           ],
         );
@@ -672,6 +673,57 @@ class _SubtitleExtras extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// "Dịch phụ đề (AI)": shown when the server allows it. Translates the server / device subtitle on screen,
+/// the part being watched first, and keeps adding lines while playing.
+class _TranslateRow extends StatelessWidget {
+  const _TranslateRow({required this.c});
+  final PlaybackController c;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.translateTarget, c.translation, c.serverSubtitleId]),
+      builder: (context, _) {
+        final target = c.translateTarget.value;
+        if (target == null) return const SizedBox.shrink();
+        final st = c.translation.value;
+        final lang = languageName(target);
+        final src = c.translatableSubtitle;
+        String subtitle;
+        Widget? trailing;
+        if (st != null && st.error.isNotEmpty && st.done == 0) {
+          subtitle = 'Lỗi: ${st.error}';
+          trailing = TextButton(onPressed: c.startTranslation, child: const Text('Thử lại'));
+        } else if (st != null) {
+          final pct = st.total > 0 ? (st.done * 100 / st.total).floor() : 0;
+          subtitle = st.running
+              ? 'Đang dịch ${st.source.label} — $pct% (${st.done}/${st.total} câu), ưu tiên đoạn đang xem'
+              : st.error.isNotEmpty
+                  ? 'Dịch được $pct%, tạm dừng: ${st.error}'
+                  : 'Đã dịch ${st.done}/${st.total} câu';
+          trailing = st.running
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : st.error.isNotEmpty
+                  ? TextButton(onPressed: c.startTranslation, child: const Text('Tiếp tục'))
+                  : null;
+        } else if (src != null) {
+          subtitle = 'Dịch "${src.label}" sang $lang khi đang xem';
+          trailing = FilledButton.tonal(onPressed: c.startTranslation, child: const Text('Dịch'));
+        } else {
+          subtitle = 'Chọn một phụ đề của máy chủ hoặc trên máy trước (phụ đề nhúng trong file chưa dịch được)';
+        }
+        return ListTile(
+          dense: true,
+          leading: const Icon(IconsaxPlusLinear.translate),
+          title: Text('Dịch phụ đề sang $lang (AI)'),
+          subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+          trailing: trailing,
+        );
+      },
     );
   }
 }

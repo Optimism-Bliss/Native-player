@@ -575,6 +575,7 @@ class PlaybackController {
     }
     serverSubtitles.value = const [];
     serverSubtitleId.value = null;
+    stopTranslation();
     chapterCount.value = 0;
     if (search.value.key != item.key) search.value = const SubtitleSearchState();
     _serverTitle = null;
@@ -1040,6 +1041,7 @@ class PlaybackController {
       appLog('subs: list (${message.list.length}) after $_t');
       serverSubtitles.value = message.list;
       if (message.languages.isNotEmpty) subtitleLanguages = message.languages;
+      translateTarget.value = message.translateTarget;
       final prefer = message.byId(message.preferId);
       if (message.autoId == null) {
         // lựa chọn đã nhớ cho bộ này thắng gợi ý tự động của trang
@@ -1071,6 +1073,9 @@ class PlaybackController {
     } else if (message is SubtitleText) {
       if (message.key != current.key) return;
       _loadServerSubtitle(message);
+    } else if (message is SubtitleTranslation) {
+      if (message.key != current.key) return;
+      unawaited(_onTranslation(message));
     }
   }
 
@@ -1181,6 +1186,7 @@ class PlaybackController {
     }
     if (_disposed || generation != _openGeneration) return;
     appLog('subs: "${sub.label}" loaded after $_t');
+    stopTranslation();
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
@@ -1278,7 +1284,121 @@ class PlaybackController {
   /// Embedded track chosen or subtitles turned off: forget the server one.
   Future<void> clearServerSubtitle({required bool off}) async {
     serverSubtitleId.value = null;
+    stopTranslation();
     if (off) await page?.send({'type': 'subOff', 'key': current.key});
+  }
+
+  // ---------------- live subtitle translation (server /api/subs/translate) ----------------
+
+  /// Language the server translates subtitles into (null = admin has not turned it on).
+  final ValueNotifier<String?> translateTarget = ValueNotifier(null);
+
+  /// Progress of the running translation, null when none.
+  final ValueNotifier<SubtitleTranslationState?> translation = ValueNotifier(null);
+  Timer? _trTimer;
+  int _trReq = 0;
+  ServerSubtitle? _trSource;
+
+  static const _trPrefix = 'tr:';
+
+  /// The server / device subtitle on screen that can be translated (not a translation itself).
+  ServerSubtitle? get translatableSubtitle {
+    final id = serverSubtitleId.value;
+    if (id == null || id.startsWith(_trPrefix)) return null;
+    return [...localSubtitles.value, ...serverSubtitles.value, ...search.value.results].where((s) => s.id == id).firstOrNull ??
+        ServerSubtitle(id: id, label: _serverTitle ?? 'Phụ đề', source: '');
+  }
+
+  /// Translates the subtitle on screen, the part being watched first; the track is reloaded as more lines arrive.
+  Future<void> startTranslation() async {
+    final src = translatableSubtitle;
+    if (page == null || translateTarget.value == null) return;
+    if (src == null) {
+      _say('Chọn một phụ đề (máy chủ / trên máy) để dịch');
+      return;
+    }
+    if (src.id.startsWith('local:') && _localTexts[src.id] == null) return;
+    _trTimer?.cancel();
+    _trSource = src;
+    translation.value = SubtitleTranslationState(source: src, running: true);
+    _say('Đang dịch phụ đề…');
+    await _sendTranslation(first: true);
+  }
+
+  void stopTranslation() {
+    _trTimer?.cancel();
+    _trTimer = null;
+    _trSource = null;
+    _trReq++;
+    translation.value = null;
+  }
+
+  Future<void> _sendTranslation({bool first = false}) async {
+    final src = _trSource;
+    final link = page;
+    if (src == null || link == null || _disposed) return;
+    final local = src.id.startsWith('local:');
+    await link.send({
+      'type': 'subTr',
+      'key': current.key,
+      'id': local ? '' : src.id,
+      'lang': src.language ?? '',
+      'at_ms': player.state.position.inMilliseconds,
+      'have': first ? null : translation.value?.done,
+      'req': ++_trReq,
+      if (local) 'text': _localTexts[src.id],
+    });
+  }
+
+  Future<void> _onTranslation(SubtitleTranslation m) async {
+    final src = _trSource;
+    if (src == null || m.req != _trReq || _disposed) return;
+    if (m.error.isNotEmpty && m.done == 0) {
+      appLog('subs: translate failed: ${m.error}');
+      translation.value = SubtitleTranslationState(source: src, error: m.error);
+      _say('Không dịch được phụ đề: ${m.error}');
+      return;
+    }
+    final srt = m.srt;
+    if (srt != null) await _loadTranslated(src, srt);
+    if (_trSource != src) return;
+    final finished = m.total > 0 && m.done >= m.total;
+    translation.value = SubtitleTranslationState(
+      source: src,
+      done: m.done,
+      total: m.total,
+      running: !finished && m.error.isEmpty,
+      error: m.error,
+      provider: m.provider,
+    );
+    if (finished) {
+      _say('Đã dịch xong phụ đề');
+    } else if (m.error.isEmpty || m.running) {
+      // keep asking: the server translates ahead of the position sent with each poll (seeks included)
+      _trTimer?.cancel();
+      _trTimer = Timer(const Duration(seconds: 4), () => unawaited(_sendTranslation()));
+    }
+  }
+
+  Future<void> _loadTranslated(ServerSubtitle src, String srt) async {
+    final target = translateTarget.value ?? 'vi';
+    final title = '${src.label} → ${languageName(target)} (AI)';
+    final old = player.state.tracks.subtitle.where((t) => t.title == title).map((t) => t.id).toList();
+    _serverTitle = title;
+    _serverTitles.add(title);
+    final id = '$_trPrefix${src.id}';
+    _subTexts[id] = srt;
+    await player.setSubtitleTrack(SubtitleTrack.data(srt, title: title, language: target));
+    serverSubtitleId.value = id;
+    // drop the previous copy so the track list does not grow with every update
+    final n = player.platform;
+    if (n is NativePlayer) {
+      for (final o in old) {
+        try {
+          await n.command(['sub-remove', o]);
+        } catch (_) {}
+      }
+    }
   }
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
@@ -1493,6 +1613,7 @@ class PlaybackController {
     }
     reportProgress(force: true, state: 'stopped');
     _seekReport?.cancel();
+    _trTimer?.cancel();
     _disposed = true;
     _progressTimer?.cancel();
     _stallTimer?.cancel();
@@ -1587,4 +1708,22 @@ String decodeSubtitle(List<int> bytes) {
     // TCVN3) need converting to Unicode before use.
     return latin1.decode(bytes.sublist(start));
   }
+}
+
+/// What the subtitle sheet shows about a live translation.
+class SubtitleTranslationState {
+  const SubtitleTranslationState({
+    required this.source,
+    this.done = 0,
+    this.total = 0,
+    this.running = false,
+    this.error = '',
+    this.provider = '',
+  });
+  final ServerSubtitle source;
+  final int done;
+  final int total;
+  final bool running;
+  final String error;
+  final String provider;
 }

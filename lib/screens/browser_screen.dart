@@ -729,6 +729,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         case 'subText':
           _toPlayer.add(SubtitleText.parse(raw as Map));
           return {'ok': true};
+        case 'subTr':
+          _toPlayer.add(SubtitleTranslation.parse(raw as Map));
+          return {'ok': true};
         case 'subSearch':
           _toPlayer.add(SubtitleSearch.parse(raw as Map));
           return {'ok': true};
