@@ -6,7 +6,6 @@ import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../bridge.dart';
 import '../util/device_controls.dart';
@@ -166,15 +165,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       try {
         await c.player.pause().timeout(const Duration(seconds: 2));
       } catch (_) {}
-      // Windows web window mode: the app window goes away anyway, so hide it
-      // first; leaving fullscreen then happens on a hidden window.
-      if (FullscreenHelper.escapeClosesPlayer) {
-        try {
-          await windowManager.hide();
-        } catch (e) {
-          appLog('player: hide window: $e');
-        }
-      }
     }
     await FullscreenHelper.exitPlayer();
     if (mounted) Navigator.of(context).pop();
@@ -190,10 +180,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// Fullscreen on/off from the player (button, F/F11, double click).
-  /// Windows web window mode: the player is fullscreen only (it sits over the
-  /// minimized web window); a small player window there makes no sense.
   Future<void> _toggleFullscreen() async {
-    if (isDesktop && FullscreenHelper.escapeClosesPlayer) return;
     if (!isDesktop) return FullscreenHelper.toggle();
     if (_resizing || _closing) return;
     _resizing = true;
@@ -457,7 +444,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (key == LogicalKeyboardKey.keyP && !repeat) {
       if (c.hasPrevious) act(c.previous);
     } else if (key == LogicalKeyboardKey.escape) {
-      if (FullscreenHelper.isFullscreen.value && isDesktop && !FullscreenHelper.escapeClosesPlayer) {
+      if (FullscreenHelper.isFullscreen.value && isDesktop) {
         FullscreenHelper.set(false);
       } else {
         _close();
@@ -890,15 +877,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       onPressed: _pickFit,
                       icon: const Icon(IconsaxPlusLinear.maximize_3),
                     ),
-                    if (!(isDesktop && FullscreenHelper.escapeClosesPlayer))
-                      ValueListenableBuilder<bool>(
-                        valueListenable: FullscreenHelper.isFullscreen,
-                        builder: (context, full, _) => IconButton(
-                          tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
-                          onPressed: _toggleFullscreen,
-                          icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
-                        ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: FullscreenHelper.isFullscreen,
+                      builder: (context, full, _) => IconButton(
+                        tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
+                        onPressed: _toggleFullscreen,
+                        icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
                       ),
+                    ),
                   ],
                 ),
               ),

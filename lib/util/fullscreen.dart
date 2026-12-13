@@ -15,10 +15,6 @@ bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS
 class FullscreenHelper {
   static final ValueNotifier<bool> isFullscreen = ValueNotifier(false);
 
-  /// Windows web window mode: the player is full screen over the web window,
-  /// so Esc leaves the player instead of shrinking it to a small window.
-  static bool escapeClosesPlayer = false;
-
   static Future<void> set(bool value) async {
     if (isDesktop) {
       await windowManager.setFullScreen(value);

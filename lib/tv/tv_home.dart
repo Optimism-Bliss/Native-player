@@ -59,7 +59,7 @@ class _TvHomeState extends State<TvHome> {
   @override
   void initState() {
     super.initState();
-    // the TV start screen checks for updates too (the browser screen is not open on a TV most of the time)
+    // Check for app updates on startup of the TV home screen.
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
     Future<void>.delayed(const Duration(seconds: 3), () {
       if (mounted && !_playerOpen) checkForUpdate(context, automatic: true);
@@ -190,6 +190,20 @@ class _TvHomeState extends State<TvHome> {
                               icon: const Icon(IconsaxPlusLinear.global),
                               label: const Text('Duyệt phim trên TV'),
                             ),
+                            if (_server != null)
+                              OutlinedButton.icon(
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => ConnectScreen(
+                                      initial: ServerStore.hidden ? null : _server,
+                                      initialCode: ServerStore.code,
+                                      initialIdentity: ServerStore.identity,
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(IconsaxPlusLinear.global_edit),
+                                label: const Text('Đổi máy chủ'),
+                              ),
                             OutlinedButton.icon(
                               onPressed: () async {
                                 await saveRole(tv: false);

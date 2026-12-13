@@ -93,7 +93,7 @@ class _QrScanScreenState extends State<QrScanScreen> {
             right: 24,
             bottom: 48,
             child: Text(
-              'Hướng camera vào mã QR trên TV hoặc trang quản trị: ghép TV, đăng nhập TV, mã máy chủ.',
+              'Hướng camera vào mã QR trên TV, mã đăng nhập hoặc Identity / mã máy chủ (TBS01, TBID1-).',
               textAlign: TextAlign.center,
               style: text.bodyLarge?.copyWith(color: Colors.white, shadows: const [Shadow(blurRadius: 4)]),
             ),

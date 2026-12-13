@@ -7,10 +7,12 @@ import '../connect_code.dart';
 import '../identity.dart';
 import '../settings.dart';
 import '../tv/tv_input.dart';
+import '../update/update_ui.dart';
 import '../util/links.dart';
 import '../util/tv_mode.dart';
 import 'login_screen.dart';
 import 'qr_scan_screen.dart';
+import 'widgets/log_dialog.dart';
 
 /// Màn hình kết nối máy chủ: nhập URL trực tiếp, mã `TBS1-...`,
 /// định danh ngắn gọn `TBS01` / `TBS01#PIN`, hoặc token offline `TBID1-...`.
@@ -401,6 +403,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   onPressed: _busy ? null : _openIdentitySettings,
                   icon: const Icon(IconsaxPlusLinear.global_edit, size: 18),
                   label: const Text('Cấu hình Registry / Alias Identity'),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => showAppLogDialog(context),
+                      icon: const Icon(IconsaxPlusLinear.document_text, size: 16),
+                      label: const Text('Nhật ký'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => checkForUpdate(context),
+                      icon: const Icon(IconsaxPlusLinear.refresh_circle, size: 16),
+                      label: const Text('Kiểm tra cập nhật'),
+                    ),
+                  ],
                 ),
               ],
             ),

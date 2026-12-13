@@ -11,6 +11,7 @@ import '../tv/tv_input.dart';
 import '../util/tv_mode.dart';
 import 'connect_screen.dart';
 import 'native_shell_screen.dart';
+import 'widgets/log_dialog.dart';
 
 /// Kiểm tra phiên thiết bị đã lưu cho [server]: có token hợp lệ -> vào [NativeShellScreen],
 /// chưa có -> mở [LoginScreen] native.
@@ -227,6 +228,11 @@ class _LoginScreenState extends State<LoginScreen> {
       appBar: AppBar(
         title: Text(ServerStore.label(widget.server)),
         actions: [
+          IconButton(
+            tooltip: 'Nhật ký ứng dụng',
+            onPressed: () => showAppLogDialog(context),
+            icon: const Icon(IconsaxPlusLinear.document_text),
+          ),
           TextButton.icon(
             onPressed: _changeServer,
             icon: const Icon(IconsaxPlusLinear.global_edit, size: 18),

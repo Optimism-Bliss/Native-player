@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,17 +7,25 @@ import 'package:material_ui/material_ui.dart';
 import '../api/torbox_api.dart';
 import '../auth/auth_store.dart';
 import '../player/direct_api_page_link.dart';
+import '../player/tv_playback_prefs.dart';
+import '../player/version_scorer.dart';
 import '../settings.dart';
 import '../tv/protocol.dart';
 import '../tv/remote_screen.dart';
 import '../tv/sender.dart';
+import '../tv/tv_home.dart';
+import '../update/update_ui.dart';
+import '../update/updater.dart';
+import '../util/tv_mode.dart';
 import 'connect_screen.dart';
 import 'history_screen.dart';
 import 'login_screen.dart';
 import 'qr_scan_screen.dart';
+import 'role_screen.dart';
 import 'tabs/discover_tab.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/library_tab.dart';
+import 'widgets/log_dialog.dart';
 
 /// Màn hình chính Native App (Pha 3):
 /// 4 tab: Trang chủ, Thư viện, Khám phá, Tài khoản (hồ sơ, lịch sử, TV LAN, thiết bị).
@@ -34,12 +43,17 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
   int _tab = 0;
   BootstrapData? _data;
   PairedTv? _tv;
+  QualityProfile _qprof = QualityProfile.auto;
+  String _appVersion = '';
   String? _error;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    Updater.currentVersion().then((v) {
+      if (mounted) setState(() => _appVersion = v);
+    });
     _refresh();
   }
 
@@ -58,11 +72,12 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
       _error = null;
     });
     try {
-      final results = await Future.wait([_api.bootstrap(), PairedTv.load()]);
+      final results = await Future.wait([_api.bootstrap(), PairedTv.load(), QualityProfileStore.load()]);
       if (!mounted) return;
       setState(() {
         _data = results[0] as BootstrapData;
         _tv = results[1] as PairedTv?;
+        _qprof = results[2] as QualityProfile;
         _loading = false;
       });
     } on TorboxApiException catch (e) {
@@ -550,6 +565,98 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                     ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text('Cài đặt ứng dụng & Phát', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(IconsaxPlusLinear.video_play),
+                  title: const Text('Chất lượng nguồn ưu tiên'),
+                  subtitle: Text(_qprof.label),
+                  trailing: DropdownButton<QualityProfile>(
+                    value: _qprof,
+                    underline: const SizedBox.shrink(),
+                    onChanged: (v) async {
+                      if (v == null) return;
+                      await QualityProfileStore.save(v);
+                      if (mounted) setState(() => _qprof = v);
+                    },
+                    items: [
+                      for (final p in QualityProfile.values) DropdownMenuItem(value: p, child: Text(p.label)),
+                    ],
+                  ),
+                ),
+                if (TvPlaybackPrefs.available) ...[
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(IconsaxPlusLinear.monitor),
+                    title: const Text('Khớp tần số màn hình (TV)'),
+                    subtitle: const Text('Chuyển 24/25/30 Hz theo phim khi phát'),
+                    value: TvPlaybackPrefs.matchFrameRate,
+                    onChanged: (v) async {
+                      await TvPlaybackPrefs.setMatchFrameRate(v);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    secondary: const Icon(IconsaxPlusLinear.cpu),
+                    title: const Text('Giải mã tương thích (TV)'),
+                    subtitle: const Text('Bật nếu phát không lên hình (mở lại app để áp dụng)'),
+                    value: TvPlaybackPrefs.compat,
+                    onChanged: (v) async {
+                      await TvPlaybackPrefs.setCompat(v);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(IconsaxPlusLinear.monitor_mobbile),
+                    title: const Text('Về màn hình chờ TV (QR)'),
+                    subtitle: const Text('Nhận phát từ điện thoại qua mạng LAN'),
+                    onTap: () => Navigator.of(context).pushAndRemoveUntil(
+                      MaterialPageRoute<void>(builder: (_) => TvHome(server: widget.server)),
+                      (_) => false,
+                    ),
+                  ),
+                ],
+                if (Platform.isAndroid || Platform.environment['TORBOXSTRM_ASK_ROLE'] == '1') ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(IconsaxPlusLinear.mobile),
+                    title: const Text('Đổi vai trò thiết bị'),
+                    subtitle: Text(isTvDevice ? 'Đang dùng chế độ TV' : 'Đang dùng chế độ Điện thoại / Máy tính'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => RoleScreen(server: widget.server)),
+                    ),
+                  ),
+                ],
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(IconsaxPlusLinear.global_edit),
+                  title: const Text('Máy chủ & Identity'),
+                  subtitle: Text(ServerStore.label(widget.server)),
+                  onTap: _changeServer,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(IconsaxPlusLinear.refresh_circle),
+                  title: const Text('Kiểm tra cập nhật'),
+                  subtitle: Text(_appVersion.isEmpty ? 'Kiểm tra bản phát hành mới' : 'Đang dùng: $_appVersion'),
+                  onTap: () => checkForUpdate(context),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(IconsaxPlusLinear.document_text),
+                  title: const Text('Nhật ký ứng dụng'),
+                  subtitle: const Text('Xem hoặc sao chép log chẩn đoán'),
+                  onTap: () => showAppLogDialog(context),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 20),
