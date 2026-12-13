@@ -58,8 +58,8 @@ class _DiscoverDetailScreenState extends State<DiscoverDetailScreen> {
       if (!mounted) return;
       setState(() {
         _detail = d;
-        final posSeason = d.seasons.where((s) => s.seasonNumber > 0).firstOrNull;
-        if (posSeason != null) _selectedSeason = posSeason.seasonNumber;
+        final pickSeason = d.seasons.where((s) => s.seasonNumber > 0).firstOrNull ?? d.seasons.firstOrNull;
+        if (pickSeason != null) _selectedSeason = pickSeason.seasonNumber;
         _loading = false;
       });
     } catch (e) {
@@ -278,7 +278,9 @@ class _DiscoverDetailScreenState extends State<DiscoverDetailScreen> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          initialValue: _selectedSeason,
+                          initialValue: d.seasons.any((s) => s.seasonNumber == _selectedSeason)
+                              ? _selectedSeason
+                              : null,
                           decoration: const InputDecoration(labelText: 'Mùa', border: OutlineInputBorder(), isDense: true),
                           items: [
                             for (final s in d.seasons)

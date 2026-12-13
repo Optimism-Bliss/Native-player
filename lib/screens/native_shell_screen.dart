@@ -487,12 +487,11 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                         icon: const Icon(IconsaxPlusLinear.monitor),
                         label: const Text('Duyệt mã TV'),
                       ),
-                      if (!data.admin)
-                        OutlinedButton.icon(
-                          onPressed: _changePasswordDialog,
-                          icon: const Icon(IconsaxPlusLinear.lock_1),
-                          label: const Text('Đổi mật khẩu'),
-                        ),
+                      OutlinedButton.icon(
+                        onPressed: _changePasswordDialog,
+                        icon: const Icon(IconsaxPlusLinear.lock_1),
+                        label: const Text('Đổi mật khẩu'),
+                      ),
                       if (!data.appOnly && data.admin)
                         TextButton.icon(
                           onPressed: _openTempWeb,
