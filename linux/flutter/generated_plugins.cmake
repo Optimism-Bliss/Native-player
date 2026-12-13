@@ -3,12 +3,10 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
-  desktop_webview_window
   media_kit_libs_linux
   screen_retriever_linux
   url_launcher_linux
   media_kit_video
-  webview_all_linux
   window_manager
 )
 

@@ -8,16 +8,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ServerStore {
   static const _key = 'server_url';
   static const _codeKey = 'server_code';
+  static const _identityKey = 'server_identity';
 
-  /// Set when the server was added with a server code: its address is then
-  /// never shown (labels, errors, log) — see connect_code.dart.
+  /// Set when the server was added with a server code or Identity: its address
+  /// is then never shown (labels, errors, log) — see connect_code.dart / identity.dart.
   static String? code;
+  static String? identity;
   static String? _hiddenHost;
 
-  static bool get hidden => code != null;
+  static bool get hidden => code != null || identity != null;
 
-  /// What the UI shows for the server: its host, or a neutral name.
-  static String label(Uri server) => hidden ? 'Máy chủ riêng' : server.host;
+  /// What the UI shows for the server: its identity name, neutral name, or host.
+  static String label(Uri server) => identity ?? (code != null ? 'Máy chủ riêng' : server.host);
 
   /// Replaces the hidden server's host in text meant for people (log, errors).
   static String redact(String text) {
@@ -30,12 +32,13 @@ class ServerStore {
     final raw = prefs.getString(_key);
     final server = raw == null ? null : normalize(raw);
     code = server == null ? null : prefs.getString(_codeKey);
-    _hiddenHost = code == null ? null : server?.host;
+    identity = server == null ? null : prefs.getString(_identityKey);
+    _hiddenHost = (code == null && identity == null) ? null : server?.host;
     return server;
   }
 
-  /// [viaCode]: the server code the user entered (keeps the address hidden).
-  static Future<void> save(Uri server, {String? viaCode}) async {
+  /// [viaCode] / [viaIdentity]: hides the raw server address from UI & logs.
+  static Future<void> save(Uri server, {String? viaCode, String? viaIdentity}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, server.toString());
     if (viaCode == null) {
@@ -43,13 +46,24 @@ class ServerStore {
     } else {
       await prefs.setString(_codeKey, viaCode);
     }
+    if (viaIdentity == null) {
+      await prefs.remove(_identityKey);
+    } else {
+      await prefs.setString(_identityKey, viaIdentity);
+    }
     code = viaCode;
-    _hiddenHost = viaCode == null ? null : server.host;
+    identity = viaIdentity;
+    _hiddenHost = (viaCode == null && viaIdentity == null) ? null : server.host;
   }
 
   static Future<void> clear() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
+    await prefs.remove(_codeKey);
+    await prefs.remove(_identityKey);
+    code = null;
+    identity = null;
+    _hiddenHost = null;
   }
 
   /// Accepts `media.example`, `https://media.example/`, `http://10.0.0.2:8080`.

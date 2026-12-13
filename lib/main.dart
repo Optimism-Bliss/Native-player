@@ -10,8 +10,6 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'package:webview_all_windows/webview_all_windows.dart';
-
 import 'screens/role_screen.dart';
 import 'connect_code.dart';
 import 'settings.dart';
@@ -59,7 +57,6 @@ Future<void> _start() async {
       ),
     );
   }
-  if (Platform.isWindows) await prepareWindowsWebView();
   await detectTv();
   await TvPlaybackPrefs.load();
   if (Platform.isAndroid) {
@@ -101,23 +98,5 @@ class TorboxStrmApp extends StatelessWidget {
       theme: buildTheme(),
       home: roleUnset ? RoleScreen(server: server) : RoleScreen.homeFor(server),
     );
-  }
-}
-
-/// WebView2 keeps its profile in a folder we own (not next to the exe, which
-/// may be read-only), and a missing runtime is reported instead of a blank page.
-Future<void> prepareWindowsWebView() async {
-  try {
-    final version = await WindowsWebViewController.getWebViewVersion();
-    appLog('WebView2 runtime: ${version ?? 'missing'}');
-    if (version == null || version.isEmpty) {
-      webViewProblem = 'Máy chưa có Microsoft Edge WebView2 Runtime. Tải tại https://go.microsoft.com/fwlink/p/?LinkId=2124703 rồi mở lại app.';
-      return;
-    }
-    final data = '${Platform.environment['LOCALAPPDATA']}\\TorBoxSTRM\\WebView2';
-    await WindowsWebViewController.ensureEnvironment(userDataPath: data);
-  } catch (e, st) {
-    appLog('WebView2 setup failed: $e\n$st');
-    webViewProblem = 'Không khởi tạo được WebView2: $e';
   }
 }

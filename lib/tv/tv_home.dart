@@ -7,8 +7,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../bridge.dart';
 import '../player/playback_controller.dart';
 import '../player/player_screen.dart';
-import '../screens/browser_screen.dart';
 import '../screens/connect_screen.dart';
+import '../screens/login_screen.dart';
 import '../player/tv_playback_prefs.dart';
 import '../screens/role_screen.dart';
 import '../update/update_ui.dart';
@@ -124,7 +124,7 @@ class _TvHomeState extends State<TvHome> {
   void _browse() {
     final server = _server;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => server == null ? const ConnectScreen() : BrowserScreen(server: server)),
+      MaterialPageRoute<void>(builder: (_) => server == null ? const ConnectScreen() : AppEntryScreen(server: server)),
     );
   }
 

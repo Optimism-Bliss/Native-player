@@ -9,7 +9,6 @@ import '../auth/auth_store.dart';
 import '../settings.dart';
 import '../tv/tv_input.dart';
 import '../util/tv_mode.dart';
-import 'browser_screen.dart';
 import 'connect_screen.dart';
 import 'native_shell_screen.dart';
 
@@ -208,15 +207,13 @@ class _LoginScreenState extends State<LoginScreen> {
   void _changeServer() {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) => ConnectScreen(initial: ServerStore.hidden ? null : widget.server, initialCode: ServerStore.code),
+        builder: (_) => ConnectScreen(
+          initial: ServerStore.hidden ? null : widget.server,
+          initialCode: ServerStore.code,
+          initialIdentity: ServerStore.identity,
+        ),
       ),
       (_) => false,
-    );
-  }
-
-  void _openLegacyWeb() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => BrowserScreen(server: widget.server)),
     );
   }
 
@@ -356,14 +353,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     onPressed: _busy ? null : _startQrLogin,
                     icon: const Icon(IconsaxPlusLinear.scan_barcode),
                     label: const Text('Đăng nhập bằng QR / Mã (thiết bị khác duyệt)'),
-                  ),
-                ],
-                if (!widget.appOnlyHint) ...[
-                  const SizedBox(height: 20),
-                  TextButton.icon(
-                    onPressed: _busy ? null : _openLegacyWeb,
-                    icon: const Icon(IconsaxPlusLinear.global, size: 18),
-                    label: const Text('Mở giao diện Web cũ (tạm thời trong khi chờ Pha 2)'),
                   ),
                 ],
               ],

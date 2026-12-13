@@ -112,5 +112,5 @@ Uri connectLink(String code) => Uri(scheme: 'torboxstrm', host: 'connect', query
 String? codeFromLink(String raw) {
   final u = Uri.tryParse(raw);
   if (u == null || u.scheme != 'torboxstrm' || u.host != 'connect') return null;
-  return u.queryParameters['c'];
+  return u.queryParameters['c'] ?? u.queryParameters['id'];
 }

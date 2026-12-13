@@ -103,6 +103,8 @@ class BootstrapData {
     required this.serverVersion,
     required this.accessMode,
     required this.appOnly,
+    required this.disableWebUi,
+    this.serverIdentity,
     required this.playLinkAuth,
     required this.catalogEnabled,
   });
@@ -116,6 +118,8 @@ class BootstrapData {
   final String serverVersion;
   final String accessMode;
   final bool appOnly;
+  final bool disableWebUi;
+  final String? serverIdentity;
   final bool playLinkAuth;
   final bool catalogEnabled;
 }
@@ -309,6 +313,8 @@ class TorboxApiClient {
       serverVersion: (srv['version'] as String?) ?? '',
       accessMode: (srv['access_mode'] as String?) ?? 'open',
       appOnly: srv['app_only'] == true,
+      disableWebUi: srv['disable_web_ui'] == true,
+      serverIdentity: srv['identity'] as String?,
       playLinkAuth: srv['play_link_auth'] == true,
       catalogEnabled: srv['catalog'] == true,
     );

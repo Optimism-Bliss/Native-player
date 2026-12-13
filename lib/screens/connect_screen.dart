@@ -4,21 +4,25 @@ import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../connect_code.dart';
+import '../identity.dart';
 import '../settings.dart';
 import '../tv/tv_input.dart';
-import '../util/tv_mode.dart';
 import '../util/links.dart';
+import '../util/tv_mode.dart';
 import 'login_screen.dart';
 import 'qr_scan_screen.dart';
 
-/// First run (or "change server"): ask for the TorBox STRM address and check
-/// it answers `/health`. Login itself happens in the web UI afterwards.
+/// Màn hình kết nối máy chủ: nhập URL trực tiếp, mã `TBS1-...`,
+/// định danh ngắn gọn `TBS01` / `TBS01#PIN`, hoặc token offline `TBID1-...`.
 class ConnectScreen extends StatefulWidget {
-  const ConnectScreen({super.key, this.initial, this.initialCode});
+  const ConnectScreen({super.key, this.initial, this.initialCode, this.initialIdentity});
   final Uri? initial;
 
-  /// The server code the current server was added with (its address stays hidden).
+  /// Mã máy chủ cũ nếu đã kết nối bằng `TBS1-...`.
   final String? initialCode;
+
+  /// Định danh ngắn gọn nếu đã kết nối bằng `TBS01` / `TBID1-...`.
+  final String? initialIdentity;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -26,17 +30,17 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   late final TextEditingController _url = TextEditingController(
-    text: widget.initialCode ?? widget.initial?.toString() ?? '',
+    text: widget.initialIdentity ?? widget.initialCode ?? widget.initial?.toString() ?? '',
   );
   StreamSubscription<String>? _links;
 
   final FocusNode _field = FocusNode();
 
-  /// TV: a paired phone can type the address or code.
+  /// TV: điện thoại đã ghép có thể nhập tên định danh, mã hoặc URL.
   void _onFieldFocus() {
     if (!isTvDevice) return;
     if (_field.hasFocus) {
-      TvInput.focus(TvField(label: 'Địa chỉ hoặc mã máy chủ', kind: 'url', value: _url.text), (action, text) async {
+      TvInput.focus(TvField(label: 'Identity (TBS01), mã hoặc URL', kind: 'url', value: _url.text), (action, text) async {
         if (!mounted) return false;
         if (action == 'enter') {
           await _connect();
@@ -54,7 +58,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   void initState() {
     super.initState();
     _field.addListener(_onFieldFocus);
-    // opened from the server's QR code (camera -> torboxstrm://connect?c=...)
+    // Mở từ QR/deep link: torboxstrm://connect?c=... hoặc ?id=TBS01
     _links = AppLinks.stream.listen(_fromLink);
     for (final l in AppLinks.take((l) => codeFromLink(l) != null)) {
       _fromLink(l);
@@ -81,15 +85,21 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.dispose();
   }
 
-  /// Server QR (torboxstrm://connect?c=TBS1-…) or a printed address, read with the camera.
+  /// Quét QR chứa deep link `torboxstrm://connect?...`, `TBS01`, `TBID1-...`, `TBS1-...`, hoặc URL.
   Future<void> _scan() async {
-    final raw = await QrScanScreen.scan(context, title: 'Quét mã máy chủ');
+    final raw = await QrScanScreen.scan(context, title: 'Quét mã / Identity máy chủ');
     if (raw == null || !mounted) return;
-    final link = appLinkFromScan(raw);
+    final trimmed = raw.trim();
+    final link = appLinkFromScan(trimmed);
     final code = link == null ? null : codeFromLink(link);
-    final value = code ?? (Uri.tryParse(raw)?.hasScheme == true && raw.startsWith('http') ? raw : null);
+    final value = code ??
+        ((IdentitySpec.parse(trimmed) != null ||
+                looksLikeServerCode(trimmed) ||
+                (Uri.tryParse(trimmed)?.hasScheme == true && trimmed.startsWith('http')))
+            ? trimmed
+            : null);
     if (value == null) {
-      setState(() => _error = 'Mã QR này không phải mã máy chủ TorBox STRM.');
+      setState(() => _error = 'Mã QR này không phải Identity hoặc máy chủ TorBox STRM.');
       return;
     }
     _url.text = value;
@@ -98,17 +108,52 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _connect() async {
-    final viaCode = looksLikeServerCode(_url.text);
-    final server = viaCode ? decodeServerCode(_url.text) : ServerStore.normalize(_url.text);
-    if (server == null) {
-      setState(
-        () => _error = viaCode
-            ? 'Mã máy chủ không đúng — kiểm tra lại từng ký tự (hoặc quét QR).'
-            : 'Địa chỉ không hợp lệ. Ví dụ: https://media.example.com',
-      );
+    final input = _url.text.trim();
+    if (input.isEmpty) {
+      setState(() => _error = 'Nhập Identity (VD: TBS01), token TBID1- hoặc URL máy chủ.');
       return;
     }
-    final code = viaCode ? encodeServerCode(server) : null;
+
+    final viaCode = looksLikeServerCode(input);
+    final identitySpec = viaCode ? null : IdentitySpec.parse(input);
+
+    Uri? server;
+    String? viaIdentity;
+    String? code;
+
+    if (viaCode) {
+      server = decodeServerCode(input);
+      if (server == null) {
+        setState(() => _error = 'Mã máy chủ không đúng — kiểm tra lại từng ký tự (hoặc quét QR).');
+        return;
+      }
+      code = encodeServerCode(server);
+    } else if (identitySpec != null) {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      final resolved = await IdentityRegistryStore.resolve(identitySpec);
+      if (!mounted) return;
+      if (resolved.uri == null) {
+        setState(() {
+          _busy = false;
+          _error = resolved.error ?? 'Không tra cứu được Identity.';
+        });
+        return;
+      }
+      server = resolved.uri;
+      viaIdentity = resolved.identity;
+    } else {
+      server = ServerStore.normalize(input);
+      if (server == null) {
+        setState(
+          () => _error = 'Địa chỉ hoặc Identity không hợp lệ. Ví dụ: TBS01, TBS01#1234 hoặc https://media.example.com',
+        );
+        return;
+      }
+    }
+
     setState(() {
       _busy = true;
       _error = null;
@@ -116,33 +161,183 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final result = await probeServer(server);
     if (!mounted) return;
     setState(() => _busy = false);
+    final hiddenHost = viaCode || viaIdentity != null;
     switch (result) {
       case ProbeResult.ok:
       case ProbeResult.appOnly:
-        await ServerStore.save(server, viaCode: code);
+        await ServerStore.save(server, viaCode: code, viaIdentity: viaIdentity);
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => AppEntryScreen(server: server, appOnlyHint: result == ProbeResult.appOnly),
+            builder: (_) => AppEntryScreen(server: server!, appOnlyHint: result == ProbeResult.appOnly),
           ),
         );
       case ProbeResult.notTorboxStrm:
-        setState(() => _error = 'Máy chủ có phản hồi nhưng không phải TorBox STRM (không có /health).');
+        setState(() => _error = 'Máy chủ có phản hồi nhưng không phải TorBox STRM.');
       case ProbeResult.certificate:
         setState(() => _error = 'Chứng chỉ HTTPS của máy chủ không hợp lệ.');
       case ProbeResult.unreachable:
         setState(
           () => _error =
-              'Không kết nối được tới ${viaCode ? 'máy chủ' : server.host}. Kiểm tra ${viaCode ? 'mã' : 'địa chỉ'} và mạng.',
+              'Không kết nối được tới ${viaIdentity ?? (hiddenHost ? 'máy chủ' : server!.host)}. Kiểm tra ${hiddenHost ? 'mạng / cấu hình Identity' : 'địa chỉ và mạng'}.',
         );
     }
+  }
+
+  Future<void> _openIdentitySettings() async {
+    var reg = await IdentityRegistryStore.loadRegistryUrl() ?? '';
+    var aliases = await IdentityRegistryStore.loadAliases();
+    if (!mounted) return;
+
+    final regCtrl = TextEditingController(text: reg);
+    final aliasNameCtrl = TextEditingController();
+    final aliasUrlCtrl = TextEditingController();
+    String? dialogErr;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Registry & Identity máy chủ'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Đặt Registry URL để tự giải mã TBS01 / TBS01#PIN từ file <id>.json, hoặc gán alias cục bộ để thử nghiệm trực tiếp trên server khác.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: regCtrl,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Registry URL (tuỳ chọn)',
+                      hintText: 'https://raw.githubusercontent.com/.../ids',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Alias cục bộ (thử nghiệm nhanh)', style: Theme.of(ctx).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: TextField(
+                          controller: aliasNameCtrl,
+                          autocorrect: false,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration: const InputDecoration(
+                            labelText: 'Identity',
+                            hintText: 'TBS01',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: aliasUrlCtrl,
+                          autocorrect: false,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'URL server đích',
+                            hintText: 'https://srv-test.example.com',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Thêm alias',
+                        icon: const Icon(IconsaxPlusLinear.add),
+                        onPressed: () async {
+                          final norm = IdentityCrypto.normalizeName(aliasNameCtrl.text);
+                          final uri = ServerStore.normalize(aliasUrlCtrl.text);
+                          if (norm == null || uri == null) {
+                            setLocal(() => dialogErr = 'Nhập Identity (3-24 ký tự, VD TBS01) và URL hợp lệ.');
+                            return;
+                          }
+                          await IdentityRegistryStore.saveAlias(norm, uri.toString());
+                          aliases = await IdentityRegistryStore.loadAliases();
+                          aliasNameCtrl.clear();
+                          aliasUrlCtrl.clear();
+                          setLocal(() => dialogErr = null);
+                        },
+                      ),
+                    ],
+                  ),
+                  if (dialogErr != null) ...[
+                    const SizedBox(height: 8),
+                    Text(dialogErr!, style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12)),
+                  ],
+                  if (aliases.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    for (final e in aliases.entries)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(e.value, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: IconButton(
+                          tooltip: 'Xoá alias',
+                          icon: const Icon(IconsaxPlusLinear.close_circle, size: 18),
+                          onPressed: () async {
+                            await IdentityRegistryStore.removeAlias(e.key);
+                            aliases = await IdentityRegistryStore.loadAliases();
+                            setLocal(() {});
+                          },
+                        ),
+                        onTap: () {
+                          _url.text = e.key;
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Đóng')),
+            FilledButton(
+              onPressed: () async {
+                final pendingName = aliasNameCtrl.text.trim();
+                final pendingUrl = aliasUrlCtrl.text.trim();
+                if (pendingName.isNotEmpty || pendingUrl.isNotEmpty) {
+                  final norm = IdentityCrypto.normalizeName(pendingName);
+                  final uri = ServerStore.normalize(pendingUrl);
+                  if (norm == null || uri == null) {
+                    setLocal(() => dialogErr = 'Alias đang nhập chưa hợp lệ (Identity VD: TBS01 + URL).');
+                    return;
+                  }
+                  await IdentityRegistryStore.saveAlias(norm, uri.toString());
+                }
+                await IdentityRegistryStore.saveRegistryUrl(regCtrl.text);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    regCtrl.dispose();
+    aliasNameCtrl.dispose();
+    aliasUrlCtrl.dispose();
+    if (mounted) setState(() => _error = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final insecure = _url.text.trim().startsWith('http://');
-    final isCode = looksLikeServerCode(_url.text);
+    final trimmed = _url.text.trim();
+    final insecure = trimmed.startsWith('http://');
+    final isCodeOrId = looksLikeServerCode(trimmed) || IdentitySpec.parse(trimmed) != null;
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -161,7 +356,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Nhập địa chỉ hoặc mã máy chủ (TBS1-…) TorBox STRM. Bạn sẽ đăng nhập bằng tài khoản của máy chủ ở bước tiếp theo.',
+                  'Nhập tên Identity ngắn gọn (TBS01), token TBID1-, mã TBS1- hoặc URL máy chủ (phiên bản browserless).',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
@@ -177,15 +372,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _connect(),
                   decoration: InputDecoration(
-                    labelText: 'Địa chỉ hoặc mã máy chủ',
-                    hintText: 'https://media.example.com hoặc TBS1-…',
-                    prefixIcon: Icon(isCode ? IconsaxPlusLinear.key : IconsaxPlusLinear.global),
+                    labelText: 'Identity (TBS01), token hoặc URL',
+                    hintText: 'TBS01 hoặc TBS01#PIN hoặc https://...',
+                    prefixIcon: Icon(isCodeOrId ? IconsaxPlusLinear.key : IconsaxPlusLinear.global),
                     border: const OutlineInputBorder(),
                     errorText: _error,
                     errorMaxLines: 3,
                     suffixIcon: QrScanScreen.available && !isTvDevice
                         ? IconButton(
-                            tooltip: 'Quét QR mã máy chủ',
+                            tooltip: 'Quét QR Identity / mã máy chủ',
                             icon: const Icon(IconsaxPlusLinear.scan_barcode),
                             onPressed: _busy ? null : _scan,
                           )
@@ -200,6 +395,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(IconsaxPlusLinear.login),
                   label: const Text('Kết nối'),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: _busy ? null : _openIdentitySettings,
+                  icon: const Icon(IconsaxPlusLinear.global_edit, size: 18),
+                  label: const Text('Cấu hình Registry / Alias Identity'),
                 ),
               ],
             ),

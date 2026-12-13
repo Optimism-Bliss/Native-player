@@ -41,7 +41,3 @@ void appLog(String message) {
     file.writeAsStringSync('${DateTime.now().toIso8601String()} $message\n', mode: FileMode.append, flush: true);
   } catch (_) {}
 }
-
-/// Set at startup when the platform WebView cannot work (e.g. no WebView2
-/// runtime on Windows); the browser screen shows it instead of a blank page.
-String? webViewProblem;

@@ -10,7 +10,6 @@ import '../settings.dart';
 import '../tv/protocol.dart';
 import '../tv/remote_screen.dart';
 import '../tv/sender.dart';
-import 'browser_screen.dart';
 import 'connect_screen.dart';
 import 'history_screen.dart';
 import 'login_screen.dart';
@@ -334,15 +333,13 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
   void _changeServer() {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) => ConnectScreen(initial: ServerStore.hidden ? null : widget.server, initialCode: ServerStore.code),
+        builder: (_) => ConnectScreen(
+          initial: ServerStore.hidden ? null : widget.server,
+          initialCode: ServerStore.code,
+          initialIdentity: ServerStore.identity,
+        ),
       ),
       (_) => false,
-    );
-  }
-
-  void _openTempWeb() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => BrowserScreen(server: widget.server)),
     );
   }
 
@@ -466,7 +463,10 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                     runSpacing: 8,
                     children: [
                       Chip(label: Text('Server ${data.serverVersion}')),
+                      if (data.serverIdentity != null && data.serverIdentity!.isNotEmpty)
+                        Chip(label: Text('Identity: ${data.serverIdentity}')),
                       Chip(label: Text('ACCESS_MODE: ${data.accessMode}')),
+                      if (data.disableWebUi) const Chip(label: Text('Browserless')),
                       Chip(label: Text(data.playLinkAuth ? 'Link phát có chữ ký' : 'Link phát tự do')),
                     ],
                   ),
@@ -492,12 +492,6 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                         icon: const Icon(IconsaxPlusLinear.lock_1),
                         label: const Text('Đổi mật khẩu'),
                       ),
-                      if (!data.appOnly && data.admin)
-                        TextButton.icon(
-                          onPressed: _openTempWeb,
-                          icon: const Icon(IconsaxPlusLinear.global),
-                          label: const Text('Trang Quản trị (Web)'),
-                        ),
                     ],
                   ),
                 ],
