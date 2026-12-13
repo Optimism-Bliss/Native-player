@@ -94,7 +94,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = ServerStore.redact('$e');
       });
     }
   }
@@ -349,7 +349,6 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => ConnectScreen(
-          initial: ServerStore.hidden ? null : widget.server,
           initialCode: ServerStore.code,
           initialIdentity: ServerStore.identity,
         ),

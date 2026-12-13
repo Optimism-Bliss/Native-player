@@ -3,10 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../auth/auth_store.dart';
+import '../settings.dart';
 import 'models.dart';
 
 class TorboxApiException implements Exception {
-  TorboxApiException(this.statusCode, this.message);
+  TorboxApiException(this.statusCode, String message) : message = ServerStore.redact(message);
 
   final int statusCode;
   final String message;
@@ -165,6 +166,7 @@ class TorboxApiClient {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
     try {
       final req = await client.openUrl(method, _endpoint(path, query)).timeout(const Duration(seconds: 15));
+      if (!authenticated) req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (s != null) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${s.token}');
@@ -203,13 +205,44 @@ class TorboxApiClient {
       rethrow;
     } on HandshakeException {
       throw TorboxApiException(0, 'Chứng chỉ HTTPS của máy chủ không hợp lệ.');
-    } on SocketException catch (e) {
-      throw TorboxApiException(0, 'Không kết nối được tới máy chủ: ${e.message}');
+    } on SocketException {
+      throw TorboxApiException(0, 'Không kết nối được tới máy chủ. Kiểm tra mạng và thử lại.');
     } on TimeoutException {
       throw TorboxApiException(0, 'Máy chủ phản hồi quá chậm.');
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// The native server rejects {} during JSON validation, before checking
+  /// credentials or counting login attempts. Legacy middleware returns 401.
+  Future<void> checkLoginApi() async {
+    try {
+      await _requestJson('POST', '/api/app/enroll', authenticated: false, body: const <String, Object?>{});
+    } on TorboxApiException catch (e) {
+      switch (e.statusCode) {
+        case 400:
+        case 422:
+          return;
+        case 0:
+          rethrow;
+        case 429:
+          throw TorboxApiException(429, 'Máy chủ đang giới hạn yêu cầu. Vui lòng thử lại sau.');
+        case 401:
+        case 403:
+        case 404:
+        case 405:
+          throw TorboxApiException(e.statusCode,
+            'Máy chủ chưa hỗ trợ hoặc đang chặn API đăng nhập thiết bị (HTTP ${e.statusCode}). '
+            'Hãy cập nhật máy chủ lên bản Browserless hoặc chọn Đổi máy chủ.');
+        default:
+          throw TorboxApiException(e.statusCode,
+            'Không kiểm tra được API đăng nhập (HTTP ${e.statusCode}). Vui lòng thử lại sau.');
+      }
+    }
+    // A legacy web fallback can return a 200 HTML login page.
+    throw TorboxApiException(200, 'Máy chủ không trả về phản hồi đăng nhập thiết bị hợp lệ. '
+        'Hãy kiểm tra phiên bản máy chủ hoặc chọn Đổi máy chủ.');
   }
 
   /// Đăng ký thiết bị mới bằng tài khoản + mật khẩu -> lưu Bearer token vào [AuthStore].

@@ -74,6 +74,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _userFocus = FocusNode();
   final _passFocus = FocusNode();
 
+  bool _checkingApi = true;
+  String? _apiProblem;
   bool _hidePass = true;
   bool _busy = false;
   String? _error;
@@ -84,8 +86,31 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _checkApi();
     _userFocus.addListener(() => _syncTvInput(_userFocus, 'Tài khoản', 'text', _user));
     _passFocus.addListener(() => _syncTvInput(_passFocus, 'Mật khẩu', 'password', _pass));
+  }
+
+  Future<void> _checkApi() async {
+    if (!_checkingApi) {
+      setState(() {
+        _checkingApi = true;
+        _apiProblem = null;
+      });
+    }
+    String? problem;
+    try {
+      await _api.checkLoginApi();
+    } on TorboxApiException catch (e) {
+      problem = e.message;
+    } catch (_) {
+      problem = 'Không kiểm tra được API đăng nhập. Kiểm tra kết nối và thử lại.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _apiProblem = problem;
+      _checkingApi = false;
+    });
   }
 
   void _syncTvInput(FocusNode node, String label, String kind, TextEditingController ctl) {
@@ -121,6 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    if (_checkingApi || _apiProblem != null || _busy) return;
     final user = _user.text.trim();
     final pass = _pass.text;
     if (user.isEmpty || pass.isEmpty) {
@@ -139,15 +165,15 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.statusCode == 404
-            ? 'Sai tài khoản/mật khẩu hoặc máy chủ từ chối truy cập (404).'
+        _error = e.statusCode == 404 || (e.statusCode == 401 && e.message.trim().toLowerCase() == 'unauthorized')
+            ? 'Máy chủ từ chối đăng nhập. Kiểm tra tài khoản, mật khẩu và quyền truy cập.'
             : e.message;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'Đăng nhập thất bại: $e';
+        _error = 'Đăng nhập thất bại. Vui lòng thử lại.';
       });
     }
   }
@@ -209,7 +235,6 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => ConnectScreen(
-          initial: ServerStore.hidden ? null : widget.server,
           initialCode: ServerStore.code,
           initialIdentity: ServerStore.identity,
         ),
@@ -223,6 +248,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final ch = _challenge;
+    final problem = _apiProblem;
 
     return Scaffold(
       appBar: AppBar(
@@ -256,14 +282,26 @@ class _LoginScreenState extends State<LoginScreen> {
                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  widget.appOnlyHint
-                      ? 'Máy chủ đang ẩn web (404 với trình duyệt). Đăng nhập để cấp token cho ứng dụng.'
-                      : 'Xác thực trực tiếp qua API (Bearer token thiết bị), không cần trình duyệt Web.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 24),
+                if (_checkingApi) ...[
+                  const Text('Đang kiểm tra API đăng nhập…', textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                ] else if (problem != null) ...[
+                  Text(problem, textAlign: TextAlign.center, style: TextStyle(color: scheme.error)),
+                  const SizedBox(height: 12),
+                  const Text('Chưa gửi tài khoản hoặc mật khẩu.', textAlign: TextAlign.center),
+                  const SizedBox(height: 20),
+                  FilledButton(onPressed: _checkApi, child: const Text('Kiểm tra lại')),
+                ] else ...[
+                  Text(
+                    widget.appOnlyHint
+                        ? 'Đăng nhập để cấp quyền cho thiết bị này.'
+                        : 'Dùng tài khoản trên máy chủ hoặc quét mã QR để đăng nhập.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 24),
+                ],
                 if (_error != null) ...[
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -276,7 +314,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 16),
                 ],
-                if (ch != null) ...[
+                if (!_checkingApi && problem == null && ch != null) ...[
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(20),
@@ -314,7 +352,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
-                ] else ...[
+                ] else if (!_checkingApi && problem == null) ...[
                   TextField(
                     controller: _user,
                     focusNode: _userFocus,

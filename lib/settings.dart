@@ -3,28 +3,34 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The one TorBox STRM server this app talks to. Credentials are never stored
-/// here: login happens in the web UI, which keeps its own session cookie.
+/// Connection settings shared by legacy and native builds.
 class ServerStore {
   static const _key = 'server_url';
   static const _codeKey = 'server_code';
   static const _identityKey = 'server_identity';
 
-  /// Set when the server was added with a server code or Identity: its address
-  /// is then never shown (labels, errors, log) — see connect_code.dart / identity.dart.
   static String? code;
   static String? identity;
   static String? _hiddenHost;
 
-  static bool get hidden => code != null || identity != null;
+  static bool get hidden => _hiddenHost != null;
 
-  /// What the UI shows for the server: its identity name, neutral name, or host.
-  static String label(Uri server) => identity ?? (code != null ? 'Máy chủ riêng' : server.host);
+  static String label(Uri server) {
+    final name = identity;
+    if (name != null &&
+        RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{2,23}$').hasMatch(name) &&
+        name.toLowerCase() != server.host.toLowerCase()) {
+      return name;
+    }
+    return 'Máy chủ riêng';
+  }
 
-  /// Replaces the hidden server's host in text meant for people (log, errors).
+  /// Also mask URLs written by older builds before a host was selected.
   static String redact(String text) {
+    final masked = text.replaceAll(RegExp(r'https?://[^\s/]+', caseSensitive: false), '[máy chủ]');
     final h = _hiddenHost;
-    return h == null || h.isEmpty ? text : text.replaceAll(h, '[máy chủ]');
+    if (h == null || h.isEmpty) return masked;
+    return masked.replaceAll(RegExp(RegExp.escape(h), caseSensitive: false), '[máy chủ]');
   }
 
   static Future<Uri?> load() async {
@@ -33,11 +39,10 @@ class ServerStore {
     final server = raw == null ? null : normalize(raw);
     code = server == null ? null : prefs.getString(_codeKey);
     identity = server == null ? null : prefs.getString(_identityKey);
-    _hiddenHost = (code == null && identity == null) ? null : server?.host;
+    _hiddenHost = server?.host;
     return server;
   }
 
-  /// [viaCode] / [viaIdentity]: hides the raw server address from UI & logs.
   static Future<void> save(Uri server, {String? viaCode, String? viaIdentity}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, server.toString());
@@ -53,7 +58,7 @@ class ServerStore {
     }
     code = viaCode;
     identity = viaIdentity;
-    _hiddenHost = (viaCode == null && viaIdentity == null) ? null : server.host;
+    _hiddenHost = server.host;
   }
 
   static Future<void> clear() async {

@@ -32,7 +32,7 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   late final TextEditingController _url = TextEditingController(
-    text: widget.initialIdentity ?? widget.initialCode ?? widget.initial?.toString() ?? '',
+    text: widget.initialIdentity ?? widget.initialCode ?? '',
   );
   StreamSubscription<String>? _links;
 
@@ -166,7 +166,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final result = await probeServer(server);
     if (!mounted) return;
     setState(() => _busy = false);
-    final hiddenHost = viaCode || viaIdentity != null;
     switch (result) {
       case ProbeResult.ok:
       case ProbeResult.appOnly:
@@ -182,10 +181,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       case ProbeResult.certificate:
         setState(() => _error = 'Chứng chỉ HTTPS của máy chủ không hợp lệ.');
       case ProbeResult.unreachable:
-        setState(
-          () => _error =
-              'Không kết nối được tới ${viaIdentity ?? (hiddenHost ? 'máy chủ' : server.host)}. Kiểm tra ${hiddenHost ? 'mạng / cấu hình Identity' : 'địa chỉ và mạng'}.',
-        );
+        setState(() => _error = 'Không kết nối được tới máy chủ. Kiểm tra mạng và cấu hình kết nối.');
     }
   }
 
@@ -287,7 +283,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text(e.value, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: const Text('Máy chủ riêng'),
                         trailing: IconButton(
                           tooltip: 'Xoá alias',
                           icon: const Icon(IconsaxPlusLinear.close_circle, size: 18),
