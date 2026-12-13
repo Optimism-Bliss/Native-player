@@ -112,4 +112,30 @@ void main() {
     expect(() => SubtitleText.parse({'key': key, 'id': 'a', 'format': 'exe', 'text': 'x'}), throwsFormatException);
     expect(() => SubtitleText.parse({'key': 'bad key!', 'id': 'a', 'text': 'x'}), throwsFormatException);
   });
+
+  test('parses live subtitle translation progress', () {
+    final list = SubtitleList.parse({'key': 'x:$key', 'list': [], 'translate': 'vi'});
+    expect(list.translateTarget, 'vi');
+    expect(SubtitleList.parse({'key': 'x:$key', 'list': []}).translateTarget, isNull);
+    final m = SubtitleTranslation.parse({
+      'key': 'x:$key',
+      'id': 'addon:1',
+      'req': 3,
+      'total': 1200,
+      'done': 80,
+      'ready_until_ms': 95000.0,
+      'running': true,
+      'provider': 'claude',
+      'error': '',
+      'srt': '1\n00:00:01,000 --> 00:00:02,000\nXin chào\n',
+    });
+    expect(m.req, 3);
+    expect(m.done, 80);
+    expect(m.readyUntil, const Duration(seconds: 95));
+    expect(m.srt, contains('Xin chào'));
+    final e = SubtitleTranslation.parse({'key': 'x:$key', 'error': 'chưa cấu hình', 'srt': null});
+    expect(e.srt, isNull);
+    expect(e.error, 'chưa cấu hình');
+    expect(() => SubtitleTranslation.parse({'key': 'bad key!'}), throwsFormatException);
+  });
 }

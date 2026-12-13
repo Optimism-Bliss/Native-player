@@ -282,7 +282,17 @@ class SubtitleSearch {
 
 /// `{type:'subs', v:1, key, list:[{id,lang,label,src}], auto}` from the page.
 class SubtitleList {
-  const SubtitleList({required this.key, required this.list, this.autoId, this.preferId, this.languages = const []});
+  const SubtitleList({
+    required this.key,
+    required this.list,
+    this.autoId,
+    this.preferId,
+    this.languages = const [],
+    this.translateTarget,
+  });
+
+  /// Language the server can translate subtitles into while watching (null = not allowed).
+  final String? translateTarget;
 
   /// Subtitle languages configured on the server (search defaults), e.g. vi, en.
   final List<String> languages;
@@ -306,7 +316,9 @@ class SubtitleList {
     final langs = raw['langs'];
     final auto = raw['auto'];
     final prefer = raw['prefer'];
+    final tr = raw['translate'];
     return SubtitleList(
+      translateTarget: tr is String && tr.isNotEmpty && tr.length <= 16 ? tr : null,
       key: key as String,
       list: list,
       autoId: auto is String && auto.isNotEmpty ? auto : null,
@@ -316,6 +328,55 @@ class SubtitleList {
           for (final l in langs.take(20))
             if (l is String && l.isNotEmpty && l.length <= 8) l,
       ],
+    );
+  }
+}
+
+/// `{type:'subTr', v:1, key, id, req, total, done, ready_until_ms, running, provider, target, error, srt}`:
+/// progress of a live subtitle translation (`/api/subs/translate`); `srt` only when new lines were translated.
+class SubtitleTranslation {
+  const SubtitleTranslation({
+    required this.key,
+    required this.id,
+    required this.req,
+    required this.total,
+    required this.done,
+    required this.readyUntil,
+    required this.running,
+    required this.provider,
+    required this.error,
+    this.srt,
+  });
+  final String key;
+  final String id;
+  final int req;
+  final int total;
+  final int done;
+  final Duration readyUntil;
+  final bool running;
+  final String provider;
+  final String error;
+  final String? srt;
+
+  static SubtitleTranslation parse(Map raw) {
+    final key = raw['key'];
+    if (!isValidKey(key)) throw const FormatException('Khoá file không hợp lệ');
+    int n(Object? v) => v is num && v.isFinite ? v.toInt() : 0;
+    final srt = raw['srt'];
+    final err = raw['error'];
+    final id = raw['id'];
+    final prov = raw['provider'];
+    return SubtitleTranslation(
+      key: key as String,
+      id: id is String ? _clip(id, 300) : '',
+      req: n(raw['req']),
+      total: n(raw['total']),
+      done: n(raw['done']),
+      readyUntil: Duration(milliseconds: n(raw['ready_until_ms'])),
+      running: raw['running'] == true,
+      provider: prov is String ? _clip(prov, 80) : '',
+      error: err is String ? _clip(err, 300) : '',
+      srt: srt is String && srt.isNotEmpty && srt.length <= 16 * 1024 * 1024 ? srt : null,
     );
   }
 }

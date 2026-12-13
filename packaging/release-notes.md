@@ -1,3 +1,9 @@
+**Có gì mới trong 2.5.1**
+- **Dịch phụ đề sang tiếng Việt bằng AI:** trong bảng Phụ đề có nút **Dịch** — dịch phụ đề đang bật (của máy chủ, tìm online hoặc file trên máy), ưu tiên đoạn đang xem, vừa xem vừa nạp thêm câu mới. Cần máy chủ bản 2.5.6 trở lên và quản trị bật trong Cài đặt → Dịch (Claude / Gemini / OpenAI). Phụ đề nhúng trong file chưa dịch được.
+- **Phát lên TV qua DLNA (tuỳ chọn):** chiếu phim lên TV Samsung / LG / Panasonic… trong mạng nhà, kèm phụ đề, chỉnh âm lượng, đổi phụ đề trên TV, lưu tiến độ Xem tiếp. Mặc định tắt — bật ở Cài đặt trình phát → Phát lên TV. TV cũ không phát được bản 4K / HDR thì app gợi ý bản hợp hơn.
+- **Nhớ độ sáng, âm lượng và tốc độ** giữa các lần mở trình phát (tắt được ở Cài đặt trình phát → Ghi nhớ khi mở lại).
+- **Android "Tự động" nhẹ hơn:** phim thường dùng GPU cũ, phim HDR10 / HLG / Dolby Vision tự bật GPU Next cho riêng file đó; GPU Next lỗi thì tự quay về GPU cũ và ghi nhớ.
+
 **Có gì mới trong 2.5.0**
 - **Dolby Vision hết xanh / tím (Android):** phim Dolby Vision profile 5 (nhiều anime / phim web 4K) trước đây ra màu xanh lá – tím; nay được chuyển đổi đúng màu bằng libplacebo. App tự nhận ra loại file và tự chọn cách phát phù hợp, không cần chỉnh gì.
 - **Trình phát Android nâng cấp lõi:** mpv 0.42 + FFmpeg 9.1 + libplacebo 7.387 (trước đây là bản 2023). Kết nối HTTPS có kiểm chứng chỉ.

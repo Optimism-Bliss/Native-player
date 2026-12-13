@@ -12,6 +12,7 @@ import 'package:media_kit_video/src/video_controller/android_video_controller/re
 import '../bridge.dart';
 import '../util/tv_mode.dart';
 import 'hdr/dovi_config.dart';
+import '../cast/dlna/session.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
@@ -106,11 +107,16 @@ class PlayerHost {
     if (multiView && PlayerSettings.renderer == VideoRenderer.auto) return 'gpu';
     return resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed);
   }
+  /// A per-file gpu-next (HDR / Dolby Vision on Android) is being set up: its init errors count towards switching
+  /// gpu-next off on this device, and [onGpuNextFailed] puts the playing file back on the legacy renderer at once.
+  static bool perFileGpuNextStarting = false;
+  static void Function()? onGpuNextFailed;
+
   static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
 
   /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
   /// for that file only, even when the setting keeps the legacy renderer for everything else.
-  static bool get _gpuNextAvailable => Platform.isAndroid;
+  static bool get _gpuNextAvailable => Platform.isAndroid && !PlayerSettings.gpuNextFailed;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
   static String get baseHwdec => TvPlaybackPrefs.zeroCopy
@@ -133,9 +139,13 @@ class PlayerHost {
     final zeroCopy = TvPlaybackPrefs.zeroCopy;
     // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
     // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
-    final request = _rendererManaged
-        ? desktopRendererRequest()
-        : 'gpu';
+    // Android "Tự động": the legacy renderer for ordinary (SDR) files, gpu-next switched on per file for HDR / Dolby
+    // Vision ([PlaybackController._applyDecodeFor]). Desktop picks the renderer once, when the output is created.
+    final request = !_rendererManaged
+        ? 'gpu'
+        : Platform.isAndroid && PlayerSettings.renderer == VideoRenderer.auto
+        ? 'gpu'
+        : desktopRendererRequest();
     renderer = RendererState(requested: request);
     final rendererTarget = player.platform;
     if (!Platform.isAndroid && _rendererManaged && rendererTarget is NativePlayer) {
@@ -173,11 +183,13 @@ class PlayerHost {
       appLog(line);
       // Only a renderer that never started counts: the same init error twice before the first picture. Surface
       // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
-      if (renderer.requested == 'gpu-next' && !firstFrame && l.level == 'error' && l.text.contains('selected video_out')) {
-        if (++voFailures >= 2) {
+      final starting = (renderer.requested == 'gpu-next' && !firstFrame) || perFileGpuNextStarting;
+      if (starting && l.level == 'error' && l.text.contains('selected video_out')) {
+        if (++voFailures >= 2 && !PlayerSettings.gpuNextFailed) {
           PlayerSettings.gpuNextFailed = true;
           unawaited(PlayerSettings.save());
-          appLog('player: gpu-next không khởi tạo được 2 lần trước khung hình đầu: chế độ Tự động dùng GPU cũ từ lần mở app sau');
+          appLog('player: gpu-next không khởi tạo được 2 lần: dùng GPU cũ (ngay cho file này, và từ nay ở chế độ Tự động)');
+          onGpuNextFailed?.call();
         }
       }
     });
@@ -354,6 +366,50 @@ class PlaybackController {
   bool get initialized => _initialized;
 
   QueueItem get current => request.queue[index.value];
+
+  /// What is playing now, from where it is, for "Phát lên TV (DLNA)": with the subtitle that is on and the others
+  /// that can be picked on the TV remote (server ones are fetched through the page when picked).
+  DlnaMedia dlnaMedia() {
+    final item = current;
+    final now = player.state.position;
+    final key = item.key;
+    final link = page;
+    final subs = [
+      for (final s in [...serverSubtitles.value, ...localSubtitles.value])
+        DlnaSubtitle(id: s.id, label: s.label, text: _subTexts[s.id] ?? _localTexts[s.id]),
+    ];
+    final onId = serverSubtitleId.value;
+    final on = onId == null ? null : subs.where((s) => s.id == onId).firstOrNull;
+    Future<String?> fetch(DlnaSubtitle sub) async {
+      if (link == null) return null;
+      final got = link.incoming
+          .where((m) => m is SubtitleText && m.key == key && m.id == sub.id)
+          .cast<SubtitleText>()
+          .first
+          .timeout(const Duration(seconds: 25));
+      await link.send({'type': 'subGet', 'key': key, 'id': sub.id, 'lang': '', 'label': sub.label});
+      try {
+        return (await got).text;
+      } on Object {
+        return null;
+      }
+    }
+
+    return DlnaMedia(
+      subtitles: subs,
+      current: on,
+      fetch: fetch,
+      key: item.key,
+      url: _urlOverride[item.key] ?? item.url,
+      title: item.title,
+      subtitle: item.subtitle?.url,
+      start: now > Duration.zero ? now : _lastPosition,
+      mid: item.mid,
+      spec: item.spec,
+      watch: request.watch,
+      poster: request.poster,
+    );
+  }
   bool get hasNext => index.value + 1 < request.queue.length;
   bool get hasPrevious => index.value > 0;
 
@@ -519,6 +575,7 @@ class PlaybackController {
     }
     serverSubtitles.value = const [];
     serverSubtitleId.value = null;
+    stopTranslation();
     chapterCount.value = 0;
     if (search.value.key != item.key) search.value = const SubtitleSearchState();
     _serverTitle = null;
@@ -625,6 +682,16 @@ class PlaybackController {
 
   String? _voOverride;
 
+  /// gpu-next for this file: Dolby Vision profile 5 always (only libplacebo shows it right); HDR10 / HLG (and Dolby
+  /// Vision played as its HDR base layer) when the setting is "Tự động", for libplacebo's tone mapping. SDR files keep
+  /// the legacy renderer. Not when gpu-next already failed to start on this device.
+  bool _needsGpuNext(HdrPlan plan) {
+    if (!Platform.isAndroid || !PlayerHost._gpuNextAvailable) return false;
+    if (plan.forceSoftwareDecode) return true;
+    final hdr = plan.baseLayer == BaseLayer.hdr10 || plan.baseLayer == BaseLayer.hlg;
+    return hdr && PlayerSettings.renderer == VideoRenderer.auto;
+  }
+
   /// Render options changed for the current file, with the values they had before (restored afterwards).
   final Map<String, String> _renderSaved = {};
 
@@ -663,6 +730,11 @@ class PlaybackController {
     if (vo == _voOverride) return;
     final c = video == null ? null : await video!.platform.future;
     if (c is! AndroidVideoController) return;
+    if (vo == 'gpu-next') {
+      PlayerHost.perFileGpuNextStarting = true;
+      PlayerHost.onGpuNextFailed = () => unawaited(_setVoOverride(null));
+      Timer(const Duration(seconds: 10), () => PlayerHost.perFileGpuNextStarting = false);
+    }
     await c.setVoOverride(vo);
     _voOverride = vo;
     appLog('player: vo=${vo ?? 'mặc định'} cho file này');
@@ -683,7 +755,7 @@ class PlaybackController {
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
     // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
     // per-file gpu-next must not make the next one skip it.
-    await _setVoOverride(plan.forceSoftwareDecode && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
+    await _setVoOverride(_needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
     await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
@@ -763,11 +835,8 @@ class PlaybackController {
     await _verifyRenderer();
     hdrPlan.value = plan;
     appLog('hdr: $plan');
-    if (!isMedia3 &&
-        (plan.forceSoftwareDecode ||
-            (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy && (await _prop('hwdec-current')) == 'mediacodec'))) {
-      await _applyDecodeFor(plan);
-    }
+    // Idempotent: only changes what differs (plain HDR10 is only known now, so its gpu-next switch happens here).
+    if (!isMedia3) await _applyDecodeFor(plan);
   }
 
   /// Reads what libmpv is really rendering with (never trusts the request) and logs it once per change.
@@ -972,6 +1041,7 @@ class PlaybackController {
       appLog('subs: list (${message.list.length}) after $_t');
       serverSubtitles.value = message.list;
       if (message.languages.isNotEmpty) subtitleLanguages = message.languages;
+      translateTarget.value = message.translateTarget;
       final prefer = message.byId(message.preferId);
       if (message.autoId == null) {
         // lựa chọn đã nhớ cho bộ này thắng gợi ý tự động của trang
@@ -1003,6 +1073,9 @@ class PlaybackController {
     } else if (message is SubtitleText) {
       if (message.key != current.key) return;
       _loadServerSubtitle(message);
+    } else if (message is SubtitleTranslation) {
+      if (message.key != current.key) return;
+      unawaited(_onTranslation(message));
     }
   }
 
@@ -1113,9 +1186,11 @@ class PlaybackController {
     }
     if (_disposed || generation != _openGeneration) return;
     appLog('subs: "${sub.label}" loaded after $_t');
+    stopTranslation();
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
+    _subTexts[sub.id] = sub.text;
     await player.setSubtitleTrack(SubtitleTrack.data(sub.text, title: sub.label, language: sub.language));
     serverSubtitleId.value = sub.id;
     _say('Đã bật phụ đề: ${sub.label}');
@@ -1170,6 +1245,9 @@ class PlaybackController {
   /// Subtitle files picked from the device during this session.
   final ValueNotifier<List<ServerSubtitle>> localSubtitles = ValueNotifier(const []);
   final Map<String, String> _localTexts = {};
+
+  /// Text of every server / device subtitle loaded in this session (handed to "Phát lên TV").
+  final Map<String, String> _subTexts = {};
   String? _localKey;
 
   /// Loads a subtitle file from the device (srt/ass/ssa/vtt).
@@ -1206,7 +1284,121 @@ class PlaybackController {
   /// Embedded track chosen or subtitles turned off: forget the server one.
   Future<void> clearServerSubtitle({required bool off}) async {
     serverSubtitleId.value = null;
+    stopTranslation();
     if (off) await page?.send({'type': 'subOff', 'key': current.key});
+  }
+
+  // ---------------- live subtitle translation (server /api/subs/translate) ----------------
+
+  /// Language the server translates subtitles into (null = admin has not turned it on).
+  final ValueNotifier<String?> translateTarget = ValueNotifier(null);
+
+  /// Progress of the running translation, null when none.
+  final ValueNotifier<SubtitleTranslationState?> translation = ValueNotifier(null);
+  Timer? _trTimer;
+  int _trReq = 0;
+  ServerSubtitle? _trSource;
+
+  static const _trPrefix = 'tr:';
+
+  /// The server / device subtitle on screen that can be translated (not a translation itself).
+  ServerSubtitle? get translatableSubtitle {
+    final id = serverSubtitleId.value;
+    if (id == null || id.startsWith(_trPrefix)) return null;
+    return [...localSubtitles.value, ...serverSubtitles.value, ...search.value.results].where((s) => s.id == id).firstOrNull ??
+        ServerSubtitle(id: id, label: _serverTitle ?? 'Phụ đề', source: '');
+  }
+
+  /// Translates the subtitle on screen, the part being watched first; the track is reloaded as more lines arrive.
+  Future<void> startTranslation() async {
+    final src = translatableSubtitle;
+    if (page == null || translateTarget.value == null) return;
+    if (src == null) {
+      _say('Chọn một phụ đề (máy chủ / trên máy) để dịch');
+      return;
+    }
+    if (src.id.startsWith('local:') && _localTexts[src.id] == null) return;
+    _trTimer?.cancel();
+    _trSource = src;
+    translation.value = SubtitleTranslationState(source: src, running: true);
+    _say('Đang dịch phụ đề…');
+    await _sendTranslation(first: true);
+  }
+
+  void stopTranslation() {
+    _trTimer?.cancel();
+    _trTimer = null;
+    _trSource = null;
+    _trReq++;
+    translation.value = null;
+  }
+
+  Future<void> _sendTranslation({bool first = false}) async {
+    final src = _trSource;
+    final link = page;
+    if (src == null || link == null || _disposed) return;
+    final local = src.id.startsWith('local:');
+    await link.send({
+      'type': 'subTr',
+      'key': current.key,
+      'id': local ? '' : src.id,
+      'lang': src.language ?? '',
+      'at_ms': player.state.position.inMilliseconds,
+      'have': first ? null : translation.value?.done,
+      'req': ++_trReq,
+      if (local) 'text': _localTexts[src.id],
+    });
+  }
+
+  Future<void> _onTranslation(SubtitleTranslation m) async {
+    final src = _trSource;
+    if (src == null || m.req != _trReq || _disposed) return;
+    if (m.error.isNotEmpty && m.done == 0) {
+      appLog('subs: translate failed: ${m.error}');
+      translation.value = SubtitleTranslationState(source: src, error: m.error);
+      _say('Không dịch được phụ đề: ${m.error}');
+      return;
+    }
+    final srt = m.srt;
+    if (srt != null) await _loadTranslated(src, srt);
+    if (_trSource != src) return;
+    final finished = m.total > 0 && m.done >= m.total;
+    translation.value = SubtitleTranslationState(
+      source: src,
+      done: m.done,
+      total: m.total,
+      running: !finished && m.error.isEmpty,
+      error: m.error,
+      provider: m.provider,
+    );
+    if (finished) {
+      _say('Đã dịch xong phụ đề');
+    } else if (m.error.isEmpty || m.running) {
+      // keep asking: the server translates ahead of the position sent with each poll (seeks included)
+      _trTimer?.cancel();
+      _trTimer = Timer(const Duration(seconds: 4), () => unawaited(_sendTranslation()));
+    }
+  }
+
+  Future<void> _loadTranslated(ServerSubtitle src, String srt) async {
+    final target = translateTarget.value ?? 'vi';
+    final title = '${src.label} → ${languageName(target)} (AI)';
+    final old = player.state.tracks.subtitle.where((t) => t.title == title).map((t) => t.id).toList();
+    _serverTitle = title;
+    _serverTitles.add(title);
+    final id = '$_trPrefix${src.id}';
+    _subTexts[id] = srt;
+    await player.setSubtitleTrack(SubtitleTrack.data(srt, title: title, language: target));
+    serverSubtitleId.value = id;
+    // drop the previous copy so the track list does not grow with every update
+    final n = player.platform;
+    if (n is NativePlayer) {
+      for (final o in old) {
+        try {
+          await n.command(['sub-remove', o]);
+        } catch (_) {}
+      }
+    }
   }
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
@@ -1421,6 +1613,7 @@ class PlaybackController {
     }
     reportProgress(force: true, state: 'stopped');
     _seekReport?.cancel();
+    _trTimer?.cancel();
     _disposed = true;
     _progressTimer?.cancel();
     _stallTimer?.cancel();
@@ -1438,6 +1631,7 @@ class PlaybackController {
     if (_voOverride != null) {
       await _setVoOverride(null);
     }
+    PlayerHost.onGpuNextFailed = null;
     await _setLightRender(false);
     if (_hwdecOverride != null) {
       // the libmpv instance is shared: back to the base decoding mode for the next file
@@ -1514,4 +1708,22 @@ String decodeSubtitle(List<int> bytes) {
     // TCVN3) need converting to Unicode before use.
     return latin1.decode(bytes.sublist(start));
   }
+}
+
+/// What the subtitle sheet shows about a live translation.
+class SubtitleTranslationState {
+  const SubtitleTranslationState({
+    required this.source,
+    this.done = 0,
+    this.total = 0,
+    this.running = false,
+    this.error = '',
+    this.provider = '',
+  });
+  final ServerSubtitle source;
+  final int done;
+  final int total;
+  final bool running;
+  final String error;
+  final String provider;
 }
