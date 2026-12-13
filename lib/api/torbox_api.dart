@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../auth/auth_store.dart';
+import 'models.dart';
 
 class TorboxApiException implements Exception {
   TorboxApiException(this.statusCode, this.message);
@@ -128,6 +129,18 @@ class TorboxApiClient {
   AuthSession? _session;
 
   AuthSession? get session => _session;
+
+  /// Header dùng cho `Image.network` khi tải ảnh proxy `/api/img/` hoặc `/api/jav-img` ở `ACCESS_MODE=app`.
+  Map<String, String> get authHeaders {
+    final s = _session;
+    if (s == null) return const {};
+    return {
+      'Authorization': 'Bearer ${s.token}',
+      if (s.profileToken != null && s.profileToken!.isNotEmpty) 'x-profile-token': s.profileToken!,
+    };
+  }
+
+  Uri? imageUrl(String? raw, {String width = 'w342'}) => resolveMediaImageUrl(server, raw, width: width);
 
   Uri _endpoint(String path, [Map<String, String>? query]) {
     final clean = path.startsWith('/') ? path.substring(1) : path;
@@ -352,7 +365,73 @@ class TorboxApiClient {
     }
   }
 
-  // ---- Chuẩn bị sẵn cho Pha 2 (DirectApiPageLink) ----
+  // ---- Pha 2: Home, Thư viện, Chi tiết, Phát trực tiếp ----
+
+  Future<HomeData> fetchHome() async {
+    final data = await _requestJson('GET', '/api/home');
+    return HomeData.fromMap(data);
+  }
+
+  Future<LibraryPage> fetchLibrary({
+    required String mediaType,
+    String q = '',
+    String genre = '',
+    String sort = 'recent',
+    int page = 0,
+    int limit = 40,
+  }) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/library',
+      query: {
+        'type': mediaType,
+        if (q.trim().isNotEmpty) 'q': q.trim(),
+        if (genre.trim().isNotEmpty) 'genre': genre.trim(),
+        'sort': sort,
+        'page': '$page',
+        'limit': '$limit',
+      },
+    );
+    return LibraryPage.fromMap(data);
+  }
+
+  Future<List<String>> fetchGenres(String mediaType) async {
+    final data = await _requestJson('GET', '/api/facets', query: {'type': mediaType});
+    final raw = data['genres'];
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final g in raw) {
+      if (g is Map && g['value'] is String && (g['value'] as String).isNotEmpty) {
+        out.add(g['value'] as String);
+      }
+    }
+    return out;
+  }
+
+  Future<MediaGroupDetail> fetchGroup(String key) async {
+    final data = await _requestJson('GET', '/api/group', query: {'key': key});
+    return MediaGroupDetail.fromMap(data);
+  }
+
+  Future<void> prewarm(String key) async {
+    try {
+      await _requestJson('POST', '/api/prewarm', query: {'key': key});
+    } catch (_) {}
+  }
+
+  Future<void> markWatched({String? key, String? mid, bool watched = true}) async {
+    await _requestJson(
+      'POST',
+      '/api/watch/mark',
+      body: {
+        if (key != null && key.isNotEmpty) 'key': key,
+        if (mid != null && mid.isNotEmpty) 'mid': mid,
+        'watched': watched,
+      },
+    );
+  }
+
+  // ---- Phụ đề & Tiến độ (DirectApiPageLink) ----
 
   Future<Map<String, Object?>> subsList(String key) =>
       _requestJson('GET', '/api/subs', query: {'key': key});
