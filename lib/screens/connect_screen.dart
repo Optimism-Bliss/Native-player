@@ -119,16 +119,17 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final viaCode = looksLikeServerCode(input);
     final identitySpec = viaCode ? null : IdentitySpec.parse(input);
 
-    final Uri? server;
+    final Uri server;
     String? viaIdentity;
     String? code;
 
     if (viaCode) {
-      server = decodeServerCode(input);
-      if (server == null) {
+      final decoded = decodeServerCode(input);
+      if (decoded == null) {
         setState(() => _error = 'Mã máy chủ không đúng — kiểm tra lại từng ký tự (hoặc quét QR).');
         return;
       }
+      server = decoded;
       code = encodeServerCode(server);
     } else if (identitySpec != null) {
       setState(() {
@@ -137,23 +138,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
       });
       final resolved = await IdentityRegistryStore.resolve(identitySpec);
       if (!mounted) return;
-      server = resolved.uri;
-      if (server == null) {
+      final uri = resolved.uri;
+      if (uri == null) {
         setState(() {
           _busy = false;
           _error = resolved.error ?? 'Không tra cứu được Identity.';
         });
         return;
       }
+      server = uri;
       viaIdentity = resolved.identity;
     } else {
-      server = ServerStore.normalize(input);
-      if (server == null) {
+      final normalized = ServerStore.normalize(input);
+      if (normalized == null) {
         setState(
           () => _error = 'Địa chỉ hoặc Identity không hợp lệ. Ví dụ: TBS01, TBS01#1234 hoặc https://media.example.com',
         );
         return;
       }
+      server = normalized;
     }
 
     setState(() {
