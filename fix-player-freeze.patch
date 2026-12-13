@@ -1,0 +1,239 @@
+diff --git a/lib/player/playback_controller.dart b/lib/player/playback_controller.dart
+index c2abbd8..779415e 100644
+--- a/lib/player/playback_controller.dart
++++ b/lib/player/playback_controller.dart
+@@ -37,6 +37,9 @@ class PlayerHost {
+ 
+   static Future<PlayerHost> get() => _instance ??= _create();
+ 
++  /// The shared player if one was created (quitting must not start libmpv).
++  static Future<PlayerHost>? get existing => _instance;
++
+   static Future<PlayerHost> _create() async {
+     MediaKit.ensureInitialized();
+     final player = Player(
+diff --git a/lib/player/player_screen.dart b/lib/player/player_screen.dart
+index 378a541..4dbec0f 100644
+--- a/lib/player/player_screen.dart
++++ b/lib/player/player_screen.dart
+@@ -6,11 +6,13 @@ import 'package:iconsax_plus/iconsax_plus.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:media_kit/media_kit.dart';
+ import 'package:media_kit_video/media_kit_video.dart';
++import 'package:window_manager/window_manager.dart';
+ 
+ import '../bridge.dart';
+ import '../util/device_controls.dart';
+ import '../util/format.dart';
+ import '../util/fullscreen.dart';
++import '../util/log.dart';
+ import '../util/tv_mode.dart';
+ import 'playback_controller.dart';
+ import 'widgets/progress_bar.dart';
+@@ -60,6 +62,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
+   bool _overlay = true;
+   Timer? _hideTimer;
+   bool _closing = false;
++
++  /// Desktop: the video texture is taken out of the tree while the window
++  /// changes size (fullscreen on/off, closing). Resizing the Windows window
++  /// while libmpv keeps drawing into the texture froze the whole app
++  /// ("Not Responding", last frame stuck, stream still downloading).
++  bool _videoVisible = true;
++  bool _resizing = false;
+   ({bool forward, int seconds})? _seekFlash;
+   Timer? _seekFlashTimer;
+   double? _volumeBeforeMute;
+@@ -151,10 +160,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
+   Future<void> _close() async {
+     if (_closing) return;
+     _closing = true;
++    appLog('player: close (fullscreen ${FullscreenHelper.isFullscreen.value})');
++    if (isDesktop) {
++      await _dropVideo();
++      try {
++        await c.player.pause().timeout(const Duration(seconds: 2));
++      } catch (_) {}
++      // Windows web window mode: the app window goes away anyway, so hide it
++      // first; leaving fullscreen then happens on a hidden window.
++      if (FullscreenHelper.escapeClosesPlayer) {
++        try {
++          await windowManager.hide();
++        } catch (e) {
++          appLog('player: hide window: $e');
++        }
++      }
++    }
+     await FullscreenHelper.exitPlayer();
+     if (mounted) Navigator.of(context).pop();
+   }
+ 
++  /// Takes the video texture out of the tree and waits until a frame without
++  /// it has been drawn.
++  Future<void> _dropVideo() async {
++    if (!mounted || !_videoVisible) return;
++    setState(() => _videoVisible = false);
++    // a hidden or minimized window draws no frame: do not wait forever
++    await WidgetsBinding.instance.endOfFrame.timeout(const Duration(milliseconds: 500), onTimeout: () {});
++  }
++
++  /// Fullscreen on/off from the player (button, F/F11, double click).
++  /// Windows web window mode: the player is fullscreen only (it sits over the
++  /// minimized web window); a small player window there makes no sense.
++  Future<void> _toggleFullscreen() async {
++    if (isDesktop && FullscreenHelper.escapeClosesPlayer) return;
++    if (!isDesktop) return FullscreenHelper.toggle();
++    if (_resizing || _closing) return;
++    _resizing = true;
++    final to = !FullscreenHelper.isFullscreen.value;
++    appLog('player: fullscreen -> $to');
++    try {
++      await _dropVideo();
++      await FullscreenHelper.set(to);
++      // let the window settle at its new size before the texture comes back
++      await Future<void>.delayed(const Duration(milliseconds: 250));
++    } catch (e) {
++      appLog('player: fullscreen: $e');
++    } finally {
++      _resizing = false;
++      if (mounted && !_closing) setState(() => _videoVisible = true);
++    }
++  }
++
+   Future<void> _onScaleStart(ScaleStartDetails d) async {
+     _pinchStart = 1;
+     _swipeIsPinch = d.pointerCount > 1;
+@@ -394,7 +451,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
+     } else if (key == LogicalKeyboardKey.keyM) {
+       if (!repeat) act(_toggleMute);
+     } else if (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.f11) {
+-      if (!repeat) FullscreenHelper.toggle();
++      if (!repeat) _toggleFullscreen();
+     } else if (key == LogicalKeyboardKey.keyN && !repeat) {
+       if (c.hasNext) act(c.next);
+     } else if (key == LogicalKeyboardKey.keyP && !repeat) {
+@@ -539,15 +596,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
+       child: Stack(
+         fit: StackFit.expand,
+         children: [
+-          Video(
+-            controller: c.video,
+-            controls: NoVideoControls,
+-            fill: Colors.black,
+-            fit: _fit.boxFit,
+-            aspectRatio: _fit.aspectRatio,
+-            // libass renders every subtitle format inside mpv (styled ASS included).
+-            subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
+-          ),
++          if (_videoVisible)
++            Video(
++              controller: c.video,
++              controls: NoVideoControls,
++              fill: Colors.black,
++              fit: _fit.boxFit,
++              aspectRatio: _fit.aspectRatio,
++              // libass renders every subtitle format inside mpv (styled ASS included).
++              subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
++            )
++          else
++            const ColoredBox(color: Colors.black),
+           _gestureLayer(),
+           _centerStatus(),
+           IgnorePointer(
+@@ -624,7 +684,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
+         _showOverlay();
+         _focus.requestFocus();
+       },
+-      onDoubleTap: FullscreenHelper.toggle,
++      onDoubleTap: _toggleFullscreen,
+     );
+   }
+ 
+@@ -830,14 +890,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
+                       onPressed: _pickFit,
+                       icon: const Icon(IconsaxPlusLinear.maximize_3),
+                     ),
+-                    ValueListenableBuilder<bool>(
+-                      valueListenable: FullscreenHelper.isFullscreen,
+-                      builder: (context, full, _) => IconButton(
+-                        tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
+-                        onPressed: FullscreenHelper.toggle,
+-                        icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
++                    if (!(isDesktop && FullscreenHelper.escapeClosesPlayer))
++                      ValueListenableBuilder<bool>(
++                        valueListenable: FullscreenHelper.isFullscreen,
++                        builder: (context, full, _) => IconButton(
++                          tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
++                          onPressed: _toggleFullscreen,
++                          icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
++                        ),
+                       ),
+-                    ),
+                   ],
+                 ),
+               ),
+diff --git a/lib/screens/browser_screen.dart b/lib/screens/browser_screen.dart
+index 0fede2f..c239ead 100644
+--- a/lib/screens/browser_screen.dart
++++ b/lib/screens/browser_screen.dart
+@@ -358,13 +358,34 @@ class _BrowserScreenState extends State<BrowserScreen> {
+     }
+   }
+ 
+-  /// Web window closed: show the app window (menu, reopen, update, log).
++  /// Web window closed by the user: that is the app's main window, so the app
++  /// quits (no leftover "Cửa sổ web đã đóng" window). While a film plays the
++  /// player is left alone; the app quits when it closes (see [_openPlayer]).
+   void _onWindowOpenChanged() {
+-    if (_window?.isOpen.value == false) {
+-      windowManager.show().then((_) => windowManager.focus()).catchError((_) {});
++    if (_window?.isOpen.value == false && !_playerOpen) {
++      appLog('web window closed: quitting');
++      unawaited(_quitDesktop());
+     }
+   }
+ 
++  /// Desktop quit that cannot hang: stop libmpv (bounded), then end the
++  /// process so no stream keeps downloading in the background.
++  Future<void> _quitDesktop() async {
++    try {
++      final pending = PlayerHost.existing;
++      if (pending != null) {
++        final host = await pending.timeout(const Duration(seconds: 1));
++        await host.player.stop().timeout(const Duration(seconds: 2));
++      }
++    } catch (e) {
++      appLog('quit: stop player: $e');
++    }
++    try {
++      await _window?.close().timeout(const Duration(seconds: 2));
++    } catch (_) {}
++    exit(0);
++  }
++
+   Future<void> _reload() async => _external ? _window!.reload() : _web.reload();
+   Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(widget.server);
+   Future<void> _goBack() async {
+@@ -705,6 +726,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
+         if (_window!.isOpen.value) {
+           WebWindowNative.restore();
+           await windowManager.hide();
++        } else {
++          // the web window was closed while the film played
++          await _quitDesktop();
+         }
+       } catch (_) {}
+     }
+@@ -831,7 +855,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
+       case 'scan':
+         await _scanQr();
+       case 'quit':
+-        await SystemNavigatorPop.pop();
++        if (isDesktop) {
++          await _quitDesktop();
++        } else {
++          await SystemNavigatorPop.pop();
++        }
+       default:
+         await _onTvMenu(choice);
+     }
