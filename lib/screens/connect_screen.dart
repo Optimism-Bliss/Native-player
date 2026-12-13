@@ -119,7 +119,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final viaCode = looksLikeServerCode(input);
     final identitySpec = viaCode ? null : IdentitySpec.parse(input);
 
-    Uri? server;
+    final Uri? server;
     String? viaIdentity;
     String? code;
 
@@ -137,14 +137,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
       });
       final resolved = await IdentityRegistryStore.resolve(identitySpec);
       if (!mounted) return;
-      if (resolved.uri == null) {
+      server = resolved.uri;
+      if (server == null) {
         setState(() {
           _busy = false;
           _error = resolved.error ?? 'Không tra cứu được Identity.';
         });
         return;
       }
-      server = resolved.uri;
       viaIdentity = resolved.identity;
     } else {
       server = ServerStore.normalize(input);
@@ -171,7 +171,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (_) => AppEntryScreen(server: server!, appOnlyHint: result == ProbeResult.appOnly),
+            builder: (_) => AppEntryScreen(server: server, appOnlyHint: result == ProbeResult.appOnly),
           ),
         );
       case ProbeResult.notTorboxStrm:
@@ -181,7 +181,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       case ProbeResult.unreachable:
         setState(
           () => _error =
-              'Không kết nối được tới ${viaIdentity ?? (hiddenHost ? 'máy chủ' : server!.host)}. Kiểm tra ${hiddenHost ? 'mạng / cấu hình Identity' : 'địa chỉ và mạng'}.',
+              'Không kết nối được tới ${viaIdentity ?? (hiddenHost ? 'máy chủ' : server.host)}. Kiểm tra ${hiddenHost ? 'mạng / cấu hình Identity' : 'địa chỉ và mạng'}.',
         );
     }
   }

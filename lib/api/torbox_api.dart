@@ -127,7 +127,7 @@ class BootstrapData {
 /// Client HTTP JSON nói chuyện trực tiếp với server TorBox STRM bằng Bearer token
 /// của thiết bị (không phụ thuộc WebView / cookie trình duyệt).
 class TorboxApiClient {
-  TorboxApiClient(this.server, {AuthSession? session}) : _session = session;
+  TorboxApiClient(this.server, {this._session});
 
   final Uri server;
   AuthSession? _session;
@@ -338,7 +338,7 @@ class TorboxApiClient {
       'POST',
       '/api/app/devices/revoke',
       body: {
-        if (deviceId != null) 'device_id': deviceId,
+        'device_id': ?deviceId,
         if (others) 'others': true,
       },
     );
@@ -482,8 +482,8 @@ class TorboxApiClient {
       body: {
         'kind': kind,
         'id': id,
-        if (season != null) 'season': season,
-        if (episode != null) 'episode': episode,
+        'season': ?season,
+        'episode': ?episode,
         if (screen != null && screen > 0) 'screen': screen,
       },
     );
@@ -560,7 +560,7 @@ class TorboxApiClient {
       'POST',
       '/api/watch/history/delete',
       body: {
-        if (show != null) 'show': show,
+        'show': ?show,
         if (all) 'all': true,
         if (resetState) 'reset_state': true,
       },
@@ -577,9 +577,9 @@ class TorboxApiClient {
       'POST',
       '/api/profiles/save',
       body: {
-        if (pid != null) 'pid': pid,
+        'pid': ?pid,
         'name': name.trim(),
-        if (pin != null) 'pin': pin,
+        'pin': ?pin,
         'hide_jav': hideJav,
       },
     );
@@ -603,7 +603,7 @@ class TorboxApiClient {
       _requestJson('GET', '/api/subs', query: {'key': key});
 
   Future<Map<String, Object?>> subGet(String key, String id, {String? lang}) =>
-      _requestJson('GET', '/api/subs/get', query: {'key': key, 'id': id, if (lang != null) 'lang': lang});
+      _requestJson('GET', '/api/subs/get', query: {'key': key, 'id': id, 'lang': ?lang});
 
   Future<Map<String, Object?>> subsSearch(String key, String langs) =>
       _requestJson('GET', '/api/subs/search', query: {'key': key, 'langs': langs});
