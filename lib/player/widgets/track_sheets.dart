@@ -272,7 +272,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                       ? () {}
                       : () {
                           Navigator.pop(context);
-                          if (s.id.startsWith('local:')) {
+                          if (s.id.startsWith('device:')) {
                             c.selectLocalSubtitle(s);
                           } else {
                             c.rememberServerSubtitle(s);
@@ -283,6 +283,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
             const Divider(height: 12),
             _SubtitleTuning(player: player),
             _TranslateRow(c: c),
+            _SyncRow(c: c),
             _SubtitleExtras(c: c, tracks: embedded),
           ],
         );
@@ -701,10 +702,12 @@ class _TranslateRow extends StatelessWidget {
         } else if (st != null) {
           final pct = st.total > 0 ? (st.done * 100 / st.total).floor() : 0;
           subtitle = st.running
-              ? 'Đang dịch ${st.source.label} — $pct% (${st.done}/${st.total} câu), ưu tiên đoạn đang xem'
+              ? 'Dịch nền ${st.source.label} — $pct% (${st.done}/${st.total} câu), ưu tiên đoạn đang xem; tắt phim vẫn dịch tiếp'
               : st.error.isNotEmpty
                   ? 'Dịch được $pct%, tạm dừng: ${st.error}'
-                  : 'Đã dịch ${st.done}/${st.total} câu';
+                  : st.saved
+                      ? 'Đã dịch ${st.done}/${st.total} câu — đã lưu vào danh sách phụ đề'
+                      : 'Đã dịch ${st.done}/${st.total} câu';
           trailing = st.running
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
               : st.error.isNotEmpty
@@ -720,6 +723,55 @@ class _TranslateRow extends StatelessWidget {
           dense: true,
           leading: const Icon(IconsaxPlusLinear.translate),
           title: Text('Dịch phụ đề sang $lang (AI)'),
+          subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+          trailing: trailing,
+        );
+      },
+    );
+  }
+}
+
+/// "Tự khớp thời gian": the server works out how far the subtitle on screen is off (subtitle shipped with the
+/// release, else the film's audio) and the player shifts / stretches it (mpv sub-delay + sub-speed).
+class _SyncRow extends StatelessWidget {
+  const _SyncRow({required this.c});
+  final PlaybackController c;
+
+  static String _offset(Duration d) {
+    final ms = d.inMilliseconds;
+    return '${ms >= 0 ? '+' : '−'}${(ms.abs() / 1000).toStringAsFixed(1)} s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.sync, c.serverSubtitleId]),
+      builder: (context, _) {
+        final src = c.syncableSubtitle;
+        final st = c.sync.value;
+        if (src == null && st == null) return const SizedBox.shrink();
+        String subtitle;
+        Widget? trailing;
+        if (st == null) {
+          subtitle = 'Phụ đề nhanh / chậm so với lời thoại? Máy chủ so với phụ đề đi kèm bản phim hoặc nghe âm thanh để chỉnh';
+          trailing = FilledButton.tonal(onPressed: c.startSync, child: const Text('Khớp'));
+        } else if (st.state == 'running') {
+          subtitle = st.step.isNotEmpty ? st.step : 'Đang khớp…';
+          trailing = const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
+        } else if (st.state == 'error') {
+          subtitle = 'Lỗi: ${st.error}';
+          trailing = TextButton(onPressed: c.startSync, child: const Text('Thử lại'));
+        } else {
+          final fps = (st.scale - 1).abs() > 1e-6 ? ' · tốc độ ×${st.scale.toStringAsFixed(4)}' : '';
+          final how = st.method == 'audio' ? 'theo âm thanh phim' : st.note;
+          subtitle = 'Đã chỉnh ${_offset(st.offset)}$fps ($how)${st.confident ? '' : ' — chưa chắc chắn'}';
+          // reference result looks off: check against the audio instead
+          trailing = TextButton(onPressed: () => c.startSync(audio: true), child: const Text('Theo âm thanh'));
+        }
+        return ListTile(
+          dense: true,
+          leading: const Icon(IconsaxPlusLinear.timer_1),
+          title: const Text('Tự khớp thời gian phụ đề'),
           subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: trailing,
         );

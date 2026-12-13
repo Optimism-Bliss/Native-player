@@ -138,4 +138,28 @@ void main() {
     expect(e.error, 'chưa cấu hình');
     expect(() => SubtitleTranslation.parse({'key': 'bad key!'}), throwsFormatException);
   });
+
+  test('parses subtitle sync results', () {
+    final d = SubtitleSync.parse({
+      'key': 'x:$key',
+      'id': 'addon:1',
+      'req': 2,
+      'state': 'done',
+      'method': 'audio',
+      'scale': 25 / 23.976,
+      'offset_ms': -3460,
+      'confident': true,
+    });
+    expect(d.state, 'done');
+    expect(d.offset, const Duration(milliseconds: -3460));
+    expect(d.scale, closeTo(1.0427, 1e-4));
+    expect(d.confident, isTrue);
+    final bad = SubtitleSync.parse({'key': 'x:$key', 'state': 'weird', 'scale': 50, 'offset_ms': double.nan});
+    expect(bad.state, 'error');
+    expect(bad.scale, 1.0);
+    expect(bad.offset, Duration.zero);
+    final tr = SubtitleTranslation.parse({'key': 'x:$key', 'total': 3, 'done': 3, 'saved': 'up:12'});
+    expect(tr.saved, 'up:12');
+    expect(SubtitleTranslation.parse({'key': 'x:$key', 'saved': 'x'}).saved, isNull);
+  });
 }
