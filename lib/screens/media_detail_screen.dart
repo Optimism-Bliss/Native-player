@@ -10,6 +10,9 @@ import '../bridge.dart';
 import '../player/direct_api_page_link.dart';
 import '../player/player_screen.dart';
 import '../player/version_scorer.dart';
+import '../tv/protocol.dart';
+import '../tv/remote_screen.dart';
+import '../tv/sender.dart';
 
 /// Màn hình chi tiết phim / series thuần Flutter:
 /// - Nạp `/api/group`, gọi `/api/prewarm` trước cho bản tốt nhất / tập đang xem.
@@ -39,6 +42,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
   QualityProfile _qprof = QualityProfile.auto;
   int _selectedFileIndex = 0;
   int? _selectedSeason;
+  PairedTv? _pairedTv;
 
   @override
   void initState() {
@@ -48,6 +52,7 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
 
   Future<void> _init() async {
     _qprof = await QualityProfileStore.load();
+    _pairedTv = await PairedTv.load();
     await _load();
   }
 
@@ -139,6 +144,36 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
         ? Duration(milliseconds: (prog.pos * 1000).round())
         : Duration.zero;
 
+    final tv = _pairedTv;
+    if (tv != null) {
+      final pick = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Chọn thiết bị phát'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(IconsaxPlusLinear.mobile),
+                title: const Text('Phát trên thiết bị này'),
+                onTap: () => Navigator.pop(ctx, 'local'),
+              ),
+              ListTile(
+                leading: const Icon(IconsaxPlusLinear.monitor),
+                title: Text('Phát trên TV (${tv.name})'),
+                onTap: () => Navigator.pop(ctx, 'tv'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (pick == null || !mounted) return;
+      if (pick == 'tv') {
+        await _castToTv(tv, d, queueFiles, index, resumePos);
+        return;
+      }
+    }
+
     final request = PlayRequest(
       queue: [for (final f in queueFiles) _toQueueItem(d, f)],
       index: index,
@@ -158,6 +193,80 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
       ),
     );
     if (mounted) _load();
+  }
+
+  Future<void> _castToTv(
+    PairedTv tv,
+    MediaGroupDetail d,
+    List<MediaFile> queueFiles,
+    int index,
+    Duration resumePos,
+  ) async {
+    final queue = [for (final f in queueFiles) _toQueueItem(d, f)];
+    final rawPlay = {
+      'type': 'play',
+      'v': bridgeVersion,
+      'index': index,
+      'start': resumePos.inMilliseconds / 1000.0,
+      'queue': [
+        for (final item in queue)
+          {
+            'key': item.key,
+            'url': item.url.toString(),
+            'title': item.title,
+            'subtitle': item.subtitle == null
+                ? null
+                : {
+                    'url': item.subtitle!.url.toString(),
+                    'label': item.subtitle!.label,
+                    'lang': item.subtitle!.language,
+                  },
+          },
+      ],
+    };
+    final tvClient = TvClient(tv);
+    final directBridge = DirectApiPageLink(widget.api);
+    final session = TvSession(
+      client: tvClient,
+      toPage: (event) async {
+        final answer = await directBridge.resolveRawEvent(event);
+        if (answer != null) {
+          await tvClient.page(answer);
+        }
+      },
+    );
+    try {
+      await tvClient.play(widget.api.server, rawPlay);
+    } on TvError catch (e) {
+      await directBridge.dispose();
+      tvClient.close();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted) {
+      await directBridge.dispose();
+      tvClient.close();
+      return;
+    }
+    unawaited(session.start());
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TvRemoteScreen(session: session, tvName: tv.name),
+      ),
+    );
+    session.stop();
+    await directBridge.dispose();
+    tvClient.close();
+    if (mounted) _load();
+  }
+
+  Future<void> _toggleMyList(MediaGroupDetail d) async {
+    try {
+      await widget.api.setMyList(d.key, on: !d.inList);
+      if (mounted) await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   Future<void> _toggleWatched(MediaGroupDetail d, MediaFile f) async {
@@ -278,6 +387,12 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
                                 const SizedBox(height: 6),
                                 Text(d.genres.join(' · '), style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                               ],
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: () => _toggleMyList(d),
+                                icon: Icon(d.inList ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.add, size: 16),
+                                label: Text(d.inList ? 'Trong danh sách' : 'Thêm danh sách'),
+                              ),
                             ],
                           ),
                         ),

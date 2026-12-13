@@ -431,6 +431,166 @@ class TorboxApiClient {
     );
   }
 
+  // ---- Pha 3: Discover, Addon Play, MyList, Follows, History, Profiles ----
+
+  Future<DiscoverPage> fetchDiscover({
+    String section = 'trending',
+    String kind = 'movie',
+    String q = '',
+    String sort = 'popular',
+    int page = 1,
+  }) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/discover',
+      query: {
+        'section': q.trim().isNotEmpty ? 'search' : section,
+        'kind': kind,
+        'sort': sort,
+        'page': '$page',
+        if (q.trim().isNotEmpty) 'q': q.trim(),
+      },
+    );
+    return DiscoverPage.fromMap(data);
+  }
+
+  Future<DiscoverDetail> fetchDiscoverItem(String kind, int id) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/discover/item',
+      query: {'kind': kind, 'id': '$id'},
+    );
+    return DiscoverDetail.fromMap(data);
+  }
+
+  Future<PlayOptionsResult> fetchPlayOptions({
+    required String kind,
+    required int id,
+    int? season,
+    int? episode,
+    int? screen,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/play/options',
+      body: {
+        'kind': kind,
+        'id': id,
+        if (season != null) 'season': season,
+        if (episode != null) 'episode': episode,
+        if (screen != null && screen > 0) 'screen': screen,
+      },
+    );
+    return PlayOptionsResult.fromMap(data);
+  }
+
+  Future<({String key, String url})> selectSource({
+    required String token,
+    String action = 'play',
+    bool confirm = false,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/sources/select',
+      body: {'token': token, 'action': action, if (confirm) 'confirm': true},
+    );
+    final url = data['url'] as String?;
+    final key = (data['key'] as String?) ?? 'x:${DateTime.now().millisecondsSinceEpoch}';
+    if (url == null || url.isEmpty) {
+      throw TorboxApiException(502, (data['message'] as String?) ?? 'Nguồn không trả link phát');
+    }
+    return (key: key, url: url);
+  }
+
+  Future<bool> setMyList(String groupKey, {required bool on}) async {
+    final data = await _requestJson('POST', '/api/mylist', body: {'group': groupKey, 'on': on});
+    return data['on'] == true;
+  }
+
+  Future<List<DiscoverItem>> listFollows() async {
+    final data = await _requestJson('GET', '/api/follows');
+    final out = <DiscoverItem>[];
+    if (data['items'] is List) {
+      for (final raw in (data['items'] as List)) {
+        if (raw is Map) {
+          final parsed = DiscoverItem.fromMap(raw.map((k, v) => MapEntry(k.toString(), v)));
+          if (parsed != null) out.add(parsed);
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> setFollow({required String kind, required int id, required String status}) async {
+    await _requestJson(
+      'POST',
+      '/api/follows',
+      body: {'kind': kind, 'id': id, 'status': status},
+    );
+  }
+
+  Future<({List<WatchHistoryEntry> items, bool hasMore})> fetchWatchHistory({
+    int page = 0,
+    String q = '',
+  }) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/watch/history',
+      query: {'page': '$page', if (q.trim().isNotEmpty) 'q': q.trim()},
+    );
+    final items = <WatchHistoryEntry>[];
+    if (data['items'] is List) {
+      for (final raw in (data['items'] as List)) {
+        if (raw is Map) {
+          items.add(WatchHistoryEntry.fromMap(raw.map((k, v) => MapEntry(k.toString(), v))));
+        }
+      }
+    }
+    return (items: items, hasMore: data['has_more'] == true);
+  }
+
+  Future<void> deleteWatchHistory({String? show, bool all = false, bool resetState = false}) async {
+    await _requestJson(
+      'POST',
+      '/api/watch/history/delete',
+      body: {
+        if (show != null) 'show': show,
+        if (all) 'all': true,
+        if (resetState) 'reset_state': true,
+      },
+    );
+  }
+
+  Future<void> saveProfile({
+    int? pid,
+    required String name,
+    String? pin,
+    bool hideJav = false,
+  }) async {
+    await _requestJson(
+      'POST',
+      '/api/profiles/save',
+      body: {
+        if (pid != null) 'pid': pid,
+        'name': name.trim(),
+        if (pin != null) 'pin': pin,
+        'hide_jav': hideJav,
+      },
+    );
+  }
+
+  Future<void> deleteProfile(int pid) async {
+    await _requestJson('POST', '/api/profiles/delete', body: {'pid': pid});
+  }
+
+  Future<void> changePassword({required String oldPassword, required String newPassword}) async {
+    await _requestJson(
+      'POST',
+      '/api/me/password',
+      body: {'old': oldPassword, 'new': newPassword},
+    );
+  }
+
   // ---- Phụ đề & Tiến độ (DirectApiPageLink) ----
 
   Future<Map<String, Object?>> subsList(String key) =>

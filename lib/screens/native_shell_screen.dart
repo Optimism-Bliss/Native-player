@@ -1,18 +1,26 @@
+import 'dart:async';
+
 import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/torbox_api.dart';
 import '../auth/auth_store.dart';
+import '../player/direct_api_page_link.dart';
 import '../settings.dart';
+import '../tv/protocol.dart';
+import '../tv/remote_screen.dart';
+import '../tv/sender.dart';
 import 'browser_screen.dart';
 import 'connect_screen.dart';
+import 'history_screen.dart';
 import 'login_screen.dart';
+import 'qr_scan_screen.dart';
+import 'tabs/discover_tab.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/library_tab.dart';
 
-/// Màn hình chính Native App (Pha 2):
-/// 3 tab: Trang chủ (`HomeTab`), Thư viện (`LibraryTab`), Tài khoản & Thiết bị.
-/// Phát phim đi thẳng qua `PlayerScreen` + `DirectApiPageLink`, không qua WebView.
+/// Màn hình chính Native App (Pha 3):
+/// 4 tab: Trang chủ, Thư viện, Khám phá, Tài khoản (hồ sơ, lịch sử, TV LAN, thiết bị).
 class NativeShellScreen extends StatefulWidget {
   const NativeShellScreen({super.key, required this.server, required this.initialSession});
   final Uri server;
@@ -26,6 +34,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
   late final TorboxApiClient _api = TorboxApiClient(widget.server, session: widget.initialSession);
   int _tab = 0;
   BootstrapData? _data;
+  PairedTv? _tv;
   String? _error;
   bool _loading = true;
 
@@ -50,10 +59,11 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
       _error = null;
     });
     try {
-      final data = await _api.bootstrap();
+      final results = await Future.wait([_api.bootstrap(), PairedTv.load()]);
       if (!mounted) return;
       setState(() {
-        _data = data;
+        _data = results[0] as BootstrapData;
+        _tv = results[1] as PairedTv?;
         _loading = false;
       });
     } on TorboxApiException catch (e) {
@@ -89,6 +99,149 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
     } on TorboxApiException catch (e) {
       if (mounted) _snack(e.message);
     }
+  }
+
+  Future<void> _createProfileDialog() async {
+    final nameCtl = TextEditingController();
+    final pinCtl = TextEditingController();
+    var hideJav = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Tạo hồ sơ mới'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtl,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Tên hồ sơ', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pinCtl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(labelText: 'Mã PIN 6 số (tuỳ chọn)', border: OutlineInputBorder()),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ẩn nội dung người lớn / JAV'),
+                value: hideJav,
+                onChanged: (v) => setS(() => hideJav = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _api.saveProfile(
+        name: nameCtl.text,
+        pin: pinCtl.text.trim().isEmpty ? null : pinCtl.text.trim(),
+        hideJav: hideJav,
+      );
+      if (mounted) await _refresh();
+    } catch (e) {
+      if (mounted) _snack('$e');
+    }
+  }
+
+  Future<void> _deleteProfile(ProfileInfo p) async {
+    try {
+      await _api.deleteProfile(p.pid);
+      if (mounted) await _refresh();
+    } catch (e) {
+      if (mounted) _snack('$e');
+    }
+  }
+
+  Future<void> _changePasswordDialog() async {
+    final oldCtl = TextEditingController();
+    final newCtl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Đổi mật khẩu'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: oldCtl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Mật khẩu hiện tại', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: newCtl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Mật khẩu mới', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Đổi')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _api.changePassword(oldPassword: oldCtl.text, newPassword: newCtl.text);
+      if (mounted) _snack('Đã cập nhật mật khẩu.');
+    } catch (e) {
+      if (mounted) _snack('$e');
+    }
+  }
+
+  Future<void> _pairTv() async {
+    final raw = await QrScanScreen.scan(context, title: 'Quét QR trên TV');
+    if (raw == null || !mounted) return;
+    final link = PairLink.parse(raw);
+    if (link == null) {
+      _snack('Mã QR không phải mã ghép đôi TV.');
+      return;
+    }
+    try {
+      final tv = await TvClient.pair(link);
+      await PairedTv.save(tv);
+      if (!mounted) return;
+      setState(() => _tv = tv);
+      _snack('Đã ghép với ${tv.name}.');
+    } on TvError catch (e) {
+      if (mounted) _snack(e.message);
+    }
+  }
+
+  Future<void> _openTvRemote(PairedTv tv) async {
+    final tvClient = TvClient(tv);
+    final bridge = DirectApiPageLink(_api);
+    final session = TvSession(
+      client: tvClient,
+      toPage: (event) async {
+        final res = await bridge.resolveRawEvent(event);
+        if (res != null) await tvClient.page(res);
+      },
+    );
+    unawaited(session.start());
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => TvRemoteScreen(session: session, tvName: tv.name)),
+    );
+    session.stop();
+    await bridge.dispose();
+    tvClient.close();
+  }
+
+  Future<void> _unpairTv() async {
+    await PairedTv.save(null);
+    if (mounted) setState(() => _tv = null);
   }
 
   Future<String?> _askPin(String name) {
@@ -200,16 +353,18 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 720;
-    final titles = ['Trang chủ', 'Thư viện', 'Tài khoản'];
+    final titles = ['Trang chủ', 'Thư viện', 'Khám phá', 'Tài khoản'];
     final body = switch (_tab) {
       0 => HomeTab(api: _api, onUnauthorized: _onUnauthorized),
       1 => LibraryTab(api: _api, onUnauthorized: _onUnauthorized),
+      2 => DiscoverTab(api: _api, onUnauthorized: _onUnauthorized),
       _ => _buildAccountTab(context),
     };
 
     const destinations = [
       NavigationDestination(icon: Icon(IconsaxPlusLinear.home_2), label: 'Trang chủ'),
       NavigationDestination(icon: Icon(IconsaxPlusLinear.video_play), label: 'Thư viện'),
+      NavigationDestination(icon: Icon(IconsaxPlusLinear.search_normal_1), label: 'Khám phá'),
       NavigationDestination(icon: Icon(IconsaxPlusLinear.monitor_mobbile), label: 'Tài khoản'),
     ];
 
@@ -217,7 +372,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
       appBar: AppBar(
         title: Text('${titles[_tab]} · ${ServerStore.label(widget.server)}'),
         actions: [
-          if (_tab == 2)
+          if (_tab == 3)
             IconButton(
               tooltip: 'Làm mới',
               onPressed: _loading ? null : _refresh,
@@ -237,6 +392,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                   destinations: const [
                     NavigationRailDestination(icon: Icon(IconsaxPlusLinear.home_2), label: Text('Trang chủ')),
                     NavigationRailDestination(icon: Icon(IconsaxPlusLinear.video_play), label: Text('Thư viện')),
+                    NavigationRailDestination(icon: Icon(IconsaxPlusLinear.search_normal_1), label: Text('Khám phá')),
                     NavigationRailDestination(icon: Icon(IconsaxPlusLinear.monitor_mobbile), label: Text('Tài khoản')),
                   ],
                 ),
@@ -259,6 +415,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final data = _data;
+    final tv = _tv;
 
     if (_loading && data == null) {
       return const Center(child: CircularProgressIndicator());
@@ -297,7 +454,7 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Đã xác thực thiết bị (${data.username}${data.admin ? ' · Admin' : ''})',
+                          '${data.username}${data.admin ? ' · Admin' : ''}',
                           style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -318,16 +475,29 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
                     spacing: 10,
                     runSpacing: 8,
                     children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => WatchHistoryScreen(api: _api)),
+                        ),
+                        icon: const Icon(IconsaxPlusLinear.document_text),
+                        label: const Text('Lịch sử xem'),
+                      ),
                       OutlinedButton.icon(
                         onPressed: _approveDeviceDialog,
                         icon: const Icon(IconsaxPlusLinear.monitor),
                         label: const Text('Duyệt mã TV'),
                       ),
-                      if (!data.appOnly)
+                      if (!data.admin)
+                        OutlinedButton.icon(
+                          onPressed: _changePasswordDialog,
+                          icon: const Icon(IconsaxPlusLinear.lock_1),
+                          label: const Text('Đổi mật khẩu'),
+                        ),
+                      if (!data.appOnly && data.admin)
                         TextButton.icon(
                           onPressed: _openTempWeb,
                           icon: const Icon(IconsaxPlusLinear.global),
-                          label: const Text('Mở Web UI (tính năng Pha 3 / Admin)'),
+                          label: const Text('Trang Quản trị (Web)'),
                         ),
                     ],
                   ),
@@ -335,23 +505,60 @@ class _NativeShellScreenState extends State<NativeShellScreen> {
               ),
             ),
           ),
-          if (data.profiles.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Hồ sơ', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final p in data.profiles)
-                  ChoiceChip(
-                    label: Text('${p.name}${p.hasPin ? ' · PIN' : ''}'),
-                    selected: p.current,
-                    onSelected: (_) => _selectProfile(p),
-                  ),
-              ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: Text('Hồ sơ', style: theme.textTheme.titleSmall)),
+              if (data.profiles.length < 4)
+                TextButton.icon(
+                  onPressed: _createProfileDialog,
+                  icon: const Icon(IconsaxPlusLinear.add, size: 16),
+                  label: const Text('Tạo hồ sơ'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final p in data.profiles)
+                InputChip(
+                  label: Text('${p.name}${p.hasPin ? ' · PIN' : ''}'),
+                  selected: p.current,
+                  onSelected: (_) => _selectProfile(p),
+                  onDeleted: p.pid > 0 ? () => _deleteProfile(p) : null,
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Text('TV trong mạng LAN', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(IconsaxPlusLinear.monitor),
+              title: Text(tv != null ? tv.name : 'Chưa ghép đôi TV'),
+              subtitle: Text(tv != null ? '${tv.host}:${tv.port}' : 'Quét QR trên TV để phát và điều khiển trực tiếp'),
+              trailing: Wrap(
+                spacing: 4,
+                children: [
+                  if (tv != null) ...[
+                    TextButton(onPressed: () => _openTvRemote(tv), child: const Text('Điều khiển')),
+                    IconButton(
+                      tooltip: 'Bỏ ghép',
+                      icon: const Icon(IconsaxPlusLinear.close_circle),
+                      onPressed: _unpairTv,
+                    ),
+                  ] else if (QrScanScreen.available)
+                    TextButton.icon(
+                      onPressed: _pairTv,
+                      icon: const Icon(IconsaxPlusLinear.scan_barcode, size: 16),
+                      label: const Text('Quét QR TV'),
+                    ),
+                ],
+              ),
             ),
-          ],
+          ),
           const SizedBox(height: 20),
           Row(
             children: [

@@ -100,4 +100,51 @@ void main() {
     expect(d.progress['11111111222222223333333344444444']?.pos, 120.0);
     expect(d.watchedKeys.contains('11111111222222223333333344444444'), isTrue);
   });
+
+  test('DiscoverPage, PlayOptionsResult, and WatchHistoryEntry parse safely', () {
+    final dp = DiscoverPage.fromMap({
+      'page': 1,
+      'total_pages': 5,
+      'items': [
+        {
+          'id': 693134,
+          'kind': 'movie',
+          'title': 'Dune: Part Two',
+          'year': 2024,
+          'rating': 8.3,
+          'in_library': 2,
+          'follow': {'status': 'watch_later'},
+        },
+      ],
+    });
+    expect(dp.hasMore, isTrue);
+    expect(dp.items.single.libraryGroupKey, 'tmdb|movie|693134');
+    expect(dp.items.single.followStatus, 'watch_later');
+
+    final po = PlayOptionsResult.fromMap({
+      'streams': [
+        {
+          'token': 'tok1',
+          'filename': 'Movie.2160p.DV.mkv',
+          'resolution': '2160p',
+          'size': 2147483648,
+          'provider': 'AIO',
+          'cache': 'cached',
+        },
+      ],
+    });
+    expect(po.streams.single.cached, isTrue);
+    expect(po.streams.single.token, 'tok1');
+
+    final wh = WatchHistoryEntry.fromMap({
+      'show': 'tmdb|movie|693134',
+      'mid': 'tmdb|movie|693134',
+      'kind': 'movie',
+      'title': 'Dune: Part Two',
+      'pos': 600.0,
+      'dur': 1200.0,
+      'completed': false,
+    });
+    expect(wh.fraction, 0.5);
+  });
 }
