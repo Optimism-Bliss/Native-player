@@ -1,0 +1,392 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../auth/auth_store.dart';
+
+class TorboxApiException implements Exception {
+  TorboxApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  bool get isUnauthorized => statusCode == 401 || statusCode == 404;
+
+  @override
+  String toString() => message;
+}
+
+class DeviceLoginChallenge {
+  const DeviceLoginChallenge({
+    required this.deviceCode,
+    required this.userCode,
+    required this.expiresIn,
+  });
+
+  final String deviceCode;
+  final String userCode;
+  final int expiresIn;
+}
+
+class ProfileInfo {
+  const ProfileInfo({
+    required this.pid,
+    required this.name,
+    required this.hasPin,
+    required this.hideJav,
+    required this.color,
+    required this.current,
+  });
+
+  final int pid;
+  final String name;
+  final bool hasPin;
+  final bool hideJav;
+  final int color;
+  final bool current;
+
+  static ProfileInfo fromMap(Map<String, Object?> m) => ProfileInfo(
+    pid: (m['pid'] as num?)?.toInt() ?? 0,
+    name: (m['name'] as String?) ?? 'Chính',
+    hasPin: m['pin'] == true,
+    hideJav: m['hide_jav'] == true,
+    color: (m['color'] as num?)?.toInt() ?? 0,
+    current: m['current'] == true,
+  );
+}
+
+class AppDeviceInfo {
+  const AppDeviceInfo({
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.appVersion,
+    required this.ip,
+    required this.createdAt,
+    required this.lastSeen,
+    required this.current,
+    required this.active,
+  });
+
+  final String deviceId;
+  final String deviceName;
+  final String platform;
+  final String? appVersion;
+  final String? ip;
+  final int createdAt;
+  final int lastSeen;
+  final bool current;
+  final bool active;
+
+  static AppDeviceInfo fromMap(Map<String, Object?> m) => AppDeviceInfo(
+    deviceId: (m['device_id'] as String?) ?? '',
+    deviceName: (m['device_name'] as String?) ?? 'Thiết bị',
+    platform: (m['platform'] as String?) ?? 'app',
+    appVersion: m['app_version'] as String?,
+    ip: m['ip'] as String?,
+    createdAt: (m['created_at'] as num?)?.toInt() ?? 0,
+    lastSeen: (m['last_seen'] as num?)?.toInt() ?? 0,
+    current: m['current'] == true,
+    active: m['active'] == true,
+  );
+}
+
+class BootstrapData {
+  const BootstrapData({
+    required this.username,
+    required this.admin,
+    required this.deviceId,
+    required this.profileNeeded,
+    required this.profiles,
+    required this.devices,
+    required this.serverVersion,
+    required this.accessMode,
+    required this.appOnly,
+    required this.playLinkAuth,
+    required this.catalogEnabled,
+  });
+
+  final String username;
+  final bool admin;
+  final String? deviceId;
+  final bool profileNeeded;
+  final List<ProfileInfo> profiles;
+  final List<AppDeviceInfo> devices;
+  final String serverVersion;
+  final String accessMode;
+  final bool appOnly;
+  final bool playLinkAuth;
+  final bool catalogEnabled;
+}
+
+/// Client HTTP JSON nói chuyện trực tiếp với server TorBox STRM bằng Bearer token
+/// của thiết bị (không phụ thuộc WebView / cookie trình duyệt).
+class TorboxApiClient {
+  TorboxApiClient(this.server, {AuthSession? session}) : _session = session;
+
+  final Uri server;
+  AuthSession? _session;
+
+  AuthSession? get session => _session;
+
+  Uri _endpoint(String path, [Map<String, String>? query]) {
+    final clean = path.startsWith('/') ? path.substring(1) : path;
+    final u = server.resolve(clean);
+    if (query == null || query.isEmpty) return u;
+    return u.replace(queryParameters: query);
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    bool authenticated = true,
+  }) async {
+    final s = authenticated ? (_session ?? await AuthStore.loadFor(server)) : null;
+    _session ??= s;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final req = await client.openUrl(method, _endpoint(path, query)).timeout(const Duration(seconds: 15));
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (s != null) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${s.token}');
+        if (s.profileToken != null && s.profileToken!.isNotEmpty) {
+          req.headers.set('x-profile-token', s.profileToken!);
+        }
+      }
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      final res = await req.close().timeout(const Duration(seconds: 25));
+      final raw = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 25));
+
+      Map<String, Object?>? parsed;
+      if (raw.trim().isNotEmpty) {
+        try {
+          final dec = jsonDecode(raw);
+          if (dec is Map) {
+            parsed = dec.map((k, v) => MapEntry(k.toString(), v));
+          }
+        } catch (_) {}
+      }
+
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        final msg = (parsed?['error'] as String?) ??
+            (res.statusCode == 404
+                ? 'Không xác thực được hoặc máy chủ từ chối (HTTP 404).'
+                : raw.trim().isNotEmpty
+                ? raw.trim()
+                : 'Lỗi máy chủ (HTTP ${res.statusCode})');
+        throw TorboxApiException(res.statusCode, msg);
+      }
+      return parsed ?? const {};
+    } on TorboxApiException {
+      rethrow;
+    } on HandshakeException {
+      throw TorboxApiException(0, 'Chứng chỉ HTTPS của máy chủ không hợp lệ.');
+    } on SocketException catch (e) {
+      throw TorboxApiException(0, 'Không kết nối được tới máy chủ: ${e.message}');
+    } on TimeoutException {
+      throw TorboxApiException(0, 'Máy chủ phản hồi quá chậm.');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Đăng ký thiết bị mới bằng tài khoản + mật khẩu -> lưu Bearer token vào [AuthStore].
+  Future<AuthSession> enroll({
+    required String user,
+    required String password,
+    String? deviceName,
+    String? platform,
+  }) async {
+    final ver = await AuthStore.appVersion();
+    final data = await _requestJson(
+      'POST',
+      '/api/app/enroll',
+      authenticated: false,
+      body: {
+        'user': user.trim(),
+        'password': password,
+        'device_name': deviceName ?? AuthStore.defaultDeviceName(),
+        'platform': platform ?? AuthStore.defaultPlatform(),
+        'app_version': ver,
+      },
+    );
+    final session = _parseSessionFromAuthPayload(data, fallbackUser: user.trim());
+    _session = session;
+    await AuthStore.save(session);
+    return session;
+  }
+
+  /// Bắt đầu phiên đăng nhập QR / mã 8 ký tự cho TV hoặc máy không tiện gõ.
+  Future<DeviceLoginChallenge> startDeviceLogin() async {
+    final data = await _requestJson('POST', '/api/app/device/start', authenticated: false);
+    return DeviceLoginChallenge(
+      deviceCode: (data['device_code'] as String?) ?? '',
+      userCode: (data['user_code'] as String?) ?? '',
+      expiresIn: (data['expires_in'] as num?)?.toInt() ?? 600,
+    );
+  }
+
+  /// Kiểm tra trạng thái mã thiết bị: trả về [AuthSession] khi được duyệt, `null` khi chờ/hết hạn.
+  /// Ném [TorboxApiException] nếu mã hết hạn hẳn (`state == 'expired'`).
+  Future<AuthSession?> pollDeviceLogin(String deviceCode, {String? deviceName, String? platform}) async {
+    final ver = await AuthStore.appVersion();
+    final data = await _requestJson(
+      'POST',
+      '/api/app/device/poll',
+      authenticated: false,
+      body: {
+        'device_code': deviceCode,
+        'device_name': deviceName ?? AuthStore.defaultDeviceName(),
+        'platform': platform ?? AuthStore.defaultPlatform(),
+        'app_version': ver,
+      },
+    );
+    final state = data['state'] as String?;
+    if (state == 'expired') {
+      throw TorboxApiException(410, 'Mã đăng nhập đã hết hạn.');
+    }
+    if (state != 'approved') return null;
+    final session = _parseSessionFromAuthPayload(data);
+    _session = session;
+    await AuthStore.save(session);
+    return session;
+  }
+
+  Future<void> approveDeviceCode(String code) async {
+    await _requestJson('POST', '/api/app/device/approve', body: {'code': code});
+  }
+
+  Future<BootstrapData> bootstrap() async {
+    final data = await _requestJson('GET', '/api/app/bootstrap');
+    final meRaw = data['me'];
+    final me = meRaw is Map ? meRaw.map((k, v) => MapEntry(k.toString(), v)) : const <String, Object?>{};
+    final srvRaw = data['server'];
+    final srv = srvRaw is Map ? srvRaw.map((k, v) => MapEntry(k.toString(), v)) : const <String, Object?>{};
+
+    final profiles = <ProfileInfo>[];
+    if (data['profiles'] is List) {
+      for (final item in (data['profiles'] as List)) {
+        if (item is Map) {
+          profiles.add(ProfileInfo.fromMap(item.map((k, v) => MapEntry(k.toString(), v))));
+        }
+      }
+    }
+
+    final devices = <AppDeviceInfo>[];
+    if (data['devices'] is List) {
+      for (final item in (data['devices'] as List)) {
+        if (item is Map) {
+          devices.add(AppDeviceInfo.fromMap(item.map((k, v) => MapEntry(k.toString(), v))));
+        }
+      }
+    }
+
+    return BootstrapData(
+      username: (me['name'] as String?) ?? (_session?.username ?? ''),
+      admin: me['admin'] == true,
+      deviceId: data['device_id'] as String?,
+      profileNeeded: data['profile_needed'] == true,
+      profiles: profiles,
+      devices: devices,
+      serverVersion: (srv['version'] as String?) ?? '',
+      accessMode: (srv['access_mode'] as String?) ?? 'open',
+      appOnly: srv['app_only'] == true,
+      playLinkAuth: srv['play_link_auth'] == true,
+      catalogEnabled: srv['catalog'] == true,
+    );
+  }
+
+  Future<List<AppDeviceInfo>> listDevices() async {
+    final data = await _requestJson('GET', '/api/app/devices');
+    final out = <AppDeviceInfo>[];
+    if (data['devices'] is List) {
+      for (final item in (data['devices'] as List)) {
+        if (item is Map) {
+          out.add(AppDeviceInfo.fromMap(item.map((k, v) => MapEntry(k.toString(), v))));
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<int> revokeDevice({String? deviceId, bool others = false}) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/app/devices/revoke',
+      body: {
+        if (deviceId != null) 'device_id': deviceId,
+        if (others) 'others': true,
+      },
+    );
+    return (data['revoked'] as num?)?.toInt() ?? (data['ok'] == true ? 1 : 0);
+  }
+
+  Future<void> selectProfile(int pid, {String pin = ''}) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/profiles/select',
+      body: {'pid': pid, if (pin.isNotEmpty) 'pin': pin},
+    );
+    final tok = data['profile_token'] as String?;
+    final current = _session ?? await AuthStore.loadFor(server);
+    if (current != null && tok != null && tok.isNotEmpty) {
+      final updated = current.copyWith(profileToken: tok, activeProfileId: pid);
+      _session = updated;
+      await AuthStore.save(updated);
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      await _requestJson('POST', '/api/app/logout');
+    } catch (_) {
+      // Thu hồi local kể cả khi server offline hoặc phiên đã bị thu hồi trước đó.
+    } finally {
+      _session = null;
+      await AuthStore.clear();
+    }
+  }
+
+  // ---- Chuẩn bị sẵn cho Pha 2 (DirectApiPageLink) ----
+
+  Future<Map<String, Object?>> subsList(String key) =>
+      _requestJson('GET', '/api/subs', query: {'key': key});
+
+  Future<Map<String, Object?>> subGet(String key, String id, {String? lang}) =>
+      _requestJson('GET', '/api/subs/get', query: {'key': key, 'id': id, if (lang != null) 'lang': lang});
+
+  Future<Map<String, Object?>> subsSearch(String key, String langs) =>
+      _requestJson('GET', '/api/subs/search', query: {'key': key, 'langs': langs});
+
+  Future<void> postProgress(String key, double positionSeconds, double durationSeconds) async {
+    await _requestJson(
+      'POST',
+      '/api/progress',
+      body: {'key': key, 'pos': positionSeconds, 'dur': durationSeconds},
+    );
+  }
+
+  AuthSession _parseSessionFromAuthPayload(Map<String, Object?> data, {String fallbackUser = ''}) {
+    final token = data['token'] as String?;
+    final deviceId = data['device_id'] as String?;
+    if (token == null || token.isEmpty || deviceId == null || deviceId.isEmpty) {
+      throw TorboxApiException(500, 'Phản hồi đăng nhập thiếu token thiết bị.');
+    }
+    final userRaw = data['user'];
+    final userMap = userRaw is Map ? userRaw.map((k, v) => MapEntry(k.toString(), v)) : const <String, Object?>{};
+    return AuthSession(
+      server: server,
+      token: token,
+      deviceId: deviceId,
+      expiresAt: (data['expires_at'] as num?)?.toInt() ?? 0,
+      username: (userMap['name'] as String?) ?? fallbackUser,
+      admin: userMap['admin'] == true,
+      accessMode: (data['access_mode'] as String?) ?? 'open',
+    );
+  }
+}

@@ -8,7 +8,7 @@ import '../settings.dart';
 import '../tv/tv_input.dart';
 import '../util/tv_mode.dart';
 import '../util/links.dart';
-import 'browser_screen.dart';
+import 'login_screen.dart';
 import 'qr_scan_screen.dart';
 
 /// First run (or "change server"): ask for the TorBox STRM address and check
@@ -118,9 +118,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() => _busy = false);
     switch (result) {
       case ProbeResult.ok:
+      case ProbeResult.appOnly:
         await ServerStore.save(server, viaCode: code);
         if (!mounted) return;
-        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => BrowserScreen(server: server)));
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => AppEntryScreen(server: server, appOnlyHint: result == ProbeResult.appOnly),
+          ),
+        );
       case ProbeResult.notTorboxStrm:
         setState(() => _error = 'Máy chủ có phản hồi nhưng không phải TorBox STRM (không có /health).');
       case ProbeResult.certificate:

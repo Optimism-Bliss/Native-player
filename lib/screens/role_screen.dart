@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../tv/tv_home.dart';
 import '../util/tv_mode.dart';
-import 'browser_screen.dart';
 import 'connect_screen.dart';
+import 'login_screen.dart';
 
 /// First start on Android (and "Đổi vai trò thiết bị"): is this the phone
 /// that browses, or the TV that plays? Works with touch and with a D-pad;
@@ -17,7 +17,7 @@ class RoleScreen extends StatelessWidget {
       ? TvHome(server: server)
       : server == null
       ? const ConnectScreen()
-      : BrowserScreen(server: server);
+      : AppEntryScreen(server: server);
 
   Future<void> _pick(BuildContext context, {required bool tv}) async {
     await saveRole(tv: tv);

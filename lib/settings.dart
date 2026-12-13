@@ -67,16 +67,19 @@ class ServerStore {
   }
 }
 
-enum ProbeResult { ok, notTorboxStrm, unreachable, certificate }
+enum ProbeResult { ok, appOnly, notTorboxStrm, unreachable, certificate }
 
-/// Checks that the address answers like a TorBox STRM server (`GET /health` → `ok`).
+/// Checks that the address answers like a TorBox STRM server (`GET /health` → `ok`,
+/// or `404` when `ACCESS_MODE=app` hides public endpoints).
 Future<ProbeResult> probeServer(Uri server) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
     final req = await client.getUrl(server.resolve('health')).timeout(const Duration(seconds: 10));
     final res = await req.close().timeout(const Duration(seconds: 10));
     final body = await res.transform(const SystemEncoding().decoder).join().timeout(const Duration(seconds: 5));
-    return res.statusCode == 200 && body.trim() == 'ok' ? ProbeResult.ok : ProbeResult.notTorboxStrm;
+    if (res.statusCode == 200 && body.trim() == 'ok') return ProbeResult.ok;
+    if (res.statusCode == 404) return ProbeResult.appOnly;
+    return ProbeResult.notTorboxStrm;
   } on HandshakeException {
     return ProbeResult.certificate;
   } on TlsException {
