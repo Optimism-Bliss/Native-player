@@ -346,7 +346,11 @@ class SubtitleTranslation {
     required this.provider,
     required this.error,
     this.srt,
+    this.saved,
   });
+
+  /// Id of the subtitle the server saved once everything was translated (`up:N`).
+  final String? saved;
   final String key;
   final String id;
   final int req;
@@ -377,6 +381,64 @@ class SubtitleTranslation {
       provider: prov is String ? _clip(prov, 80) : '',
       error: err is String ? _clip(err, 300) : '',
       srt: srt is String && srt.isNotEmpty && srt.length <= 16 * 1024 * 1024 ? srt : null,
+      saved: raw['saved'] is String && (raw['saved'] as String).startsWith('up:') ? _clip(raw['saved'] as String, 40) : null,
+    );
+  }
+}
+
+/// `{type:'subSync', v:1, key, id, req, state, step, error, method, note, scale, offset_ms, confident}`:
+/// automatic subtitle timing (`/api/subs/sync`). When done the subtitle needs t' = scale·t + offset.
+class SubtitleSync {
+  const SubtitleSync({
+    required this.key,
+    required this.id,
+    required this.req,
+    required this.state,
+    this.step = '',
+    this.error = '',
+    this.method = '',
+    this.note = '',
+    this.scale = 1,
+    this.offset = Duration.zero,
+    this.confident = false,
+  });
+  final String key;
+  final String id;
+  final int req;
+
+  /// running | done | error
+  final String state;
+  final String step;
+  final String error;
+
+  /// reference (subtitle shipped with the release) | audio
+  final String method;
+  final String note;
+  final double scale;
+  final Duration offset;
+  final bool confident;
+
+  static SubtitleSync parse(Map raw) {
+    final key = raw['key'];
+    if (!isValidKey(key)) throw const FormatException('Khoá file không hợp lệ');
+    String str(String k, int max) => raw[k] is String ? _clip(raw[k] as String, max) : '';
+    final scale = raw['scale'];
+    final off = raw['offset_ms'];
+    final state = str('state', 16);
+    final s = scale is num && scale.isFinite && scale > 0.5 && scale < 2 ? scale.toDouble() : 1.0;
+    final o = off is num && off.isFinite && off.abs() < 600000 ? off.toInt() : 0;
+    return SubtitleSync(
+      key: key as String,
+      id: str('id', 300),
+      req: raw['req'] is num ? (raw['req'] as num).toInt() : 0,
+      state: const {'running', 'done', 'error'}.contains(state) ? state : 'error',
+      step: str('step', 200),
+      error: str('error', 300),
+      method: str('method', 20),
+      note: str('note', 200),
+      scale: s,
+      offset: Duration(milliseconds: o),
+      confident: raw['confident'] == true,
     );
   }
 }

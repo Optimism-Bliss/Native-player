@@ -425,6 +425,7 @@ class PlaybackController {
     if (native is NativePlayer) {
       // Per-file subtitle delay must not leak into the next session.
       await native.setProperty('sub-delay', '0');
+      await native.setProperty('sub-speed', '1');
       await native.setProperty('sub-visibility', 'yes');
       // settings may have changed since the shared player was created
       final mb = PlayerSettings.effectiveBufferMb;
@@ -576,6 +577,8 @@ class PlaybackController {
     serverSubtitles.value = const [];
     serverSubtitleId.value = null;
     stopTranslation();
+    // timing fix belongs to the previous file's subtitle
+    await _resetSyncFor(null);
     chapterCount.value = 0;
     if (search.value.key != item.key) search.value = const SubtitleSearchState();
     _serverTitle = null;
@@ -1076,6 +1079,9 @@ class PlaybackController {
     } else if (message is SubtitleTranslation) {
       if (message.key != current.key) return;
       unawaited(_onTranslation(message));
+    } else if (message is SubtitleSync) {
+      if (message.key != current.key) return;
+      unawaited(_onSync(message));
     }
   }
 
@@ -1187,6 +1193,7 @@ class PlaybackController {
     if (_disposed || generation != _openGeneration) return;
     appLog('subs: "${sub.label}" loaded after $_t');
     stopTranslation();
+    await _resetSyncFor(sub.id);
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
@@ -1253,7 +1260,7 @@ class PlaybackController {
   /// Loads a subtitle file from the device (srt/ass/ssa/vtt).
   Future<void> loadLocalSubtitle(String name, List<int> bytes) async {
     final text = decodeSubtitle(bytes);
-    final id = 'local:$name';
+    final id = 'device:$name';
     _localTexts[id] = text;
     if (!localSubtitles.value.any((s) => s.id == id)) {
       localSubtitles.value = [...localSubtitles.value, ServerSubtitle(id: id, label: name, source: 'Trên máy')];
@@ -1285,6 +1292,7 @@ class PlaybackController {
   Future<void> clearServerSubtitle({required bool off}) async {
     serverSubtitleId.value = null;
     stopTranslation();
+    await _resetSyncFor(null);
     if (off) await page?.send({'type': 'subOff', 'key': current.key});
   }
 
@@ -1305,8 +1313,19 @@ class PlaybackController {
   ServerSubtitle? get translatableSubtitle {
     final id = serverSubtitleId.value;
     if (id == null || id.startsWith(_trPrefix)) return null;
-    return [...localSubtitles.value, ...serverSubtitles.value, ...search.value.results].where((s) => s.id == id).firstOrNull ??
-        ServerSubtitle(id: id, label: _serverTitle ?? 'Phụ đề', source: '');
+    return _subById(id);
+  }
+
+  ServerSubtitle _subById(String id) =>
+      [...localSubtitles.value, ...serverSubtitles.value, ...search.value.results].where((s) => s.id == id).firstOrNull ??
+      ServerSubtitle(id: id, label: _serverTitle ?? 'Phụ đề', source: '');
+
+  /// Subtitle whose timing applies to what is on screen: the server / device one, or the source of an AI translation.
+  ServerSubtitle? get syncableSubtitle {
+    final id = serverSubtitleId.value;
+    if (id == null) return null;
+    if (id.startsWith(_trPrefix)) return _trSource ?? _subById(id.substring(_trPrefix.length));
+    return _subById(id);
   }
 
   /// Translates the subtitle on screen, the part being watched first; the track is reloaded as more lines arrive.
@@ -1317,11 +1336,11 @@ class PlaybackController {
       _say('Chọn một phụ đề (máy chủ / trên máy) để dịch');
       return;
     }
-    if (src.id.startsWith('local:') && _localTexts[src.id] == null) return;
+    if (src.id.startsWith('device:') && _localTexts[src.id] == null) return;
     _trTimer?.cancel();
     _trSource = src;
     translation.value = SubtitleTranslationState(source: src, running: true);
-    _say('Đang dịch phụ đề…');
+    _say('Đang dịch nền — phụ đề gốc vẫn hiện, câu nào dịch xong sẽ thay dần');
     await _sendTranslation(first: true);
   }
 
@@ -1333,11 +1352,18 @@ class PlaybackController {
     translation.value = null;
   }
 
-  Future<void> _sendTranslation({bool first = false}) async {
+  /// Manual retry: the server drops the providers' cool-down and wakes the background translation.
+  Future<void> retryTranslation() async {
+    if (_trSource == null) return startTranslation();
+    _trTimer?.cancel();
+    await _sendTranslation(retry: true);
+  }
+
+  Future<void> _sendTranslation({bool first = false, bool retry = false}) async {
     final src = _trSource;
     final link = page;
     if (src == null || link == null || _disposed) return;
-    final local = src.id.startsWith('local:');
+    final local = src.id.startsWith('device:');
     await link.send({
       'type': 'subTr',
       'key': current.key,
@@ -1346,6 +1372,8 @@ class PlaybackController {
       'at_ms': player.state.position.inMilliseconds,
       'have': first ? null : translation.value?.done,
       'req': ++_trReq,
+      'label': src.label,
+      if (retry) 'retry': true,
       if (local) 'text': _localTexts[src.id],
     });
   }
@@ -1367,16 +1395,22 @@ class PlaybackController {
       source: src,
       done: m.done,
       total: m.total,
-      running: !finished && m.error.isEmpty,
+      running: !finished && m.running,
       error: m.error,
       provider: m.provider,
+      saved: m.saved != null,
     );
     if (finished) {
-      _say('Đã dịch xong phụ đề');
+      _say(m.saved != null ? 'Đã dịch xong — lưu trong danh sách phụ đề để lần sau chọn ngay' : 'Đã dịch xong phụ đề');
+      // the saved copy shows up in the list the next time the page sends it
+      if (m.saved == null) {
+        _trTimer?.cancel();
+        _trTimer = Timer(const Duration(seconds: 5), () => unawaited(_sendTranslation()));
+      }
     } else if (m.error.isEmpty || m.running) {
       // keep asking: the server translates ahead of the position sent with each poll (seeks included)
       _trTimer?.cancel();
-      _trTimer = Timer(const Duration(seconds: 4), () => unawaited(_sendTranslation()));
+      _trTimer = Timer(Duration(seconds: m.done == 0 ? 2 : 4), () => unawaited(_sendTranslation()));
     }
   }
 
@@ -1398,6 +1432,105 @@ class PlaybackController {
           await n.command(['sub-remove', o]);
         } catch (_) {}
       }
+    }
+  }
+
+  // ---------------- automatic subtitle timing (server /api/subs/sync) ----------------
+
+  /// Progress / result of "Tự khớp thời gian", null when none for the subtitle on screen.
+  final ValueNotifier<SubtitleSyncState?> sync = ValueNotifier(null);
+  Timer? _syncTimer;
+  int _syncReq = 0;
+  ServerSubtitle? _syncSource;
+
+  /// Source id whose timing fix is applied in mpv (sub-speed / sub-delay), to undo it on another subtitle.
+  String? _syncApplied;
+
+  /// Finds how far the subtitle on screen is off (against a subtitle shipped with the release, else the film's audio)
+  /// and fixes it with mpv's sub-speed / sub-delay — the AI translation of the same subtitle follows.
+  Future<void> startSync({bool audio = false}) async {
+    final src = syncableSubtitle;
+    if (page == null) return;
+    if (src == null) {
+      _say('Chọn một phụ đề của máy chủ hoặc trên máy để khớp (phụ đề trong file thường đã khớp)');
+      return;
+    }
+    _syncTimer?.cancel();
+    _syncSource = src;
+    sync.value = SubtitleSyncState(source: src, state: 'running', step: 'Bắt đầu…');
+    await _sendSync(audio: audio);
+  }
+
+  Future<void> _sendSync({bool audio = false}) async {
+    final src = _syncSource;
+    final link = page;
+    if (src == null || link == null || _disposed) return;
+    final local = src.id.startsWith('device:');
+    await link.send({
+      'type': 'subSync',
+      'key': current.key,
+      'id': local ? '' : src.id,
+      'lang': src.language ?? '',
+      'audio': audio,
+      'req': ++_syncReq,
+      if (local) 'text': _localTexts[src.id],
+    });
+    _syncAudio = audio;
+  }
+
+  bool _syncAudio = false;
+
+  Future<void> _onSync(SubtitleSync m) async {
+    final src = _syncSource;
+    if (src == null || m.req != _syncReq || _disposed) return;
+    if (m.state == 'running') {
+      sync.value = SubtitleSyncState(source: src, state: 'running', step: m.step);
+      _syncTimer?.cancel();
+      _syncTimer = Timer(const Duration(seconds: 3), () => unawaited(_sendSync(audio: _syncAudio)));
+      return;
+    }
+    if (m.state == 'error') {
+      sync.value = SubtitleSyncState(source: src, state: 'error', error: m.error);
+      _say('Không tự khớp được: ${m.error}');
+      return;
+    }
+    await _applySync(src.id, m.scale, m.offset);
+    sync.value = SubtitleSyncState(
+      source: src,
+      state: 'done',
+      scale: m.scale,
+      offset: m.offset,
+      method: m.method,
+      note: m.note,
+      confident: m.confident,
+    );
+    final ms = m.offset.inMilliseconds;
+    final sec = '${ms >= 0 ? '+' : '−'}${(ms.abs() / 1000).toStringAsFixed(1)} s';
+    final fps = (m.scale - 1).abs() > 1e-6 ? ', chỉnh tốc độ ×${m.scale.toStringAsFixed(4)}' : '';
+    _say('Đã khớp phụ đề: $sec$fps${m.confident ? '' : ' (chưa chắc — thử "Theo âm thanh")'}');
+  }
+
+  /// t' = scale·t + offset → mpv: sub-speed = scale, sub-delay = offset.
+  Future<void> _applySync(String sourceId, double scale, Duration offset) async {
+    final n = player.platform;
+    if (n is! NativePlayer) return;
+    await n.setProperty('sub-speed', scale.toStringAsFixed(6));
+    await n.setProperty('sub-delay', (offset.inMilliseconds / 1000).toStringAsFixed(3));
+    _syncApplied = sourceId;
+  }
+
+  /// Another subtitle (not the translation of the synced one) went on: drop the timing fix.
+  Future<void> _resetSyncFor(String? newSourceId) async {
+    if (_syncApplied == null || _syncApplied == newSourceId) return;
+    _syncApplied = null;
+    _syncTimer?.cancel();
+    _syncSource = null;
+    _syncReq++;
+    sync.value = null;
+    final n = player.platform;
+    if (n is NativePlayer) {
+      await n.setProperty('sub-speed', '1');
+      await n.setProperty('sub-delay', '0');
     }
   }
 
@@ -1614,6 +1747,7 @@ class PlaybackController {
     reportProgress(force: true, state: 'stopped');
     _seekReport?.cancel();
     _trTimer?.cancel();
+    _syncTimer?.cancel();
     _disposed = true;
     _progressTimer?.cancel();
     _stallTimer?.cancel();
@@ -1719,11 +1853,41 @@ class SubtitleTranslationState {
     this.running = false,
     this.error = '',
     this.provider = '',
+    this.saved = false,
   });
   final ServerSubtitle source;
+
+  /// The finished translation was saved on the server (in the subtitle list for next time).
+  final bool saved;
   final int done;
   final int total;
   final bool running;
   final String error;
   final String provider;
+}
+
+/// What the subtitle sheet shows about "Tự khớp thời gian".
+class SubtitleSyncState {
+  const SubtitleSyncState({
+    required this.source,
+    required this.state,
+    this.step = '',
+    this.error = '',
+    this.scale = 1,
+    this.offset = Duration.zero,
+    this.method = '',
+    this.note = '',
+    this.confident = false,
+  });
+  final ServerSubtitle source;
+
+  /// running | done | error
+  final String state;
+  final String step;
+  final String error;
+  final double scale;
+  final Duration offset;
+  final String method;
+  final String note;
+  final bool confident;
 }
