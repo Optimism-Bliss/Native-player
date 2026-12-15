@@ -1352,7 +1352,14 @@ class PlaybackController {
     translation.value = null;
   }
 
-  Future<void> _sendTranslation({bool first = false}) async {
+  /// Manual retry: the server drops the providers' cool-down and wakes the background translation.
+  Future<void> retryTranslation() async {
+    if (_trSource == null) return startTranslation();
+    _trTimer?.cancel();
+    await _sendTranslation(retry: true);
+  }
+
+  Future<void> _sendTranslation({bool first = false, bool retry = false}) async {
     final src = _trSource;
     final link = page;
     if (src == null || link == null || _disposed) return;
@@ -1366,6 +1373,7 @@ class PlaybackController {
       'have': first ? null : translation.value?.done,
       'req': ++_trReq,
       'label': src.label,
+      if (retry) 'retry': true,
       if (local) 'text': _localTexts[src.id],
     });
   }

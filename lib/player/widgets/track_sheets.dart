@@ -698,20 +698,23 @@ class _TranslateRow extends StatelessWidget {
         Widget? trailing;
         if (st != null && st.error.isNotEmpty && st.done == 0) {
           subtitle = 'Lỗi: ${st.error}';
-          trailing = TextButton(onPressed: c.startTranslation, child: const Text('Thử lại'));
+          trailing = TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'));
         } else if (st != null) {
           final pct = st.total > 0 ? (st.done * 100 / st.total).floor() : 0;
-          subtitle = st.running
+          subtitle = st.running && st.error.isNotEmpty
+              ? 'Dịch được $pct%, đang chờ: ${st.error}'
+              : st.running
               ? 'Dịch nền ${st.source.label} — $pct% (${st.done}/${st.total} câu), ưu tiên đoạn đang xem; tắt phim vẫn dịch tiếp'
               : st.error.isNotEmpty
                   ? 'Dịch được $pct%, tạm dừng: ${st.error}'
                   : st.saved
                       ? 'Đã dịch ${st.done}/${st.total} câu — đã lưu vào danh sách phụ đề'
                       : 'Đã dịch ${st.done}/${st.total} câu';
-          trailing = st.running
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-              : st.error.isNotEmpty
-                  ? TextButton(onPressed: c.startTranslation, child: const Text('Tiếp tục'))
+          // error (rate limit, bad key…): always offer a manual retry, even while the server keeps waiting
+          trailing = st.error.isNotEmpty
+              ? TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'))
+              : st.running
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : null;
         } else if (src != null) {
           subtitle = 'Dịch "${src.label}" sang $lang khi đang xem';
@@ -723,7 +726,7 @@ class _TranslateRow extends StatelessWidget {
           dense: true,
           leading: const Icon(IconsaxPlusLinear.translate),
           title: Text('Dịch phụ đề sang $lang (AI)'),
-          subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(subtitle, maxLines: 4, overflow: TextOverflow.ellipsis),
           trailing: trailing,
         );
       },
