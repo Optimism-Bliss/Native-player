@@ -132,7 +132,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _approveDevice(String code) async {
     if (_external || !mounted) return;
     appLog('device login: opening approval');
-    await _web.loadRequest(widget.server.replace(path: '/device', queryParameters: {'c': code}));
+    await _web.loadRequest(appEntry(widget.server, Uri(path: '/device', queryParameters: {'c': code}).toString()));
   }
 
   StreamSubscription<String>? _links;
@@ -443,7 +443,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _reload() async => _external ? _window!.reload() : _web.reload();
-  Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(widget.server);
+  Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(appEntry(widget.server));
   Future<void> _goBack() async {
     if (_external) return _window!.back();
     if (await _web.canGoBack()) await _web.goBack();
@@ -547,7 +547,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
     appLog('load ${widget.server.origin}');
     try {
-      await _web.loadRequest(widget.server);
+      await _web.loadRequest(appEntry(widget.server));
     } catch (e, st) {
       appLog('webview load failed: $e\n$st');
       final busy = '$e'.contains('in use by another process');
@@ -909,7 +909,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     await WebViewCookieManager().clearCookies();
     await _web.clearLocalStorage();
-    await _web.loadRequest(widget.server);
+    await _web.loadRequest(appEntry(widget.server));
   }
 
   /// Android Back / back swipe:
