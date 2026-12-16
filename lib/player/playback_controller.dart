@@ -341,6 +341,16 @@ class PlaybackController {
   DeviceHdrCaps _caps = const DeviceHdrCaps.unknown();
   /// Per-file hwdec override set by [_applyDecodeFor] ('no' | 'mediacodec-copy'); null = base mode.
   String? _hwdecOverride;
+
+  /// iOS: media-kit's libmpv makes VideoToolbox hand 10-bit video over as 8-bit BGRA (OpenGL ES cannot map its
+  /// 10-bit buffers), so mpv's renderer never sees the PQ / BT.2020 signal and cannot tone-map: washed-out HDR.
+  /// For such a file VideoToolbox decodes to P010 and the frames are copied to mpv ([_iosTenBit]); if that still
+  /// comes out as BGRA, ffmpeg decodes it ([_iosSoftware]). Both are per file.
+  bool _iosTenBit = false;
+  bool _iosSoftware = false;
+
+  /// The decoder in its base mode keeps HDR frames away from mpv's renderer (Android zero-copy, iOS always).
+  static bool get _decoderHidesHdr => Platform.isIOS || TvPlaybackPrefs.zeroCopy;
   PlayerEngine get _engine => isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
 
   final List<StreamSubscription<Object?>> _subs = [];
@@ -599,12 +609,13 @@ class PlaybackController {
     appLog('play: open "${item.title}"${start > Duration.zero ? ' at ${start.inSeconds}s' : ''}');
     final url = _urlOverride[item.key] ?? item.url;
     _seriesSubDone = false;
+    _iosTenBit = _iosSoftware = false;
     // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
     final hdr = await HdrService.preflight(
       key: '${item.key}|${_urlOverride[item.key] ?? ''}',
       url: url,
       engine: _engine,
-      zeroCopy: TvPlaybackPrefs.zeroCopy,
+      zeroCopy: _decoderHidesHdr,
       gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed || generation != _openGeneration) return;
@@ -750,23 +761,68 @@ class PlaybackController {
     if (n is! NativePlayer) return;
     // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
     // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
-    final want = plan.forceSoftwareDecode
-        ? 'no'
-        : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
-        ? 'mediacodec-copy'
-        : null;
+    final String? want;
+    if (Platform.isIOS) {
+      want = _iosSoftware
+          ? 'no'
+          : (plan.forceCopyDecode || _iosTenBit)
+          ? 'videotoolbox-copy'
+          : null;
+    } else {
+      want = plan.forceSoftwareDecode
+          ? 'no'
+          : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
+          ? 'mediacodec-copy'
+          : null;
+    }
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
     // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
     // per-file gpu-next must not make the next one skip it.
     await _setVoOverride(_needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
     await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
+    // read when the decoder is (re)created, so before hwdec
+    if (Platform.isIOS) await n.setProperty('videotoolbox-format', want == 'videotoolbox-copy' ? 'p010' : 'no');
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
     _hwdecOverride = want;
     if (want != null) {
-      appLog('hdr: hwdec=$want cho ${plan.source} '
-          '(${want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được'})');
+      final why = Platform.isIOS
+          ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
+          : (want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được');
+      appLog('hdr: hwdec=$want cho ${plan.source} ($why)');
     }
+  }
+
+  /// iOS, once the first picture is up: VideoToolbox frames that arrive as BGRA are a 10-bit stream whose colour
+  /// signal is hidden from mpv (see [_iosTenBit]). Restarts the decoder one step further (P010 copy, then software)
+  /// and plans again with the real signal. True when it took over [_hdrAfterLoad].
+  Future<bool> _iosUnhideTenBit() async {
+    if (!Platform.isIOS || isMedia3 || _iosSoftware) return false;
+    Future<bool> hidden() async {
+      if (!(await _prop('hwdec-current')).startsWith('videotoolbox')) return false;
+      return (await _prop('video-params/pixelformat')).startsWith('bgr') ||
+          (await _prop('video-params/hw-pixelformat')).startsWith('bgr');
+    }
+
+    if (!await hidden()) return false;
+    final generation = _openGeneration;
+    if (_iosTenBit || _hwdecOverride == 'videotoolbox-copy') {
+      _iosSoftware = true;
+    } else {
+      _iosTenBit = true;
+    }
+    appLog('hdr: iOS: video 10-bit đang ra BGRA 8-bit → ${_iosSoftware ? 'giải mã mềm' : 'VideoToolbox P010'}');
+    await _applyDecodeFor(hdrPlan.value ?? const HdrPlan(pipeline: Pipeline.standard, source: 'SDR', output: 'SDR'));
+    // the decoder restarts at the current position (may refetch over the network): wait for its first frame
+    for (var i = 0; i < 100; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_disposed || generation != _openGeneration) return true;
+      // a real software format: not the old frames (`videotoolbox` / `bgr*`), not the gap while the decoder restarts
+      final fmt = await _prop('video-params/pixelformat');
+      if (fmt.isNotEmpty && fmt != 'videotoolbox' && !fmt.startsWith('bgr')) break;
+    }
+    await _hdrAfterLoad();
+    return true;
   }
 
   /// The container probe before opening missed (slow first byte): as soon as mpv has read the tracks, before the first
@@ -786,7 +842,7 @@ class PlaybackController {
           engine: _engine,
           device: _caps,
           dovi: _dovi,
-          zeroCopy: TvPlaybackPrefs.zeroCopy,
+          zeroCopy: _decoderHidesHdr,
           gpuNext: PlayerHost._gpuNextAvailable,
         );
         appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
@@ -802,6 +858,7 @@ class PlaybackController {
   /// record) is only known now. Re-plans with it and logs the result.
   Future<void> _hdrAfterLoad() async {
     if (!HdrService.enabled || _disposed) return;
+    if (await _iosUnhideTenBit()) return;
     final p = player.platform;
     final Transfer transfer;
     String? primaries;
@@ -831,7 +888,7 @@ class PlaybackController {
       device: _caps,
       dovi: _dovi,
       signal: VideoSignal(transfer: transfer, primaries: primaries),
-      zeroCopy: TvPlaybackPrefs.zeroCopy,
+      zeroCopy: _decoderHidesHdr,
       gpuNext: PlayerHost._gpuNextAvailable,
     );
     if (_disposed) return;
@@ -1771,7 +1828,10 @@ class PlaybackController {
       // the libmpv instance is shared: back to the base decoding mode for the next file
       _hwdecOverride = null;
       final n = player.platform;
-      if (n is NativePlayer) await n.setProperty('hwdec', PlayerHost.baseHwdec);
+      if (n is NativePlayer) {
+        if (Platform.isIOS) await n.setProperty('videotoolbox-format', 'no');
+        await n.setProperty('hwdec', PlayerHost.baseHwdec);
+      }
     }
     index.dispose();
     error.dispose();
