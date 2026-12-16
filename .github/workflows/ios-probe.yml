@@ -1,0 +1,69 @@
+name: iOS probe
+
+# Test branch only: runs the player on the iOS simulator with generated SDR / HDR clips and uploads screenshots + log.
+on:
+  push:
+    branches: ['test/ios-player']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Clips
+        run: |
+          set -euo pipefail
+          brew install ffmpeg >/dev/null
+          ffmpeg -hide_banner -filters | grep -E "zscale" || { echo "no zscale"; exit 1; }
+          mkdir -p work/media out
+          cd work/media
+          SRC="-f lavfi -i smptehdbars=s=1280x720:r=24 -t 8"
+          ffmpeg -v error $SRC -c:v libx264 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 sdr8.mkv
+          ffmpeg -v error $SRC -c:v libx265 -pix_fmt yuv420p10le -x265-params "log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709" sdr10.mkv
+          ffmpeg -v error $SRC -vf "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=smpte2084:m=bt2020nc:r=tv,format=yuv420p10le" \
+            -c:v libx265 -x265-params "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400" hdr10.mkv
+          ffmpeg -v error $SRC -vf "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=arib-std-b67:m=bt2020nc:r=tv,format=yuv420p10le" \
+            -c:v libx265 -x265-params "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" hlg10.mkv
+          ls -l; for f in *.mkv; do ffprobe -v error -select_streams v -show_entries stream=codec_name,pix_fmt,color_transfer,color_primaries -of csv=p=0 $f; done
+      - name: Simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available | grep -E "iPhone" | head -5
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[5-9]( Pro)? \(" | head -1 | grep -oE "[0-9A-F-]{36}")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Build
+        run: |
+          flutter config --no-analytics
+          flutter build ios --simulator --debug -t tool/ios_probe/main.dart
+      - name: Run
+        run: |
+          set -uo pipefail
+          python3 tool/ios_probe/host.py work out &
+          sleep 1
+          APP=build/ios/iphonesimulator/Runner.app
+          ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' $APP/Info.plist)
+          xcrun simctl install booted $APP
+          xcrun simctl launch --console-pty booted "$ID" > out/console.log 2>&1 &
+          for i in $(seq 1 240); do [ -f out/done ] && break; sleep 3; done
+          [ -f out/done ] && echo finished || echo "TIMEOUT"
+          xcrun simctl io booted screenshot out/final.png || true
+          grep -v "  mpv\[" out/probe.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-probe
+          path: out
