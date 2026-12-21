@@ -442,9 +442,46 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
     }();
   }
 
+  /// Thanh kéo ±10 s; số nhập tay được tới ±10 phút.
+  static const _sliderMax = 10.0;
+
   Future<void> _setDelay(double v) async {
-    setState(() => _delay = double.parse(v.toStringAsFixed(1)));
+    setState(() => _delay = double.parse(v.clamp(-600.0, 600.0).toStringAsFixed(1)));
     await _native?.setProperty('sub-delay', _delay.toStringAsFixed(1));
+  }
+
+  /// Nhập số giây (âm = phụ đề hiện sớm hơn), chấp nhận dấu phẩy.
+  Future<void> _typeDelay() async {
+    final ctl = TextEditingController(text: _delay.toStringAsFixed(1));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) {
+        void submit() {
+          final x = double.tryParse(ctl.text.trim().replaceAll(',', '.').replaceAll('+', '').replaceAll('−', '-'));
+          if (x != null) Navigator.of(ctx).pop(x);
+        }
+
+        return AlertDialog(
+          title: const Text('Độ trễ phụ đề'),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+            decoration: const InputDecoration(
+              suffixText: 'giây',
+              helperText: 'Số dương: phụ đề hiện muộn hơn. Số âm: sớm hơn.',
+            ),
+            onSubmitted: (_) => submit(),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Huỷ')),
+            FilledButton(onPressed: submit, child: const Text('Đặt')),
+          ],
+        );
+      },
+    );
+    ctl.dispose();
+    if (v != null) await _setDelay(v);
   }
 
   Future<void> _setScale(double v) async {
@@ -475,12 +512,23 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
                 onPressed: () => _setDelay(_delay - 0.1),
                 icon: const Icon(IconsaxPlusLinear.minus),
               ),
-              SizedBox(
-                width: 64,
-                child: Text(
-                  '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
-                  textAlign: TextAlign.center,
-                  style: text.bodyMedium,
+              // bấm vào số để nhập
+              Tooltip(
+                message: 'Nhập số giây',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: _typeDelay,
+                  child: SizedBox(
+                    width: 72,
+                    height: 36,
+                    child: Center(
+                      child: Text(
+                        '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
+                        textAlign: TextAlign.center,
+                        style: text.bodyMedium?.copyWith(decoration: TextDecoration.underline),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               IconButton.filledTonal(
@@ -497,6 +545,17 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
                 icon: const Icon(IconsaxPlusLinear.refresh),
               ),
             ],
+          ),
+          SizedBox(
+            width: 280,
+            child: Slider(
+              value: _delay.clamp(-_sliderMax, _sliderMax),
+              min: -_sliderMax,
+              max: _sliderMax,
+              divisions: 200,
+              label: '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
+              onChanged: _setDelay,
+            ),
           ),
           Row(
             mainAxisSize: MainAxisSize.min,

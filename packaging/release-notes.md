@@ -1,3 +1,8 @@
+**Có gì mới trong 2.5.3**
+- **Xem dọc trên điện thoại:** trong trình phát có nút **Xem dọc / Xem ngang** — tiện cho phim ngắn, clip quay dọc. Mở phim vẫn mặc định xem ngang như trước. Màn hình hẹp xếp các nút thành 2 hàng cho dễ bấm.
+- **Chỉnh độ trễ phụ đề nhanh hơn:** thanh kéo ±10 giây, hoặc bấm vào con số để gõ đúng số giây.
+- **iOS – phim HDR 10-bit đúng màu hơn:** phim HDR không còn nhạt màu. Phim Dolby Vision profile 5 (chưa phát đúng màu trên iOS) được báo rõ và gợi ý "Đổi bản / nguồn".
+
 **Có gì mới trong 2.5.2**
 - **Dịch phụ đề không phải chờ:** bấm Dịch là xem ngay với phụ đề gốc, câu đã dịch thay dần theo đoạn đang xem. Tắt phim giữa chừng máy chủ vẫn dịch tiếp đến hết và lưu thành phụ đề **"Tiếng Việt (AI)"** trong danh sách, lần sau chọn là có ngay. Bản dịch được biên tập lại lượt thứ hai cho tự nhiên hơn (câu đùa, thành ngữ, xưng hô).
 - **Nút Thử lại khi dịch bị dừng:** hiện rõ lý do (sai khoá API, hết hạn mức, nhà cung cấp quá tải) và bấm **Thử lại** để dịch tiếp ngay, không phải chờ.

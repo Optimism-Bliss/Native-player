@@ -180,3 +180,20 @@ màu P5 sau chuyển đổi, mức tăng kích thước APK (~1 MB/ABI so với 
 Windows/Linux/iOS không đổi (dùng libmpv riêng của media-kit).
 
 **Sửa sau review Opus (fafdb62):** `_hwdecForcedCopy` (1 cờ cho 2 trạng thái) → `_hwdecOverride` + `PlayerHost.baseHwdec` thống nhất; tự tắt gpu-next chặt hơn; gpu-next mặc định tắt. Đã ghi nhận chưa xử lý: Media3 P5 `FORMAT_UNSUPPORTED_SUBTYPE`, preflight chặn tới ~3 s mỗi file, Media3 toneMapToSdr chỉ là nhãn, hiệu năng copy HDR trên Mi Box.
+
+## iOS (libmpv của media-kit) — 2026-12-16
+
+libmpv trên iOS là **mpv 0.36 / FFmpeg 6, không có libplacebo** (media-kit/libmpv-darwin-build v0.7.2), vẽ qua Render API
++ OpenGL ES vào texture BGRA 8-bit → **không có GPU Next**, chỉ xuất SDR. Bản dựng đó vá FFmpeg để VideoToolbox trả video
+10-bit dưới dạng **BGRA 8-bit** (GLES không map được buffer 10-bit) → mpv không còn thấy PQ / BT.2020 nên không ánh xạ tông:
+HDR nhạt / sai màu.
+
+- `HdrService.enabled` gồm iOS: thiết bị "biết" = xuất SDR, không bộ giải mã DV; có đọc bản ghi Dolby Vision trước khi mở.
+- HDR10 / HLG / DV có lớp nền HDR: `videotoolbox-format=p010` + `hwdec=videotoolbox-copy` cho file đó → mpv nhận P010 đúng
+  tín hiệu và tự ánh xạ tông (bộ kết xuất cũ, bt.2390). DV P7/P8 biết từ trước khi mở; HDR10 thường thì phát hiện sau khung
+  hình đầu (khung VideoToolbox ra `bgr*`) rồi khởi động lại bộ giải mã (khựng ngắn lúc đầu). Vẫn ra BGRA → `hwdec=no`.
+- DV profile 5: chặn như Android không có gpu-next (không có libplacebo để đọc RPU) → "Đổi bản / nguồn".
+- Muốn GPU Next / xuất HDR thật trên iOS phải thay libmpv (vd. MPVKit: mpv 0.42 + libplacebo + MoltenVK) và viết lại phần
+  xuất hình iOS (lớp Metal thay cho texture GLES) — chưa làm.
+
+**Chưa kiểm chứng trên máy thật** (không có thiết bị Apple): P010 qua texture số nguyên của GLES3, tải CPU khi copy 4K.

@@ -27,14 +27,20 @@ class HdrService {
   static Future<DeviceHdrCaps>? _caps;
   static final Map<String, DoviConfig?> _dovi = {};
 
-  /// The decision only matters where the platform tells us what it can do (Android).
-  static bool get enabled => defaultTargetPlatform == TargetPlatform.android;
+  /// Android: the platform tells us what it can do. iOS: nothing to ask, the libmpv shipped there (mpv 0.36, no
+  /// libplacebo, OpenGL ES into an 8-bit texture) has one fixed behaviour: SDR output, no Dolby Vision reshaping.
+  static bool get enabled => defaultTargetPlatform == TargetPlatform.android || _ios;
+  static bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
 
   /// Display HDR types and decoders of this device, asked once.
   static Future<DeviceHdrCaps> caps() => _caps ??= _query();
 
   static Future<DeviceHdrCaps> _query() async {
     if (!enabled) return const DeviceHdrCaps.unknown();
+    if (_ios) {
+      appLog('hdr: iOS: libmpv xuất SDR (ánh xạ tông), không có bộ chuyển Dolby Vision');
+      return const DeviceHdrCaps(); // known, SDR output only, no DV decoder
+    }
     try {
       final m = await _channel
           .invokeMapMethod<Object?, Object?>('caps')
