@@ -1302,7 +1302,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Row(mainAxisAlignment: MainAxisAlignment.center, children: _transportButtons(phone)),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [subtitleBtn, audioBtn, ...secondary, if (rotateBtn != null) rotateBtn],
+              children: [subtitleBtn, audioBtn, ...secondary, ?rotateBtn],
             ),
           ] else
             Row(
@@ -1360,8 +1360,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       if (!_touch && !phone)
                         _VolumeSlider(player: c.player, onMute: _toggleMute, onChanged: _restartHideTimer),
                       ...secondary,
-                      if (rotateBtn != null) rotateBtn,
-                      if (fullBtn != null) fullBtn,
+                      ?rotateBtn,
+                      ?fullBtn,
                     ],
                   ),
                 ),
