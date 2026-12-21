@@ -1215,6 +1215,65 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final phone = width < 600;
     final wide = width >= 960;
+    // phone held upright (Xem dọc): too narrow for one row of buttons
+    final narrow = !isDesktop && width < 700;
+    final subtitleBtn = IconButton(
+      tooltip: 'Phụ đề',
+      onPressed: () => showSubtitleSheet(context, c),
+      icon: const Icon(IconsaxPlusLinear.subtitle),
+    );
+    final audioBtn = IconButton(
+      tooltip: 'Âm thanh',
+      onPressed: () => showAudioSheet(context, c.player, c.active, onPick: c.rememberAudio),
+      icon: const Icon(IconsaxPlusLinear.audio_square),
+    );
+    final secondary = <Widget>[
+      StreamBuilder<double>(
+        stream: c.player.stream.rate,
+        initialData: c.player.state.rate,
+        builder: (context, snap) {
+          final rate = snap.data ?? 1;
+          return rate == 1
+              ? IconButton(
+                  tooltip: 'Tốc độ phát',
+                  onPressed: _pickSpeed,
+                  icon: const Icon(IconsaxPlusLinear.timer_1),
+                )
+              : TextButton(onPressed: _pickSpeed, child: Text('${_rateLabel(rate)}×'));
+        },
+      ),
+      IconButton(
+        tooltip: 'Bản khác / nguồn khác',
+        onPressed: _pickAlternative,
+        icon: const Icon(IconsaxPlusLinear.arrow_swap_horizontal),
+      ),
+      IconButton(
+        tooltip: 'Tỉ lệ khung hình: ${_fit.label}',
+        onPressed: _pickFit,
+        icon: const Icon(IconsaxPlusLinear.maximize_3),
+      ),
+    ];
+    // phone / tablet: hold the phone upright for vertical videos (short dramas); landscape stays the default
+    final rotateBtn = isDesktop || isTvDevice
+        ? null
+        : ValueListenableBuilder<bool>(
+            valueListenable: FullscreenHelper.portrait,
+            builder: (context, up, _) => IconButton(
+              tooltip: up ? 'Xem ngang' : 'Xem dọc',
+              onPressed: () => FullscreenHelper.setPortrait(!up),
+              icon: Icon(up ? IconsaxPlusLinear.rotate_right : IconsaxPlusLinear.mobile),
+            ),
+          );
+    final fullBtn = isDesktop && FullscreenHelper.escapeClosesPlayer
+        ? null
+        : ValueListenableBuilder<bool>(
+            valueListenable: FullscreenHelper.isFullscreen,
+            builder: (context, full, _) => IconButton(
+              tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
+              onPressed: _toggleFullscreen,
+              icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
+            ),
+          );
     final padding = MediaQuery.paddingOf(context);
     return Container(
       decoration: BoxDecoration(
@@ -1238,106 +1297,76 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: _progressSection(context),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: Row(
-                  children: [
-                    if (wide)
-                      IconButton(
-                        tooltip: 'Kiểu chữ phụ đề',
-                        onPressed: () => showSubtitleStyleSheet(context, c.player),
-                        icon: const Icon(IconsaxPlusLinear.text),
-                      ),
-                    ValueListenableBuilder<int>(
-                      valueListenable: c.chapterCount,
-                      builder: (context, n, _) => n < 2 || !wide
-                          ? const SizedBox.shrink()
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: 'Chương trước (PgUp)',
-                                  onPressed: () => c.chapterStep(-1),
-                                  icon: const Icon(IconsaxPlusLinear.backward),
-                                ),
-                                IconButton(
-                                  tooltip: 'Chương sau (PgDn)',
-                                  onPressed: () => c.chapterStep(1),
-                                  icon: const Icon(IconsaxPlusLinear.forward),
-                                ),
-                              ],
-                            ),
-                    ),
-                    if (wide) ...[
-                      Flexible(child: _trackChip(audio: false)),
-                      const SizedBox(width: 4),
-                      Flexible(child: _trackChip(audio: true)),
-                    ] else ...[
-                      IconButton(
-                        tooltip: 'Phụ đề',
-                        onPressed: () => showSubtitleSheet(context, c),
-                        icon: const Icon(IconsaxPlusLinear.subtitle),
-                      ),
-                      IconButton(
-                        tooltip: 'Âm thanh',
-                        onPressed: () => showAudioSheet(context, c.player, c.active, onPick: c.rememberAudio),
-                        icon: const Icon(IconsaxPlusLinear.audio_square),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              ..._transportButtons(phone),
-              Expanded(
-                flex: 2,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (!_touch)
-                      IconButton(onPressed: _close, tooltip: 'Dừng', icon: const Icon(IconsaxPlusLinear.close_square)),
-                    const Spacer(),
-                    if (!_touch && !phone)
-                      _VolumeSlider(player: c.player, onMute: _toggleMute, onChanged: _restartHideTimer),
-                    StreamBuilder<double>(
-                      stream: c.player.stream.rate,
-                      initialData: c.player.state.rate,
-                      builder: (context, snap) {
-                        final rate = snap.data ?? 1;
-                        return rate == 1
-                            ? IconButton(
-                                tooltip: 'Tốc độ phát',
-                                onPressed: _pickSpeed,
-                                icon: const Icon(IconsaxPlusLinear.timer_1),
-                              )
-                            : TextButton(onPressed: _pickSpeed, child: Text('${_rateLabel(rate)}×'));
-                      },
-                    ),
-                    IconButton(
-                      tooltip: 'Bản khác / nguồn khác',
-                      onPressed: _pickAlternative,
-                      icon: const Icon(IconsaxPlusLinear.arrow_swap_horizontal),
-                    ),
-                    IconButton(
-                      tooltip: 'Tỉ lệ khung hình: ${_fit.label}',
-                      onPressed: _pickFit,
-                      icon: const Icon(IconsaxPlusLinear.maximize_3),
-                    ),
-                    if (!(isDesktop && FullscreenHelper.escapeClosesPlayer))
-                      ValueListenableBuilder<bool>(
-                        valueListenable: FullscreenHelper.isFullscreen,
-                        builder: (context, full, _) => IconButton(
-                          tooltip: full ? 'Thoát toàn màn hình' : 'Toàn màn hình',
-                          onPressed: _toggleFullscreen,
-                          icon: Icon(full ? IconsaxPlusLinear.minus_square : IconsaxPlusLinear.maximize_4),
+          if (narrow) ...[
+            // upright phone: play controls on their own row, the rest below (one row would overflow)
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: _transportButtons(phone)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [subtitleBtn, audioBtn, ...secondary, if (rotateBtn != null) rotateBtn],
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Row(
+                    children: [
+                      if (wide)
+                        IconButton(
+                          tooltip: 'Kiểu chữ phụ đề',
+                          onPressed: () => showSubtitleStyleSheet(context, c.player),
+                          icon: const Icon(IconsaxPlusLinear.text),
                         ),
+                      ValueListenableBuilder<int>(
+                        valueListenable: c.chapterCount,
+                        builder: (context, n, _) => n < 2 || !wide
+                            ? const SizedBox.shrink()
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Chương trước (PgUp)',
+                                    onPressed: () => c.chapterStep(-1),
+                                    icon: const Icon(IconsaxPlusLinear.backward),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Chương sau (PgDn)',
+                                    onPressed: () => c.chapterStep(1),
+                                    icon: const Icon(IconsaxPlusLinear.forward),
+                                  ),
+                                ],
+                              ),
                       ),
-                  ],
+                      if (wide) ...[
+                        Flexible(child: _trackChip(audio: false)),
+                        const SizedBox(width: 4),
+                        Flexible(child: _trackChip(audio: true)),
+                      ] else ...[
+                        subtitleBtn,
+                        audioBtn,
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+                ..._transportButtons(phone),
+                Expanded(
+                  flex: 2,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (!_touch)
+                        IconButton(onPressed: _close, tooltip: 'Dừng', icon: const Icon(IconsaxPlusLinear.close_square)),
+                      const Spacer(),
+                      if (!_touch && !phone)
+                        _VolumeSlider(player: c.player, onMute: _toggleMute, onChanged: _restartHideTimer),
+                      ...secondary,
+                      if (rotateBtn != null) rotateBtn,
+                      if (fullBtn != null) fullBtn,
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );

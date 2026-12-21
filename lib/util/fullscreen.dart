@@ -34,10 +34,24 @@ class FullscreenHelper {
 
   static Future<void> toggle() => set(!isFullscreen.value);
 
+  /// Phone player held upright (short vertical dramas). Landscape is the
+  /// default: every time the player opens it starts in landscape again.
+  static final ValueNotifier<bool> portrait = ValueNotifier(false);
+
+  static const _landscape = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
+
+  /// Player on a phone / tablet: switch between landscape (default) and portrait.
+  static Future<void> setPortrait(bool value) async {
+    if (isDesktop) return;
+    portrait.value = value;
+    await SystemChrome.setPreferredOrientations(value ? const [DeviceOrientation.portraitUp] : _landscape);
+  }
+
   /// Called when the player opens: phones go immersive + landscape.
   static Future<void> enterPlayer() async {
     if (isDesktop) return;
-    await SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    portrait.value = false;
+    await SystemChrome.setPreferredOrientations(_landscape);
     await set(true);
   }
 
@@ -46,6 +60,7 @@ class FullscreenHelper {
       if (isFullscreen.value) await set(false);
       return;
     }
+    portrait.value = false;
     await SystemChrome.setPreferredOrientations([]);
     await set(false);
   }
