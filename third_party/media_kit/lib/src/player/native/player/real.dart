@@ -1499,6 +1499,25 @@ class NativePlayer extends PlatformPlayer {
     await _command(command);
   }
 
+  /// TorBox STRM: media_kit_video turns the video track off for a moment to change renderers (iOS Picture in Picture,
+  /// VideoOutput.setSoftware). A film without sound has nothing left to play then, and mpv reports `eof-reached`
+  /// although the film goes on.
+  bool get _betweenRenderers {
+    String get(String name) {
+      final n = name.toNativeUtf8();
+      final value = mpv.mpv_get_property_string(ctx, n.cast());
+      calloc.free(n);
+      if (value == nullptr) return '';
+      final text = value.cast<Utf8>().toDartString();
+      mpv.mpv_free(value.cast());
+      return text;
+    }
+
+    // the message may arrive during the change or after it
+    // (mpv puts text from user-data in quotes)
+    return get('user-data/torbox/changing-renderer').contains('yes') || get('eof-reached') == 'no';
+  }
+
   /// TorBox STRM: events being handled. Hooks and observers are awaited there, and the next event (such as a reply)
   /// is only read afterwards: waiting for a reply inside one would never end.
   int _handling = 0;
@@ -2105,7 +2124,7 @@ class NativePlayer extends PlatformPlayer {
       if (prop.ref.name.cast<Utf8>().toDartString() == 'eof-reached' &&
           prop.ref.format == generated.mpv_format.MPV_FORMAT_FLAG) {
         final value = prop.ref.data.cast<Bool>().value;
-        if (value) {
+        if (value && !_betweenRenderers) {
           if (isPlayingStateChangeAllowed) {
             state = state.copyWith(
               playing: false,
