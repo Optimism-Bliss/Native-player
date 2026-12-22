@@ -102,7 +102,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Text(
                   '${_dl.items.length} phim · dùng ${_size(_dl.usedBytes)} trên máy · xem được khi không có mạng'
-                  '${Downloads.native ? ' · tải chạy nền, kể cả khi đã tắt app' : ' · tải khi app còn mở (thu nhỏ cửa sổ vẫn tải)'}',
+                  '${Downloads.native
+                      ? ' · tải chạy nền, kể cả khi đã tắt app'
+                      : Platform.isIOS
+                      ? ' · chỉ tải khi app đang mở trên màn hình; rời app thì tạm dừng, quay lại sẽ tải tiếp'
+                      : ' · tải khi app còn mở (thu nhỏ cửa sổ vẫn tải)'}',
                   style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
                 ),
               ),
