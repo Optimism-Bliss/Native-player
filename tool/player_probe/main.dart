@@ -3,6 +3,7 @@
 // Host side: host.py. mpv's own log (vo re-creation, seeks, decoder opens) is uploaded at the end.
 // ignore_for_file: avoid_print
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -13,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:torbox_strm_player/bridge.dart';
+import 'package:torbox_strm_player/player/hdr/renderer.dart';
 import 'package:torbox_strm_player/player/pip.dart';
 import 'package:torbox_strm_player/player/playback_controller.dart';
 import 'package:torbox_strm_player/player/player_screen.dart';
@@ -165,6 +167,7 @@ Future<void> run() async {
     'pos=${player.state.position} video=${player.state.width}x${player.state.height}',
   );
   final view = WidgetsBinding.instance.platformDispatcher.views.first;
+  await log('renderer setting ${PlayerSettings.renderer.name} sid=${await prop('sid')} sub="${await prop('sub-text')}"');
   await log('screen ${view.physicalSize} dpr ${view.devicePixelRatio}');
 
   await measure('steady', () async {});
@@ -315,6 +318,12 @@ Future<void> main() async {
   });
   await SubtitleStyle.load();
   await PlayerSettings.load();
+  // renderer chosen by the host (work/renderer.txt)
+  try {
+    final r = await (await _http.getUrl(Uri.parse('$base/renderer.txt'))).close();
+    final name = (await utf8.decodeStream(r)).trim();
+    PlayerSettings.renderer = VideoRenderer.values.firstWhere((v) => v.name == name, orElse: () => VideoRenderer.auto);
+  } catch (_) {}
   runApp(
     MaterialApp(navigatorKey: nav, theme: buildTheme(), debugShowCheckedModeBanner: false, home: const Scaffold(backgroundColor: Colors.black)),
   );

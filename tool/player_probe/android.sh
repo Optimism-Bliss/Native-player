@@ -10,4 +10,4 @@ adb logcat -c; adb logcat > out/logcat.txt &
 adb shell am start -n io.github.optimismbliss.torboxstrm/io.github.optimismbliss.torbox_strm_player.MainActivity
 for i in $(seq 1 150); do [ -f out/done ] && break; sleep 2; done
 [ -f out/done ] && echo finished || { echo TIMEOUT; adb exec-out screencap -p > out/timeout.png; }
-exit 0
+kill $(jobs -p) 2>/dev/null; exit 0
