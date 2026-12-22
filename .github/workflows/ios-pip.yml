@@ -4,8 +4,7 @@ name: iOS PiP probe
 # app and coming back, with and without the small window; uploads log, screenshots and system log.
 # Each kind of Mac builds for itself: GitHub runs out of Apple silicon ones at times.
 on:
-  push:
-    branches: ['test/ios-pip']
+  workflow_dispatch:
 
 permissions:
   contents: read

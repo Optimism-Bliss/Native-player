@@ -1,0 +1,36 @@
+name: IPA thử
+
+# Chỉ nhánh thử: IPA chưa ký để cài lên iPhone thật, không gắn vào bản phát hành nào.
+on:
+  push:
+    branches: ['test/ios-pip']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-thu
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - run: flutter config --no-analytics
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          (cd dist && zip -qry TorBox-STRM-ios-thu-pip.ipa Payload && rm -rf Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TorBox-STRM-ios-thu-pip
+          path: dist/*.ipa
+          if-no-files-found: error
