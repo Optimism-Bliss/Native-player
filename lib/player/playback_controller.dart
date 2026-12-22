@@ -18,6 +18,7 @@ import 'subtitle_tools.dart';
 import 'page_link.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
+import 'resume_point.dart';
 import 'series_tracks.dart';
 import 'watch_sync.dart';
 import 'tv_playback_prefs.dart';
@@ -86,7 +87,7 @@ class PlaybackController {
   bool get syncsDirectly => _sync != null;
   Timer? _progressTimer;
   Timer? _stallTimer;
-  Duration _lastPosition = Duration.zero;
+  final _point = ResumePoint();
   Duration _lastDuration = Duration.zero;
   int _retries = 0;
   int _openGeneration = 0;
@@ -133,7 +134,7 @@ class PlaybackController {
       url: _urlOverride[item.key] ?? item.url,
       title: item.title,
       subtitle: item.subtitle?.url,
-      start: now > Duration.zero ? now : _lastPosition,
+      start: now > Duration.zero ? now : _point.at,
       mid: item.mid,
       spec: item.spec,
       watch: request.watch,
@@ -177,8 +178,7 @@ class PlaybackController {
       ..add(
         player.stream.position.listen((p) {
           // a jump (seek / chapter): report once it settles, not on every step
-          final jump = (p - _lastPosition).inMilliseconds.abs() > 4000;
-          _lastPosition = p;
+          final jump = _point.update(p);
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -274,7 +274,7 @@ class PlaybackController {
   Future<void> _switchTo(Uri url, String label) async {
     // sau lỗi phát, player có thể đã về 0: dùng vị trí cuối cùng còn biết
     final now = player.state.position;
-    final pos = now > Duration.zero ? now : _lastPosition;
+    final pos = now > Duration.zero ? now : _point.at;
     _urlOverride[current.key] = url;
     appLog('play: switch source -> $label at ${pos.inSeconds}s');
     _say('Chuyển sang: $label');
@@ -285,7 +285,7 @@ class PlaybackController {
     final generation = ++_openGeneration;
     final item = current;
     error.value = null;
-    _lastPosition = start;
+    _point.opening(start);
     _lastDuration = Duration.zero;
     // một phiên phát cho mỗi file (mở lại sau lỗi vẫn là phiên cũ)
     if (_syncKey != item.key) {
@@ -348,6 +348,7 @@ class PlaybackController {
         extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
       ),
     );
+    if (generation == _openGeneration) _point.opened();
     unawaited(_applySeries(generation));
     unawaited(_hdr.whenTracksRead());
     // Reopened after an error with a device subtitle on: load it again.
@@ -409,6 +410,7 @@ class PlaybackController {
     _stallTimer?.cancel();
     if (!buffering && !_playingLogged && player.state.duration > Duration.zero) {
       _playingLogged = true;
+      _point.pictureUp();
       appLog('play: picture after $_t');
       unawaited(_logStream());
       unawaited(_hdr.whenPictureUp());
@@ -466,10 +468,10 @@ class PlaybackController {
     if (_disposed) return;
     _retries++;
     recovering.value = true;
-    debugPrint('reopening ${current.key} at $_lastPosition ($reason)');
+    debugPrint('reopening ${current.key} at ${_point.at} ($reason)');
     await Future<void>.delayed(const Duration(milliseconds: 1500));
     if (_disposed) return;
-    await _open(start: _lastPosition);
+    await _open(start: _point.at);
   }
 
   void _fail(String message) {
@@ -490,7 +492,7 @@ class PlaybackController {
 
   Future<void> retry() async {
     _retries = 0;
-    await _open(start: _lastPosition);
+    await _open(start: _point.at);
   }
 
   void _onCompleted() {
@@ -1027,7 +1029,8 @@ class PlaybackController {
   /// Saves the position: straight to the server (`/api/watch/report`, also from the TV) when the page gave a
   /// token, and to the page (its view; old pages store it themselves via `/api/progress`).
   void reportProgress({bool force = false, String? state}) {
-    final pos = _lastPosition;
+    if (!_point.reached && state != 'ended') return;
+    final pos = _point.at;
     final dur = _lastDuration;
     if (pos < const Duration(seconds: 5) && !force) return;
     if (pos <= Duration.zero && state != 'ended') return;
