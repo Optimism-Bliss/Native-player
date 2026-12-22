@@ -1,4 +1,6 @@
+import AVFoundation
 import Flutter
+import MediaPlayer
 import UIKit
 
 @main
@@ -14,6 +16,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TorBoxStrmLinks") {
       AppLinks.attach(messenger: registrar.messenger())
+      ScreenHdr.attach(messenger: registrar.messenger())
     }
   }
 }
@@ -39,6 +42,16 @@ enum AppLinks {
         for link in rest { ch.invokeMethod("link", arguments: link) }
       case "isTv":
         result(false)
+      case "getVolume":
+        result(DeviceLevels.volume)
+      case "setVolume":
+        if let v = (call.arguments as? [String: Any])?["value"] as? Double { DeviceLevels.setVolume(v) }
+        result(nil)
+      case "getBrightness":
+        result(DeviceLevels.brightness)
+      case "setBrightness":
+        DeviceLevels.setBrightness((call.arguments as? [String: Any])?["value"] as? Double)
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -53,6 +66,84 @@ enum AppLinks {
       ch.invokeMethod("link", arguments: link)
     } else {
       pending.append(link)
+    }
+  }
+}
+
+/// System volume and screen brightness for the player's swipes (lib/util/device_controls.dart).
+enum DeviceLevels {
+  /// iOS only lets an app move the system volume through this control; on screen (far outside) it also keeps the
+  /// system's own volume banner away while swiping.
+  private static let volumeView = MPVolumeView(frame: CGRect(x: -4000, y: -4000, width: 100, height: 40))
+  /// Brightness before the player changed it, put back when the player closes or the app leaves the screen.
+  private static var before: CGFloat?
+  private static var wanted: CGFloat?
+  private static var watching = false
+
+  static var volume: Double { Double(AVAudioSession.sharedInstance().outputVolume) }
+
+  private static var slider: UISlider? {
+    if volumeView.superview == nil {
+      let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows }.joined()
+      (windows.first { $0.isKeyWindow } ?? windows.first)?.addSubview(volumeView)
+    }
+    return volumeView.subviews.compactMap { $0 as? UISlider }.first
+  }
+
+  static func setVolume(_ value: Double) {
+    let ready = volumeView.superview != nil
+    let slider = slider
+    // a slider added this moment has not taken over the system's level yet and would ignore the new one
+    DispatchQueue.main.asyncAfter(deadline: .now() + (ready ? 0 : 0.1)) {
+      slider?.setValue(Float(min(max(value, 0), 1)), animated: false)
+      slider?.sendActions(for: .valueChanged)
+    }
+  }
+
+  static var brightness: Double { Double(UIScreen.main.brightness) }
+
+  /// nil gives the brightness back to the system.
+  static func setBrightness(_ value: Double?) {
+    guard let value else {
+      wanted = nil
+      restore()
+      return
+    }
+    if !watching {
+      watching = true
+      let center = NotificationCenter.default
+      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in restore() }
+      center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        if let w = wanted { apply(w) }
+      }
+    }
+    wanted = CGFloat(min(max(value, 0), 1))
+    apply(wanted!)
+  }
+
+  private static func apply(_ value: CGFloat) {
+    if before == nil { before = UIScreen.main.brightness }
+    UIScreen.main.brightness = value
+  }
+
+  private static func restore() {
+    if let b = before { UIScreen.main.brightness = b }
+    before = nil
+  }
+}
+
+/// What the screen can show, asked once by lib/player/hdr/hdr_service.dart (same answer format as HdrSupport.kt).
+enum ScreenHdr {
+  static func attach(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "torboxstrm/hdr", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "caps" else { return result(FlutterMethodNotImplemented) }
+      var headroom: CGFloat = 1
+      if #available(iOS 16.0, *) { headroom = UIScreen.main.potentialEDRHeadroom }
+      // Dolby Vision goes through mpv's renderer, never to a DV decoder: "dv" stays false
+      result([
+        "hdr10": headroom > 1, "hlg": headroom > 1, "hdr10plus": false, "dv": false, "dvProfiles": [Int](),
+        "hevcHdr10": true,
+      ])
     }
   }
 }

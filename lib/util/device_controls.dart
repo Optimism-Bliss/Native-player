@@ -3,9 +3,9 @@ import 'dart:io';
 import 'app_channel.dart';
 
 /// Media volume and window brightness for the player's swipe gestures.
-/// Android only (see MainActivity.kt); elsewhere the calls do nothing.
+/// Android (MainActivity.kt) and iOS (AppDelegate.swift); elsewhere the calls do nothing.
 class DeviceControls {
-  static bool get supported => Platform.isAndroid;
+  static bool get supported => Platform.isAndroid || Platform.isIOS;
 
   static Future<double> volume() async => await appChannel.invokeMethod<double>('getVolume') ?? 0.5;
 

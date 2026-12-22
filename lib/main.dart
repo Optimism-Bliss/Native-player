@@ -5,7 +5,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -20,6 +19,7 @@ import 'util/fullscreen.dart';
 import 'util/links.dart';
 import 'util/log.dart';
 import 'util/tv_mode.dart';
+import 'player/mpv_library.dart';
 import 'player/player_settings.dart';
 import 'player/subtitle_style.dart';
 import 'player/tv_playback_prefs.dart';
@@ -45,7 +45,6 @@ Future<void> _start() async {
     } catch (_) {}
   }
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
-  MediaKit.ensureInitialized();
   if (isDesktop) {
     await windowManager.ensureInitialized();
     // Not awaited: the Linux runner only maps the window after Flutter's first
@@ -66,6 +65,7 @@ Future<void> _start() async {
   await TvPlaybackPrefs.load();
   await SubtitleStyle.load();
   await PlayerSettings.load();
+  MpvLibrary.ensureInitialized();
   if (Platform.isAndroid) {
     // which build runs where, how much RAM is free, and why the previous run ended
     // (a TV box killed for memory leaves no error of its own in this log)

@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'package:media_kit_video/src/video_controller/platform_video_controller.dart';
 
+import 'package:media_kit_video/src/video_controller/metal_video_controller.dart';
 import 'package:media_kit_video/src/video_controller/native_video_controller/native_video_controller.dart';
 import 'package:media_kit_video/src/video_controller/android_video_controller/android_video_controller.dart';
 import 'package:media_kit_video/src/video_controller/web_video_controller/web_video_controller.dart';
@@ -82,7 +83,11 @@ class VideoController {
       await completer.future;
 
       try {
-        if (NativeVideoController.supported) {
+        if (MetalVideoController.wants(configuration)) {
+          final result = await MetalVideoController.create(player, configuration);
+          platform.complete(result);
+          notifier.value = result;
+        } else if (NativeVideoController.supported) {
           final result = await NativeVideoController.create(
             player,
             configuration,

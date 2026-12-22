@@ -12,6 +12,8 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
       let binaryMessenger = registrar.messenger()
       let registry = registrar.textures()
       let utils: UtilsProtocol? = nil
+      // TorBox STRM: picture drawn by mpv into a Metal layer (metal/MetalVideoOutput.swift)
+      registrar.register(MetalVideoOutputs(messenger: binaryMessenger), withId: MetalVideoOutputs.viewType)
     #elseif canImport(FlutterMacOS)
       let binaryMessenger = registrar.messenger
       let registry = registrar.textures
