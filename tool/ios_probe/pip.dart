@@ -21,7 +21,6 @@ import 'package:torbox_strm_player/util/log.dart';
 const base = 'http://127.0.0.1:8765';
 final _http = HttpClient();
 final nav = GlobalKey<NavigatorState>();
-final clock = Stopwatch()..start();
 late NativePlayer mpv;
 late Player player;
 
@@ -45,7 +44,7 @@ Future<bool> tripDone(String name) async {
 }
 
 Future<void> log(String m) async {
-  final line = '${(clock.elapsedMilliseconds / 1000).toStringAsFixed(2)} $m';
+  final line = '${DateTime.now().toUtc().toIso8601String().substring(11, 21)} $m';
   print('PROBE $line');
   await host('log', {'m': line});
 }
@@ -67,14 +66,14 @@ Future<String> state() async =>
     'drops=${await prop('frame-drop-count')} subpos=${await prop('sub-pos')} pan=${await prop('panscan')}';
 
 /// To another app and back, telling what happens every half second.
-Future<void> trip(String name, {Future<void> Function()? during}) async {
+Future<void> trip(String name) async {
   await log('--- $name: before  ${await state()}');
   unawaited(host('trip', {'name': name}));
   var inPip = 0;
   final sw = Stopwatch()..start();
-  while (sw.elapsed < const Duration(seconds: 90)) {
+  while (sw.elapsed < const Duration(seconds: 150)) {
     await wait(500);
-    if (Pip.active.value && ++inPip == 5) await during?.call();
+    if (Pip.active.value) inPip++;
     await log('$name  ${await state()}');
     if (await tripDone(name)) break;
   }
@@ -108,47 +107,53 @@ Future<void> open(List<String> files, {Duration start = Duration.zero}) async {
   await wait(4500); // controls fade
 }
 
+/// Only on the screen: a page that is closed in the background goes away later, over the next film.
+Future<void> close() async {
+  for (var i = 0; i < 300 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed; i++) {
+    await wait(100);
+  }
+  nav.currentState!.pop();
+  await wait(4000);
+}
+
 Future<void> run() async {
   await wait(1500);
   await log('pip available=${Pip.available} next=${MpvLibrary.next}');
   Pip.active.addListener(() => log('EVENT pip=${Pip.active.value}'));
 
-  await open(['wide.mkv', 'scope.mkv'], start: const Duration(seconds: 15));
-  await host('shot', {'name': 'a_before'});
-  await trip('a_auto');
-  // the controls are back and the picture moves again
-  await trip('b_again');
-  await trip('c_next', during: () async {
-    await log('next episode');
-    final next = PlayerHost.existing;
-    await next; // same player
-    nextEpisode();
-  });
+  // the same without the small window: what the simulator itself does to the screen
+  PlayerSettings.autoPip = false;
+  await open(['wide.mkv'], start: const Duration(seconds: 15));
+  await host('shot', {'name': 'n_before'});
+  for (final n in ['n_off1', 'n_off2']) {
+    await trip(n);
+    await player.play();
+    await wait(1500);
+    await host('shot', {'name': '${n}_play'});
+  }
+  await close();
 
+  PlayerSettings.autoPip = true;
+  await open(['wide.mkv'], start: const Duration(seconds: 15));
+  await host('shot', {'name': 'a_before'});
+  for (final n in ['a_pip1', 'a_pip2', 'a_pip3']) {
+    await trip(n);
+    await wait(1500);
+    await host('shot', {'name': '${n}_after'});
+  }
   await player.pause();
   await wait(800);
   await trip('d_paused');
-  await player.play();
-  await wait(1000);
+  await close();
 
-  nav.currentState!.pop();
-  await wait(1500);
-  await open(['hdr10.mkv']);
-  await mpv.setProperty('loop-file', 'inf');
+  await open(['hdrlong.mkv']);
   await log('hdr gamma=${await prop('video-params/gamma')} fmt=${await prop('video-params/pixelformat')}');
   await host('shot', {'name': 'e_before'});
   await trip('e_hdr');
-
-  // closed while leaving is allowed again afterwards
-  nav.currentState!.pop();
   await wait(1500);
+  await host('shot', {'name': 'e_hdr_after'});
+  await close();
   await log('closed: pip=${Pip.active.value}');
-  await open(['scope.mkv']);
-  await log('enter by hand: ${await Pip.enter()}');
-  await wait(2500);
-  await log('by hand  ${await state()}');
-  await host('shot', {'name': 'f_by_hand'});
-  await trip('f_hand');
 
   try {
     final r = await _http.postUrl(Uri.parse('$base/app.log'));
@@ -160,19 +165,6 @@ Future<void> run() async {
     await log('upload: $e');
   }
   await host('done');
-}
-
-void nextEpisode() {
-  IconButton? found;
-  void visit(Element e) {
-    final w = e.widget;
-    if (w is IconButton && (w.tooltip?.startsWith('scope.mkv') ?? false)) found ??= w;
-    e.visitChildren(visit);
-  }
-
-  WidgetsBinding.instance.rootElement!.visitChildren(visit);
-  if (found == null) log('!! no next button');
-  found?.onPressed?.call();
 }
 
 Future<void> main() async {

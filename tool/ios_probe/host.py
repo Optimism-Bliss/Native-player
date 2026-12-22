@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Host side of the player probe: serves the clips, keeps the log, takes screenshots, sends keys (adb)."""
-import http.server, os, subprocess, sys, threading, time, urllib.parse
+import http.server, os, re, subprocess, sys, threading, time, urllib.parse
 
 root, out, kind = sys.argv[1], sys.argv[2], sys.argv[3]  # kind: android | x11 | ios
 os.makedirs(out, exist_ok=True)
@@ -31,16 +31,32 @@ def cmd(x):
 # leaves the app (it may be suspended meanwhile), looks at the screen twice, comes back
 trips = set()
 
+def note(m):
+    line = time.strftime('%H:%M:%S', time.gmtime()) + '    host: ' + m
+    print(line, flush=True)
+    with open(os.path.join(out, 'probe.log'), 'a') as f:
+        f.write(line + '\n')
+
+life = ''
+
+# simulators in CI need many seconds to change apps: go by what the app reports, not by the clock
+def until(test, seconds=45):
+    end = time.time() + seconds
+    while time.time() < end and not test():
+        time.sleep(0.2)
+    note(f'life={life}')
+
 def trip(name):
-    cmd('home')  # returns once the other app is up; simulators in CI need many seconds for that
-    for i, pause in enumerate((6, 3)):
+    note('home'); cmd('home'); note('home done')
+    until(lambda: life != 'resumed')
+    for i, pause in enumerate((5, 3)):
         time.sleep(pause)
-        shot(os.path.join(out, f'{name}_{i + 1}.png'))
-    cmd('front')
-    time.sleep(0.6)
-    shot(os.path.join(out, f'{name}_back1.png'))
-    time.sleep(2.5)
-    shot(os.path.join(out, f'{name}_back2.png'))
+        shot(os.path.join(out, f'{name}_{i + 1}.png')); note(f'shot {name}_{i + 1}')
+    note('front'); cmd('front'); note('front done')
+    until(lambda: life == 'resumed')
+    for i, pause in enumerate((1, 4)):
+        time.sleep(pause)
+        shot(os.path.join(out, f'{name}_back{i + 1}.png')); note(f'shot {name}_back{i + 1}')
     trips.add(name)
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -67,6 +83,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path == '/log':
+            global life
+            m = re.search(r'life=(\w+)', q['m'][0])
+            life = m.group(1) if m else life
             print(q['m'][0], flush=True)
             with open(os.path.join(out, 'probe.log'), 'a') as f:
                 f.write(q['m'][0] + '\n')

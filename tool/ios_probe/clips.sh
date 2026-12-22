@@ -12,4 +12,6 @@ gen() {
     -sc_threshold 0 -bf 3 -c:a aac -b:a 48k -c:s srt -metadata:s:s:0 language=vie -shortest "$1/media/$5"
 }
 gen "$1" 1280 720 240 wide.mkv & gen "$1" 1920 800 60 scope.mkv & wait
+# the app takes films of a few seconds for a "file not found" notice
+ffmpeg -v error -y -stream_loop 11 -i "$(dirname "$0")/media/hdr10.mkv" -c copy "$1/media/hdrlong.mkv"
 ls -l "$1/media"

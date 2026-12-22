@@ -1,49 +1,52 @@
 name: iOS PiP probe
 
-# Test branch only: compiles the app for a real iPhone, and runs the real player on simulators (iPhone, iPad), leaving
-# the app and coming back; uploads log, screenshots and system log.
+# Test branch only: runs the real player on an iPad simulator (iPhone simulators have no Picture in Picture), leaving the
+# app and coming back, with and without the small window; uploads log, screenshots and system log.
+# Each kind of Mac builds for itself: GitHub runs out of Apple silicon ones at times.
 on:
   push:
     branches: ['test/ios-pip']
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: ios-pip
   cancel-in-progress: true
 
 env:
-  # run of this branch whose build is tested
-  BUILT_BY: '51012508834'
+  FLUTTER_VERSION: '3.50.1'
 
 jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          bash tool/ios_probe/clips.sh work
+          ffprobe -v error -show_entries format=duration -of csv=p=0 work/media/hdrlong.mkv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: work
+
   probe:
+    needs: clips
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { device: iPad, runner: macos-15-intel }
-          - { device: iPad, runner: macos-14 }
-          - { device: iPhone, runner: macos-15-intel }
+        runner: [macos-15, macos-15-intel]
     env:
-      R: ${{ matrix.device }}
+      R: iPad
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: clips
           path: work
-          run-id: ${{ env.BUILT_BY }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: runner-app
-          run-id: ${{ env.BUILT_BY }}
-          github-token: ${{ github.token }}
       - name: Simulator
         run: |
           set -euo pipefail
@@ -57,32 +60,41 @@ jobs:
           x=[x for x in d[k] if want in x['name']][0]
           print(k,x['name'],file=sys.stderr); print(x['udid'])")
           xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: |
+          flutter config --no-analytics
+          flutter build ios --simulator --debug -t tool/ios_probe/pip.dart
       - name: Run
         run: |
           set -uo pipefail
-          tar xzf Runner.app.tgz
-          export IOS_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Runner.app/Info.plist)
-          xcrun simctl install booted Runner.app
-          mkdir -p out/$R
-          python3 tool/ios_probe/host.py work out/$R ios & HOST=$!
+          xcrun simctl bootstatus booted -b
+          APP=build/ios/iphonesimulator/Runner.app
+          export IOS_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' $APP/Info.plist)
+          xcrun simctl install booted $APP
+          mkdir -p out
+          python3 tool/ios_probe/host.py work out ios & HOST=$!
           sleep 2
-          xcrun simctl launch --stdout=$PWD/out/$R/stdout.log --stderr=$PWD/out/$R/stderr.log booted "$IOS_ID"
-          END=$((SECONDS + 600))
-          while [ $SECONDS -lt $END ] && [ ! -f out/$R/done ]; do
+          xcrun simctl launch --stdout=$PWD/out/stdout.log --stderr=$PWD/out/stderr.log booted "$IOS_ID"
+          END=$((SECONDS + 1200))
+          while [ $SECONDS -lt $END ] && [ ! -f out/done ]; do
             sleep 5
             # not piped into grep -q: with pipefail the broken pipe looked like a dead app
             xcrun simctl spawn booted launchctl list > list.txt 2>/dev/null || true
             if [ -s list.txt ] && ! grep -q "$IOS_ID" list.txt; then echo "APP GONE at $SECONDS s"; break; fi
           done
-          [ -f out/$R/done ] && echo finished || echo "NOT FINISHED"
-          xcrun simctl spawn booted log show --last 12m --style compact --predicate 'process == "Runner"' 2>/dev/null | grep -E "PictureInPicture: |VideoOutput|TextureSW|[Ff]atal|terminat|flutter: " | tail -800 > out/$R/system.log || true
-          sleep 2
-          cp ~/Library/Logs/DiagnosticReports/Runner* out/$R/ 2>/dev/null || true
+          [ -f out/done ] && echo finished || echo "NOT FINISHED"
+          xcrun simctl spawn booted log show --last 22m --style compact --predicate 'process == "Runner"' 2>/dev/null | grep -E "PictureInPicture: |VideoOutput|TextureSW|[Ff]atal|terminat|flutter: " | tail -800 > out/system.log || true
+          ls -la ~/Library/Logs/DiagnosticReports > out/crashes.txt 2>&1 || true
+          cp ~/Library/Logs/DiagnosticReports/{Runner,SpringBoard,pegasus,backboardd}* out/ 2>/dev/null || true
+          for f in out/*.png; do sips -Z 900 "$f" >/dev/null 2>&1 || true; done
           kill $HOST || true
-          [ -f out/$R/done ]
+          [ -f out/done ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-pip-${{ matrix.device }}-${{ matrix.runner }}
+          name: ios-pip-${{ matrix.runner }}
           path: out
