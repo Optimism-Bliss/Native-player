@@ -16,7 +16,9 @@ public class TextureSWContext {
   private static func createPixelBuffer(_ size: CGSize) -> CVPixelBuffer {
     let attrs =
       [
-        kCVPixelBufferMetalCompatibilityKey: true
+        kCVPixelBufferMetalCompatibilityKey: true,
+        // TorBox STRM: the small window (Picture in Picture) is drawn by another process
+        kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
       ] as CFDictionary
 
     var pixelBuffer: CVPixelBuffer?

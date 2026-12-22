@@ -19,6 +19,21 @@ enum SmallPicture {
     return CGSize(width: even(w), height: even(h))
   }
 
+  /// mpv leaves 0 in the fourth byte of every pixel ("bgr0"), the pixel buffer calls that byte alpha: iOS' small window
+  /// takes such a picture for a fully transparent one and stays black. The buffer must be locked for writing.
+  static func makeOpaque(_ picture: CVPixelBuffer) {
+    guard let base = CVPixelBufferGetBaseAddress(picture) else { return }
+    let buffer = vImage_Buffer(
+      data: base,
+      height: vImagePixelCount(CVPixelBufferGetHeight(picture)),
+      width: vImagePixelCount(CVPixelBufferGetWidth(picture)),
+      rowBytes: CVPixelBufferGetBytesPerRow(picture))
+    // mask 1: the last of the four bytes
+    _ = withUnsafePointer(to: buffer) {
+      vImageOverwriteChannelsWithScalar_ARGB8888(255, $0, $0, 1, vImage_Flags(kvImageNoFlags))
+    }
+  }
+
   /// mpv's CPU renderer does not tone-map: an HDR10 / Dolby Vision film comes out with its PQ signal in 8 bits, dark
   /// and grey when shown as it is. Brings it to SDR brightness with one table for the three colours, in place. The
   /// wide primaries are only named: the system converts them. HLG is made to be shown on SDR screens as it is.
