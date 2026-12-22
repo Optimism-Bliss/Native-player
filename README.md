@@ -42,7 +42,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 - Phát lên TV qua **DLNA** (tuỳ chọn, mặc định tắt; bật ở Cài đặt trình phát → Phát lên TV): tìm TV trong mạng nhà, chỉnh âm lượng và phụ đề trên TV. TV không phát được bản đang chọn thì app đề xuất bản khác. Chi tiết: [`docs/dlna.md`](docs/dlna.md).
 - Tự chuyển tập kế khi hết tập. Tiến độ được gửi thẳng về máy chủ, có hàng chờ khi mất mạng.
 - Nhớ tiếng và phụ đề đã chọn theo từng bộ; nhớ độ sáng, âm lượng và tốc độ giữa các lần mở.
-- Chương phim, hình trong hình (PiP) trên Android, khớp tần số quét màn hình với phim, ba kiểu khung hình (vừa / lấp đầy / kéo giãn) kèm phóng to và kéo hình trên màn cảm ứng.
+- Chương phim, hình trong hình (PiP) trên Android và iPhone / iPad (iOS 15 trở lên; phần iOS mới chạy trên máy ảo, chưa thử trên máy thật), khớp tần số quét màn hình với phim, ba kiểu khung hình (vừa / lấp đầy / kéo giãn) kèm phóng to và kéo hình trên màn cảm ứng.
 
 ### Phụ đề
 
