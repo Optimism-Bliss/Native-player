@@ -159,6 +159,7 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
     ]
 
     mpv_render_context_render(renderContext, &params)
+    SmallPicture.makeOpaque(textureContext!.pixelBuffer)
     finishing?(textureContext!.pixelBuffer)
 
     textureContexts.pushAsReady(textureContext!)
