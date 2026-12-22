@@ -30,8 +30,7 @@ jobs:
           name: clips
           path: work
 
-  probe:
-    needs: clips
+  build:
     runs-on: macos-15
     timeout-minutes: 80
     steps:
@@ -53,15 +52,37 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: clips
-          path: work
       - name: Build
         run: |
           flutter config --no-analytics
           flutter build ios --simulator --debug -t tool/ios_probe/main.dart
           ls build/ios/iphonesimulator/Runner.app/Frameworks
+      - run: tar czf Runner.app.tgz -C build/ios/iphonesimulator Runner.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runner-app
+          path: Runner.app.tgz
+
+  # one simulator per renderer, at the same time
+  probe:
+    needs: [clips, build]
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [gpuNext, auto]
+    env:
+      R: ${{ matrix.renderer }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips
+          path: work
+      - uses: actions/download-artifact@v4
+        with:
+          name: runner-app
       - name: Simulator
         run: |
           set -euo pipefail
@@ -78,25 +99,31 @@ jobs:
       - name: Run
         run: |
           set -uo pipefail
-          APP=build/ios/iphonesimulator/Runner.app
+          tar xzf Runner.app.tgz
+          APP=Runner.app
           export IOS_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' $APP/Info.plist)
           xcrun simctl install booted $APP
-          for r in gpuNext auto; do
-            echo "=== $r"
-            echo $r > work/renderer.txt
-            python3 tool/ios_probe/host.py work out/$r ios & HOST=$!
-            sleep 1
-            xcrun simctl launch --console-pty booted "$IOS_ID" > out/$r/console.log 2>&1 &
-            for i in $(seq 1 140); do [ -f out/$r/done ] && break; sleep 3; done
-            [ -f out/$r/done ] && echo finished || echo "TIMEOUT"
-            xcrun simctl io booted screenshot out/$r/final.png || true
-            xcrun simctl terminate booted "$IOS_ID" || true
-            kill $HOST; wait $HOST 2>/dev/null
-            tail -60 out/$r/console.log
+          mkdir -p out/$R
+          echo $R > work/renderer.txt
+          python3 tool/ios_probe/host.py work out/$R ios & HOST=$!
+          for i in $(seq 1 60); do curl -sfo /dev/null http://127.0.0.1:8765/renderer.txt && break; sleep 0.5; done
+          xcrun simctl launch --stdout=$PWD/out/$R/stdout.log --stderr=$PWD/out/$R/stderr.log booted "$IOS_ID"
+          for i in $(seq 1 100); do
+            [ -f out/$R/done ] && break
+            sleep 3
+            xcrun simctl spawn booted launchctl list 2>/dev/null | grep -q "$IOS_ID" || { echo "APP GONE after $((i * 3)) s"; break; }
           done
-          cp ~/Library/Logs/DiagnosticReports/Runner* out/ 2>/dev/null || true
+          [ -f out/$R/done ] && echo finished || echo "NOT FINISHED"
+          xcrun simctl io booted screenshot out/$R/final.png || true
+          xcrun simctl spawn booted log show --last 6m --style compact --predicate 'process == "Runner"' 2>/dev/null | tail -400 > out/$R/system.log || true
+          xcrun simctl terminate booted "$IOS_ID" || true
+          sleep 3
+          cp ~/Library/Logs/DiagnosticReports/Runner* out/$R/ 2>/dev/null || true
+          kill $HOST || true
+          tail -40 out/$R/stderr.log out/$R/stdout.log || true
+          [ -f out/$R/done ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-gpu-next
+          name: ios-gpu-next-${{ matrix.renderer }}
           path: out
