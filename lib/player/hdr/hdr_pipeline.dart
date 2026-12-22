@@ -200,7 +200,8 @@ class HdrPlan {
 
 /// Chooses the pipeline. [dovi] comes from the file's configuration record (dovi_probe.dart);
 /// [signal] from the decoder once the stream is open (null before that: a Dolby Vision plan is
-/// already possible, a plain HDR10 one waits for the signal).
+/// already possible, a plain HDR10 one waits for the signal). [metal]: iOS GPU Next, where mpv sends HDR to the screen
+/// itself and VideoToolbox leaves the Dolby Vision RPU on the frames (ffmpeg parses the stream, the chip only decodes).
 HdrPlan planHdr({
   required PlayerEngine engine,
   required DeviceHdrCaps device,
@@ -208,6 +209,7 @@ HdrPlan planHdr({
   VideoSignal? signal,
   bool zeroCopy = false,
   bool gpuNext = false,
+  bool metal = false,
 }) {
   final transfer = signal?.transfer ?? Transfer.unknown;
   if (!device.known) {
@@ -227,8 +229,8 @@ HdrPlan planHdr({
       reason: 'không biết khả năng của thiết bị',
     );
   }
-  // mpv shows HDR through its own renderer: SDR output only (no HDR swapchain on Android GL).
-  final canOutputHdr = engine == PlayerEngine.media3;
+  // mpv shows HDR through its own renderer: SDR output only on Android GL (no HDR swapchain), HDR on iOS Metal.
+  final canOutputHdr = engine == PlayerEngine.media3 || metal;
   final copyNeeded = engine == PlayerEngine.mpv && zeroCopy;
 
   HdrPlan baseOrHdr(
@@ -301,6 +303,15 @@ HdrPlan planHdr({
         : device.dvDecoderProfiles.contains(dovi.profile)
         ? 'màn hình không hiển thị Dolby Vision nên dùng lớp nền'
         : 'bộ giải mã DV của máy không hỗ trợ profile ${dovi.profile}';
+    if (base == BaseLayer.none && metal) {
+      return HdrPlan(
+        pipeline: Pipeline.dolbyVisionConvert,
+        source: label,
+        output: device.displayHdr ? 'HDR10 (libplacebo chuyển đổi Dolby Vision)' : 'SDR (libplacebo chuyển đổi Dolby Vision)',
+        reason: 'gpu-next đọc RPU của ${dovi.label}',
+        baseLayer: base,
+      );
+    }
     if (base == BaseLayer.none && engine == PlayerEngine.mpv && gpuNext) {
       // libplacebo (gpu-next) reshapes IPTPQc2 using the RPU; ffmpeg only exposes the RPU when it decodes
       // HEVC itself, so this path is software decoding (heavy at 4K): said out loud, never silent.

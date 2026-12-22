@@ -17,6 +17,7 @@ import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
 import 'media3_player.dart';
+import 'mpv_library.dart';
 import 'subtitle_style.dart';
 import 'tls_ca.dart';
 import 'player_settings.dart';
@@ -112,19 +113,24 @@ class PlayerHost {
   static bool perFileGpuNextStarting = false;
   static void Function()? onGpuNextFailed;
 
-  static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
+  static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.next;
+
+  /// mpv opens its own video output (`--vo`): Android surface, iOS Metal layer. Desktop renders into a texture.
+  static bool get _ownsVo => Platform.isAndroid || MpvLibrary.next;
 
   /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
-  /// for that file only, even when the setting keeps the legacy renderer for everything else.
-  static bool get _gpuNextAvailable => Platform.isAndroid && !PlayerSettings.gpuNextFailed;
+  /// for that file only, even when the setting keeps the legacy renderer for everything else. iOS: the whole run.
+  static bool get _gpuNextAvailable => _ownsVo && !PlayerSettings.gpuNextFailed;
 
   /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
-  static String get baseHwdec => TvPlaybackPrefs.zeroCopy
+  static String get baseHwdec => MpvLibrary.next
+      ? 'videotoolbox'
+      : TvPlaybackPrefs.zeroCopy
       ? 'mediacodec,mediacodec-copy'
       : (TvPlaybackPrefs.available ? 'mediacodec-copy' : 'auto-safe');
 
   static Future<PlayerHost> _create() async {
-    MediaKit.ensureInitialized();
+    MpvLibrary.ensureInitialized();
     final fontsDir = await SubtitleFonts.prepare();
     final player = Player(
       configuration: const PlayerConfiguration(
@@ -148,13 +154,13 @@ class PlayerHost {
         : desktopRendererRequest();
     renderer = RendererState(requested: request);
     final rendererTarget = player.platform;
-    if (!Platform.isAndroid && _rendererManaged && rendererTarget is NativePlayer) {
+    if (!_ownsVo && _rendererManaged && rendererTarget is NativePlayer) {
       // read by the native Render API code when the output is created (before VideoController below)
       await rendererTarget.setProperty('user-data/torbox/renderer-request', request);
     }
-    // Android drives mpv with --vo (gpu / gpu-next); desktop keeps media_kit's `libmpv` output and picks the renderer
+    // Android and iOS' GPU Next drive mpv with --vo; desktop keeps media_kit's `libmpv` output and picks the renderer
     // through the Render API. Other platforms are untouched.
-    final vo = Platform.isAndroid ? request : null;
+    final vo = _ownsVo ? request : null;
     final video = VideoController(
       player,
       configuration: zeroCopy
@@ -195,8 +201,9 @@ class PlayerHost {
     });
     final native = player.platform;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
-    if (native is NativePlayer && Platform.isAndroid) {
-      // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give mbedtls a CA bundle. Without one every
+    if (native is NativePlayer && _ownsVo) {
+      // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give its TLS library a CA bundle (neither Android nor
+      // iOS lets it read the system store). Without one every
       // https link fails, so fall back to no verification (the behaviour of the older libmpv) rather than no playback.
       final ca = await TlsCa.prepare();
       if (ca != null) {
@@ -349,8 +356,8 @@ class PlaybackController {
   bool _iosTenBit = false;
   bool _iosSoftware = false;
 
-  /// The decoder in its base mode keeps HDR frames away from mpv's renderer (Android zero-copy, iOS always).
-  static bool get _decoderHidesHdr => Platform.isIOS || TvPlaybackPrefs.zeroCopy;
+  /// The decoder in its base mode keeps HDR frames away from mpv's renderer (Android zero-copy, iOS with the old library).
+  static bool get _decoderHidesHdr => MpvLibrary.iosLegacy || TvPlaybackPrefs.zeroCopy;
   PlayerEngine get _engine => isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
 
   final List<StreamSubscription<Object?>> _subs = [];
@@ -617,6 +624,7 @@ class PlaybackController {
       engine: _engine,
       zeroCopy: _decoderHidesHdr,
       gpuNext: PlayerHost._gpuNextAvailable,
+      metal: MpvLibrary.next,
     );
     if (_disposed || generation != _openGeneration) return;
     _dovi = hdr.dovi;
@@ -762,7 +770,7 @@ class PlaybackController {
     // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
     // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
     final String? want;
-    if (Platform.isIOS) {
+    if (MpvLibrary.iosLegacy) {
       want = _iosSoftware
           ? 'no'
           : (plan.forceCopyDecode || _iosTenBit)
@@ -782,11 +790,11 @@ class PlaybackController {
     await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
     if (want == _hwdecOverride) return;
     // read when the decoder is (re)created, so before hwdec
-    if (Platform.isIOS) await n.setProperty('videotoolbox-format', want == 'videotoolbox-copy' ? 'p010' : 'no');
+    if (MpvLibrary.iosLegacy) await n.setProperty('videotoolbox-format', want == 'videotoolbox-copy' ? 'p010' : 'no');
     await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
     _hwdecOverride = want;
     if (want != null) {
-      final why = Platform.isIOS
+      final why = MpvLibrary.iosLegacy
           ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
           : (want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được');
       appLog('hdr: hwdec=$want cho ${plan.source} ($why)');
@@ -797,7 +805,7 @@ class PlaybackController {
   /// signal is hidden from mpv (see [_iosTenBit]). Restarts the decoder one step further (P010 copy, then software)
   /// and plans again with the real signal. True when it took over [_hdrAfterLoad].
   Future<bool> _iosUnhideTenBit() async {
-    if (!Platform.isIOS || isMedia3 || _iosSoftware) return false;
+    if (!MpvLibrary.iosLegacy || isMedia3 || _iosSoftware) return false;
     Future<bool> hidden() async {
       if (!(await _prop('hwdec-current')).startsWith('videotoolbox')) return false;
       return (await _prop('video-params/pixelformat')).startsWith('bgr') ||
@@ -844,6 +852,7 @@ class PlaybackController {
           dovi: _dovi,
           zeroCopy: _decoderHidesHdr,
           gpuNext: PlayerHost._gpuNextAvailable,
+          metal: MpvLibrary.next,
         );
         appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
         hdrPlan.value = plan;
@@ -890,6 +899,7 @@ class PlaybackController {
       signal: VideoSignal(transfer: transfer, primaries: primaries),
       zeroCopy: _decoderHidesHdr,
       gpuNext: PlayerHost._gpuNextAvailable,
+      metal: MpvLibrary.next,
     );
     if (_disposed) return;
     await _verifyRenderer();
@@ -907,7 +917,7 @@ class PlaybackController {
     String note = '';
     // A per-file vo (Dolby Vision P5) is not the app's renderer: do not record it as the verified one.
     if (_voOverride != null) return;
-    if (Platform.isAndroid) {
+    if (PlayerHost._ownsVo) {
       active = await _prop('current-vo'); // mpv reports the selected vo for the --vo path
       if (active.isEmpty) return;
     } else {
@@ -1836,7 +1846,7 @@ class PlaybackController {
       _hwdecOverride = null;
       final n = player.platform;
       if (n is NativePlayer) {
-        if (Platform.isIOS) await n.setProperty('videotoolbox-format', 'no');
+        if (MpvLibrary.iosLegacy) await n.setProperty('videotoolbox-format', 'no');
         await n.setProperty('hwdec', PlayerHost.baseHwdec);
       }
     }

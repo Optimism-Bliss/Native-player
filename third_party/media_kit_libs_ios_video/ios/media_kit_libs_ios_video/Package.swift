@@ -1,6 +1,7 @@
 // swift-tools-version: 5.9
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
+import Foundation
 import PackageDescription
 
 let libmpvTargets = [
@@ -45,7 +46,14 @@ let libmpvChecksums = [
     "Uchardet": "4c68da0007e08a1cfa73e04c4eb8eb7533e13b4cc3ef7c768806dc69c9563081",
     "Xml2": "a16c5faef734c84048637f5bc6a3b58b79d696ce908f2e57b309e9b76023b7f1"
 ]
-let libmpvProductTargets: [String] = ["media_kit_libs_ios_video"] + libmpvTargets
+// TorBox STRM: a second, newer libmpv (mpv 0.42 + libplacebo + MoltenVK) for the "GPU Next" renderer, built by
+// tool/ios_mpv/build.sh. Optional: without the file the package is media-kit's alone.
+let mpvNext = "Frameworks/MpvNext.xcframework"
+let hasMpvNext = FileManager.default.fileExists(
+    atPath: URL(fileURLWithPath: #file).deletingLastPathComponent().appendingPathComponent(mpvNext).path)
+let mpvNextTargets: [Target] = hasMpvNext ? [.binaryTarget(name: "MpvNext", path: mpvNext)] : []
+
+let libmpvProductTargets: [String] = ["media_kit_libs_ios_video"] + libmpvTargets + (hasMpvNext ? ["MpvNext"] : [])
 
 let package = Package(
     name: "media_kit_libs_ios_video",
@@ -63,7 +71,7 @@ let package = Package(
             url: "\(libmpvArtifactBase)_\(framework).zip",
             checksum: libmpvChecksums[framework]!
         )
-    } + [
+    } + mpvNextTargets + [
         .target(
             name: "media_kit_libs_ios_video",
             dependencies: libmpvTargets.map { framework in .target(name: framework) },

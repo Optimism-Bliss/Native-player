@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../util/log.dart';
+import '../mpv_library.dart';
 import 'dovi_config.dart';
 import 'dovi_probe.dart';
 import 'hdr_pipeline.dart';
@@ -27,17 +28,17 @@ class HdrService {
   static Future<DeviceHdrCaps>? _caps;
   static final Map<String, DoviConfig?> _dovi = {};
 
-  /// Android: the platform tells us what it can do. iOS: nothing to ask, the libmpv shipped there (mpv 0.36, no
-  /// libplacebo, OpenGL ES into an 8-bit texture) has one fixed behaviour: SDR output, no Dolby Vision reshaping.
-  static bool get enabled => defaultTargetPlatform == TargetPlatform.android || _ios;
-  static bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
+  /// Android, and iOS with GPU Next: the platform tells us what it can do. iOS with media-kit's libmpv (mpv 0.36, no
+  /// libplacebo, OpenGL ES into an 8-bit texture): one fixed behaviour, SDR output and no Dolby Vision reshaping.
+  static bool get enabled =>
+      defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
 
   /// Display HDR types and decoders of this device, asked once.
   static Future<DeviceHdrCaps> caps() => _caps ??= _query();
 
   static Future<DeviceHdrCaps> _query() async {
     if (!enabled) return const DeviceHdrCaps.unknown();
-    if (_ios) {
+    if (MpvLibrary.iosLegacy) {
       appLog('hdr: iOS: libmpv xuất SDR (ánh xạ tông), không có bộ chuyển Dolby Vision');
       return const DeviceHdrCaps(); // known, SDR output only, no DV decoder
     }
@@ -91,6 +92,7 @@ class HdrService {
     required PlayerEngine engine,
     required bool zeroCopy,
     bool gpuNext = false,
+    bool metal = false,
   }) async {
     final caps = await HdrService.caps();
     final dovi = caps.known ? await probe(key, url) : null;
@@ -100,6 +102,7 @@ class HdrService {
       dovi: dovi,
       zeroCopy: zeroCopy,
       gpuNext: gpuNext,
+      metal: metal,
     );
     if (dovi != null) {
       appLog('hdr: ${dovi.label} level ${dovi.level} compat ${dovi.blCompat} -> $plan');

@@ -16,6 +16,7 @@ import 'package:media_kit_video/src/utils/dispose_safe_notifer.dart';
 
 import 'package:media_kit_video/src/utils/wakelock.dart';
 import 'package:media_kit_video/src/video_view_parameters.dart';
+import 'package:media_kit_video/src/video_controller/metal_video_controller.dart';
 import 'package:media_kit_video/src/video_controller/video_controller.dart';
 import 'package:media_kit_video/src/video_controller/platform_video_controller.dart';
 
@@ -386,13 +387,21 @@ class VideoState extends State<Video> with WidgetsBindingObserver {
             child: Stack(
               fit: StackFit.expand,
               children: [
+                // TorBox STRM: a Metal output fills the whole area, mpv places the picture inside it.
+                ValueListenableBuilder<PlatformVideoController?>(
+                  valueListenable: widget.controller.notifier,
+                  builder: (context, output, _) => output is MetalVideoController
+                      ? output.view()
+                      : const SizedBox.shrink(),
+                ),
                 ClipRect(
                   child: FittedBox(
                     fit: videoViewParameters.fit,
                     alignment: videoViewParameters.alignment,
                     child: ValueListenableBuilder<PlatformVideoController?>(
                       valueListenable: widget.controller.notifier,
-                      builder: (context, notifier, _) => notifier == null
+                      builder: (context, notifier, _) => notifier == null ||
+                              notifier is MetalVideoController
                           ? const SizedBox.shrink()
                           : ValueListenableBuilder<int?>(
                               valueListenable: notifier.id,
