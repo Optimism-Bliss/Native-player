@@ -30,11 +30,19 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
       utils: utils
     )
     registrar.addMethodCallDelegate(instance, channel: channel)
+    #if os(iOS)
+      // TorBox STRM: pip/PictureInPicture.swift
+      if #available(iOS 15.0, *) {
+        instance.pictureInPicture = PictureInPicture(
+          messenger: binaryMessenger, outputs: instance.videoOutputManager)
+      }
+    #endif
   }
 
   private let channel: FlutterMethodChannel
   private let videoOutputManager: VideoOutputManager
   private let utils: UtilsProtocol?
+  private var pictureInPicture: AnyObject?
 
   init(
     registry: FlutterTextureRegistry,

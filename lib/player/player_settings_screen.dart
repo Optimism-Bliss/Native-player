@@ -219,7 +219,10 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             if (Pip.available)
               _switch(
                 'Hình trong hình (PiP)',
-                'Đang xem mà bấm Home thì phim thu thành cửa sổ nhỏ',
+                Platform.isIOS
+                    ? 'Đang xem mà về Màn hình chính thì phim thu thành cửa sổ nhỏ. Không thấy cửa sổ thì bật mục tự động '
+                          'bắt đầu trong Cài đặt iOS → Cài đặt chung → Hình trong hình'
+                    : 'Đang xem mà bấm Home thì phim thu thành cửa sổ nhỏ',
                 PlayerSettings.autoPip,
                 (v) => _set(() => PlayerSettings.autoPip = v),
                 icon: IconsaxPlusLinear.screenmirroring,

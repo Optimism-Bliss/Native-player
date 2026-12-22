@@ -43,6 +43,11 @@ public class VideoOutputManager: NSObject {
     )
   }
 
+  /// TorBox STRM: for Picture in Picture.
+  func output(_ handle: Int64) -> VideoOutput? {
+    videoOutputs[handle]
+  }
+
   public func destroy(
     handle: Int64
   ) {

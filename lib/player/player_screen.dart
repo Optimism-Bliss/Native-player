@@ -145,17 +145,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!mounted) return;
       _applyFit();
       unawaited(_restoreLevels());
+      Pip.follow(c.player);
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
-        // phones: Home while playing shrinks the film into a small window
-        final w = c.player.state.width ?? 16, h = c.player.state.height ?? 9;
-        Pip.arm(playing && PlayerSettings.autoPip, width: w, height: h);
+        _armPip(playing);
       });
+      if (c.player.state.playing) _armPip(true); // started before anyone listened
       Pip.onDismissed = () {
         if (mounted) c.player.pause();
       };
+      Pip.onSkip = c.seekRelative;
+      if (Platform.isIOS) _lifecycle = AppLifecycleListener(onStateChange: _onIosLifecycle);
       Pip.active.addListener(_onPip);
     }, onError: (_) {});
+  }
+
+  /// Phones: Home while playing shrinks the film into a small window.
+  void _armPip(bool playing) {
+    final w = c.player.state.width ?? 16, h = c.player.state.height ?? 9;
+    Pip.arm(playing && PlayerSettings.autoPip, width: w, height: h);
+  }
+
+  AppLifecycleListener? _lifecycle;
+
+  /// iOS: leaving the app pauses the film (as [Video] does elsewhere), unless it goes on in the small window. iOS
+  /// opens that window while the app leaves; a moment later it is known for sure.
+  Future<void> _onIosLifecycle(AppLifecycleState state) async {
+    if (state != AppLifecycleState.paused && state != AppLifecycleState.detached) return;
+    if (!c.player.state.playing || Pip.active.value) return;
+    if (Pip.available && PlayerSettings.autoPip) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted || Pip.active.value || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+    }
+    await c.player.pause();
   }
 
   StreamSubscription<bool>? _playingSub;
@@ -213,8 +235,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(PlayerSettings.saveLast());
     }
     Pip.active.removeListener(_onPip);
-    Pip.onDismissed = null;
-    Pip.arm(false);
+    _lifecycle?.dispose();
+    unawaited(Pip.release());
     _hideTimer?.cancel();
     _seekFlashTimer?.cancel();
     _focus.dispose();
@@ -773,6 +795,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (Pip.active.value) {
       _hideTimer?.cancel();
       setState(() => _overlay = false);
+      if (c.initialized) c.raiseSubtitles(false);
+      // Android lays the screen out again in the window's shape; on iOS the app does not draw meanwhile, and the window
+      // has the film's shape: no black bars for subtitles to sit in
+      if (Platform.isIOS) unawaited(c.setPictureMode(null));
     } else {
       setState(() {});
     }
@@ -853,6 +879,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     controls: NoVideoControls,
                     fill: Colors.black,
                     fit: _fit.boxFit,
+                    pauseUponEnteringBackgroundMode: !Platform.isIOS, // see _onIosLifecycle
                     // libass renders every subtitle format inside mpv (styled ASS included).
                     subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
                   ),
