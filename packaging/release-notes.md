@@ -3,6 +3,8 @@
 - **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.
 - **Lấp đầy:** phụ đề dài không còn bị cắt ở hai mép màn hình.
 
+Cần máy chủ bản 2.5.26 trở lên — hãy cập nhật máy chủ trước khi cập nhật app.
+
 **Có gì mới trong 2.5.3**
 - **Xem dọc trên điện thoại:** trong trình phát có nút **Xem dọc / Xem ngang** — tiện cho phim ngắn, clip quay dọc. Mở phim vẫn mặc định xem ngang như trước. Màn hình hẹp xếp các nút thành 2 hàng cho dễ bấm.
 - **Chỉnh độ trễ phụ đề nhanh hơn:** thanh kéo ±10 giây, hoặc bấm vào con số để gõ đúng số giây.

@@ -67,6 +67,15 @@ class ServerStore {
   }
 }
 
+/// First page the app opens on [server]: the server sets the cookie that marks
+/// this WebView as the app (needed when the server runs with `APP_ONLY=on`,
+/// where browsers get 404), then redirects to [next]. Needs a server that has
+/// the `/app` route.
+Uri appEntry(Uri server, [String? next]) {
+  final n = next ?? (server.path.isEmpty ? '/' : server.path);
+  return server.replace(path: '/app', queryParameters: {'next': n});
+}
+
 enum ProbeResult { ok, notTorboxStrm, unreachable, certificate }
 
 /// Checks that the address answers like a TorBox STRM server (`GET /health` → `ok`).
