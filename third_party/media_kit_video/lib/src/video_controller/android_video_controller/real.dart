@@ -160,6 +160,7 @@ class AndroidVideoController extends PlatformVideoController {
   Future<void> setPadAspect(double? aspect) async {
     if (aspect == padAspect) return;
     padAspect = aspect;
+    if (!await padTurn()) return;
     await lock.synchronized(() => _applySurfaceSize(inPlace: true));
   }
 
