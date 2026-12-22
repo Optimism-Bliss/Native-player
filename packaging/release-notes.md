@@ -5,6 +5,10 @@
 - **Đang dừng phim mà xoay dọc / ngang (Android):** hình hiện lại ngay, không còn màn hình đen.
 - **iPhone / iPad – hình trong hình (PiP):** đang xem mà về Màn hình chính hoặc mở app khác thì phim thu thành cửa sổ nhỏ, xem tiếp được, có nút dừng và tua; mở lại app là về trình phát. Cần iOS 15 trở lên. Tắt được ở Cài đặt trình phát → Hình trong hình.
 - **iPhone / iPad – phim đã tải:** cập nhật app xong phim đã tải vẫn còn trong danh sách; đang tải mà rời app thì quay lại sẽ tải tiếp, không báo lỗi.
+- **iPhone / iPad – vuốt mép màn hình** để chỉnh độ sáng (bên trái) và âm lượng (bên phải) như trên Android.
+- **Mở lại phim đang xem dở khi mạng chậm:** phim không còn phát lại từ đầu.
+- **Phim HDR mở nhanh** không còn bị nhận nhầm là phim thường; các nút trong trình phát bấm nhạy hơn.
+- **Phát trên TV:** bản dịch phụ đề và giờ đã khớp trên điện thoại được chuyển sang TV.
 
 Cần máy chủ bản 2.5.26 trở lên — hãy cập nhật máy chủ trước khi cập nhật app.
 
