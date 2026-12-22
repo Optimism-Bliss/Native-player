@@ -18,4 +18,15 @@ void main() {
     // kích thước chẵn
     expect(h.isEven && w2.isEven, isTrue);
   });
+
+  test('khung đệm không vượt giới hạn texture', () {
+    // phim 4K 16:9 trên điện thoại cầm dọc: 3840 × 8300 → thu nhỏ, giữ tỉ lệ màn hình
+    final (w, h) = PlatformVideoController.paddedSize(3840, 2160, 1080 / 2400, maxSide: 4096);
+    expect(h, 4096);
+    expect(w.isEven, isTrue);
+    expect((w / h - 1080 / 2400).abs(), lessThan(0.01));
+    // không đệm (cùng tỉ lệ), hoặc cạnh dài là của chính phim: không thu nhỏ
+    expect(PlatformVideoController.paddedSize(7680, 4320, 16 / 9, maxSide: 4096), (7680, 4320));
+    expect(PlatformVideoController.paddedSize(7680, 3200, 16 / 9, maxSide: 4096).$1, 7680);
+  });
 }

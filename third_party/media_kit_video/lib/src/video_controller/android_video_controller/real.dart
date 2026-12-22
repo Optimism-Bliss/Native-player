@@ -132,7 +132,7 @@ class AndroidVideoController extends PlatformVideoController {
   /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars).
   Future<void> _applySurfaceSize() async {
     if (_videoWidth == 0 || _videoHeight == 0) return;
-    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect);
+    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096);
     final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
     if (isSame) return;
     final handle = await player.handle;

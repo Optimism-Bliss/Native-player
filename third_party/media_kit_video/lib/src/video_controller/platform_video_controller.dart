@@ -60,14 +60,20 @@ abstract class PlatformVideoController {
     padAspect = aspect;
   }
 
-  /// Output size for a video of [w] × [h] padded to [aspect] (never smaller than the video).
-  static (int, int) paddedSize(int w, int h, double? aspect) {
+  /// Output size for a video of [w] × [h] padded to [aspect]. Not smaller than the video, unless the padded side would
+  /// exceed [maxSide] (4K film on a portrait phone: 3840 × 8300, over the texture limit of many GPUs): then the whole
+  /// output is scaled down to it.
+  static (int, int) paddedSize(int w, int h, double? aspect, {int maxSide = 8192}) {
     if (aspect == null || !aspect.isFinite || aspect <= 0 || w <= 0 || h <= 0) return (w, h);
     final video = w / h;
     if ((video - aspect).abs() < 0.01) return (w, h);
     // even sizes: some GPU drivers dislike odd surface sizes
-    if (aspect > video) return (((h * aspect).round() + 1) & ~1, h);
-    return (w, ((w / aspect).round() + 1) & ~1);
+    int even(double v) => (v.round() + 1) & ~1;
+    final (pw, ph) = aspect > video ? (even(h * aspect), h) : (w, even(w / aspect));
+    final longest = pw > ph ? pw : ph;
+    if (longest <= maxSide || longest == w || longest == h) return (pw, ph);
+    final k = maxSide / longest;
+    return (even(pw * k), even(ph * k));
   }
 
   /// A [Future] that completes when the first video frame has been rendered.

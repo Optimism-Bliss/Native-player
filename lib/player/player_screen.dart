@@ -209,7 +209,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _seekFlashTimer?.cancel();
     _focus.dispose();
     _levelTimer?.cancel();
-    _paramsSub?.cancel();
     _level.dispose();
     // Brightness was only changed for this screen: hand it back to the system.
     if (_brightnessChanged) DeviceControls.setBrightness(null).catchError((_) {});
@@ -800,26 +799,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  StreamSubscription<VideoParams>? _paramsSub;
-
-  /// In "fill" mode the frame is wider/taller than the screen; tell the
-  /// controller how much of it is cut off below so subtitles stay visible.
-  void _syncFrameCrop() {
-    if (!mounted || !c.initialized) return;
-    final screen = MediaQuery.sizeOf(context);
-    final v = c.player.state.videoParams;
-    final w = (v.dw ?? v.w ?? 0).toDouble();
-    final h = (v.dh ?? v.h ?? 0).toDouble();
-    var hidden = 0.0;
-    if (_fit == VideoFit.cover && w > 0 && h > 0 && screen.width > 0 && screen.height > 0) {
-      final videoAspect = (v.aspect != null && v.aspect! > 0) ? v.aspect! : w / h;
-      final screenAspect = screen.width / screen.height;
-      // Video narrower than the screen: width fills, top and bottom are cut.
-      if (videoAspect < screenAspect) hidden = (1 - videoAspect / screenAspect) / 2;
-    }
-    c.setFrameCrop(hidden);
-  }
-
   /// "Tự do" (touch screens): pinch to zoom 1–5×, drag with one finger to move the picture.
   double _freeScale = 1, _freeScaleStart = 1;
   Offset _freeOffset = Offset.zero;
@@ -838,8 +817,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _buildPlayer(BuildContext context) {
-    _paramsSub ??= c.player.stream.videoParams.listen((_) => _syncFrameCrop());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncFrameCrop());
     return MouseRegion(
       cursor: _overlay ? SystemMouseCursors.basic : SystemMouseCursors.none,
       onHover: _touch ? null : (_) => _showOverlay(),
@@ -852,11 +829,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           else if (_videoVisible)
             LayoutBuilder(
               builder: (context, box) {
-                // "Vừa màn hình": mpv draws the black bars itself (output widened to the screen's shape),
-                // so subtitles can be moved down below the picture. Other modes: output = picture.
+                // mpv's output has the screen's shape in every mode and mpv fits / crops / stretches inside it:
+                // switching modes never resizes the output (that stalls playback on Android). The BoxFit below
+                // then has nothing left to do, except before the first resize.
                 final aspect = box.maxHeight > 0 ? box.maxWidth / box.maxHeight : null;
-                final pad = _fit == VideoFit.contain ? aspect : null;
-                WidgetsBinding.instance.addPostFrameCallback((_) => c.setLetterbox(pad));
+                final fit = _fit;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill),
+                );
                 return _freeform(
                   Video(
                     controller: c.video!,

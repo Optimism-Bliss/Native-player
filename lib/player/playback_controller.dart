@@ -256,7 +256,7 @@ class PlayerHost {
       // wait instead of a stop every second on a link that is barely fast enough.
       await native.setProperty('cache-pause-wait', '3');
       await native.setProperty('demuxer-readahead-secs', '60');
-      // Subtitles may use the black bars mpv draws around the picture (setLetterbox), ASS too.
+      // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
       await native.setProperty('sub-use-margins', 'yes');
       await native.setProperty('sub-ass-force-margins', 'yes');
       // Prefer Vietnamese, then English, for embedded tracks.
@@ -1600,33 +1600,41 @@ class PlaybackController {
   }
 
   bool _subtitlesRaised = true;
-  double _hiddenBottom = 0;
 
-  /// Part of the frame (0..0.45 of its height) cut off below the screen in
-  /// "fill" mode. libass draws subtitles inside the frame, so without this
-  /// they slide off the bottom of the screen when the picture is zoomed.
-  Future<void> setFrameCrop(double hiddenBottom) async {
-    final v = hiddenBottom.clamp(0.0, 0.45);
-    if ((v - _hiddenBottom).abs() < 0.005) return;
-    _hiddenBottom = v;
-    await _applySubtitlePosition();
-  }
-
-  /// "Vừa màn hình": mpv's output is widened to the screen's aspect ratio and mpv draws the black bars,
-  /// so subtitles can be moved down into the bars (Flutter's letterbox is outside mpv's frame).
+  /// Picture mode. mpv's output always has the shape of the screen, and mpv itself fits ([panscan] 0), crops
+  /// ([panscan] 1) or stretches the picture inside it. Changing these two options is a redraw; changing the size of the
+  /// output is not: on Android it recreates the surface and the vo, and mpv then reopens the decoder and seeks
+  /// (a visible stall), so the size must depend on the screen only, never on the mode.
+  /// With the bars inside mpv's frame, subtitles can also be moved down into them.
   double? _padAspect;
+  double _panscan = 0;
+  bool _stretch = false;
 
-  Future<void> setLetterbox(double? screenAspect) async {
+  Future<void> setPictureMode(double? screenAspect, {double panscan = 0, bool stretch = false}) async {
+    if (_disposed) return;
     final a = screenAspect == null || !screenAspect.isFinite || screenAspect <= 0 ? null : (screenAspect * 100).round() / 100;
-    if (a == _padAspect || _disposed) return;
+    // the libmpv instance is shared between sessions: the first call always writes the mode of this one
+    final mode = !_pictureModeSet || panscan != _panscan || stretch != _stretch;
+    final size = a != _padAspect;
+    if (!mode && !size) return;
+    _pictureModeSet = true;
     _padAspect = a;
+    _panscan = panscan;
+    _stretch = stretch;
     try {
-      await video?.setPadAspect(a);
+      final native = player.platform;
+      if (mode && native is NativePlayer) {
+        await native.setProperty('keepaspect', stretch ? 'no' : 'yes');
+        await native.setProperty('panscan', '$panscan');
+      }
+      if (size) await video?.setPadAspect(a);
     } catch (e) {
-      appLog('subs: letterbox: $e');
+      appLog('player: picture mode: $e');
     }
     await _applySubtitlePosition();
   }
+
+  bool _pictureModeSet = false;
 
   /// Bottom edge of the picture inside mpv's frame, in % of the frame height (100 = no bars below).
   double get _pictureBottom {
@@ -1634,6 +1642,7 @@ class PlaybackController {
     final p = player.state.videoParams;
     final w = (p.rotate == 90 || p.rotate == 270) ? p.dh : p.dw;
     final h = (p.rotate == 90 || p.rotate == 270) ? p.dw : p.dh;
+    if (_stretch || _panscan > 0) return 100; // the picture fills the frame
     if (a == null || w == null || h == null || w <= 0 || h <= 0) return 100;
     final video = w / h;
     if (a >= video - 0.01) return 100; // bars left / right only
@@ -1647,8 +1656,7 @@ class PlaybackController {
     // sub-pos: 100 = bottom edge of mpv's frame. By default the line sits at the bottom of the picture
     // (above the controls while they are shown); moving it down goes into the black bar below the
     // picture ("Vừa màn hình") down to the bottom of the screen.
-    final visibleBottom = 100 * (1 - _hiddenBottom) - (_hiddenBottom > 0 ? 3 : 0);
-    final base = _pictureBottom < visibleBottom ? _pictureBottom : visibleBottom;
+    final base = _pictureBottom;
     final pos = ((_subtitlesRaised ? base - 22 : base) - subOffset.value).clamp(0, 100).round();
     await native.setProperty('sub-pos', '$pos');
     // Second (bilingual) line sits just above the main one.
