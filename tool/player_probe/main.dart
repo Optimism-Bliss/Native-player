@@ -237,6 +237,17 @@ Future<void> run() async {
     press('Xem ngang');
     await wait(1500);
     await shot('paused_landscape');
+  } else {
+    await host('cmd', {'x': '800x860'});
+    await wait(800);
+    await log('paused window 800x860: osd=${await prop('osd-width')}x${await prop('osd-height')}');
+    await shot('paused_win_tall');
+    await fit('Lấp đầy');
+    await shot('paused_win_tall_cover');
+    await fit('Vừa màn hình');
+    await host('cmd', {'x': '1280x720'});
+    await wait(800);
+    await shot('paused_win_wide');
   }
   await log('paused: $still -> ${await prop('time-pos')}');
   await player.play();
