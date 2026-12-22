@@ -95,29 +95,24 @@ class SubtitleStyle {
       });
     }
     if (native is! NativePlayer) return;
-    for (final (k, v) in [
-      ('sub-font', SubtitleFonts.byFamily(font).family),
-      ('sub-scale', scale.toStringAsFixed(2)),
-      ('sub-bold', bold ? 'yes' : 'no'),
-      ('sub-color', _hex(color)),
-      ('sub-border-size', border.toStringAsFixed(1)),
-      // opaque-box: the box takes the back colour (with its alpha) and the border size as padding
-      ('sub-border-color', '#FF000000'),
-      if (box)
-        (
-          'sub-border-size',
-          // the box hugs the text with the border size as padding: give it room (looked cramped at 3)
-          (boxAlpha == 0xFF ? 8.0 : 6.0).toStringAsFixed(1),
-        ),
-      ('sub-shadow-offset', box ? '0' : '1'),
-      ('sub-back-color', box ? '#${boxAlpha.toRadixString(16).padLeft(2, '0').toUpperCase()}000000' : '#00000000'),
-      ('sub-border-style', box ? 'opaque-box' : 'outline-and-shadow'),
-    ]) {
-      try {
-        await native.setProperty(k, v);
-      } catch (_) {
-        // older libmpv without sub-border-style: the rest still applies
-      }
-    }
+    // an older libmpv without one of these: the rest still applies
+    await native.setProperties({
+      'sub-font': SubtitleFonts.byFamily(font).family,
+      'sub-scale': scale.toStringAsFixed(2),
+      'sub-bold': bold ? 'yes' : 'no',
+      'sub-color': _hex(color),
+      // opaque-box: the box takes the back colour (with its alpha) and the border size as padding; it hugs the text, so
+      // give it room (looked cramped at 3)
+      'sub-border-size': (!box
+              ? border
+              : boxAlpha == 0xFF
+              ? 8.0
+              : 6.0)
+          .toStringAsFixed(1),
+      'sub-border-color': '#FF000000',
+      'sub-shadow-offset': box ? '0' : '1',
+      'sub-back-color': box ? '#${boxAlpha.toRadixString(16).padLeft(2, '0').toUpperCase()}000000' : '#00000000',
+      'sub-border-style': box ? 'opaque-box' : 'outline-and-shadow',
+    });
   }
 }

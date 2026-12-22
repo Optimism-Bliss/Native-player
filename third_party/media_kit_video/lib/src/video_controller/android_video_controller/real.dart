@@ -35,8 +35,9 @@ class AndroidVideoController extends PlatformVideoController {
 
   NativePlayer get platform => player.platform as NativePlayer;
 
+  /// `direct`: mpv has to be off the old surface before Android destroys it.
   Future<void> setProperty(String key, String value) async {
-    await platform.setProperty(key, value, waitForInitialization: false);
+    await platform.setProperty(key, value, waitForInitialization: false, direct: true);
   }
 
   Future<void> setProperties(Map<String, String> properties) async {

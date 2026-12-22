@@ -119,16 +119,15 @@ class HdrSession {
     final n = _host.player.platform;
     if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
     if (on) {
-      for (final e in _lightRender.entries) {
-        _renderSaved[e.key] = await _host.prop(e.key);
-        await n.setProperty(e.key, e.value);
+      for (final k in _lightRender.keys) {
+        _renderSaved[k] = await _host.prop(k);
       }
+      await n.setProperties(_lightRender);
       appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
     } else {
-      for (final e in _renderSaved.entries) {
-        if (e.value.isNotEmpty) await n.setProperty(e.key, e.value);
-      }
+      final back = {for (final e in _renderSaved.entries) if (e.value.isNotEmpty) e.key: e.value};
       _renderSaved.clear();
+      await n.setProperties(back);
     }
   }
 

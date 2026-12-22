@@ -44,20 +44,16 @@ class _Tile {
     }
     if (native is NativePlayer) {
       // như trình phát thường, bộ đệm nhỏ hơn vì 4 luồng cùng lúc
-      for (final (k, v) in const [
-        ('force-seekable', 'yes'),
-        ('cache', 'yes'),
-        ('demuxer-max-bytes', '150M'),
-        ('demuxer-max-back-bytes', '40M'),
-        ('network-timeout', '60'),
-        ('cache-pause-wait', '3'),
-        ('demuxer-readahead-secs', '40'),
-        ('sid', 'no'),
-      ]) {
-        try {
-          await native.setProperty(k, v);
-        } catch (_) {}
-      }
+      await native.setProperties(const {
+        'force-seekable': 'yes',
+        'cache': 'yes',
+        'demuxer-max-bytes': '150M',
+        'demuxer-max-back-bytes': '40M',
+        'network-timeout': '60',
+        'cache-pause-wait': '3',
+        'demuxer-readahead-secs': '40',
+        'sid': 'no',
+      });
     }
     player.stream.error.listen((e) {
       if (e.trim().isNotEmpty) error = e;

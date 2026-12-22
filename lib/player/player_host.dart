@@ -137,6 +137,20 @@ class PlayerHost {
       ? 'mediacodec,mediacodec-copy'
       : (TvPlaybackPrefs.available ? 'mediacodec-copy' : 'auto-safe');
 
+  /// mpv options that follow the app's settings: written when the player is created and again for every session.
+  static Map<String, String> userOptions() {
+    // TV boxes have little RAM (onn 4K: 2 GB, shared with the web page): a smaller cache
+    // still holds 30-60 s of 1080p and keeps Android from killing the app
+    final mb = PlayerSettings.effectiveBufferMb;
+    return {
+      'demuxer-max-bytes': '${mb}M',
+      'demuxer-max-back-bytes': '${(mb / 3).round().clamp(8, 160)}M',
+      // Prefer Vietnamese, then English, for embedded tracks.
+      'slang': PlayerSettings.mpvLangs(PlayerSettings.subLang),
+      'alang': PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true),
+    };
+  }
+
   static Future<PlayerHost> _create() async {
     MpvLibrary.ensureInitialized();
     final fontsDir = await SubtitleFonts.prepare();
@@ -238,53 +252,44 @@ class PlayerHost {
       }
     }
     if (native is NativePlayer) {
-      // Same network/cache tuning Fladder uses for direct HTTP playback.
-      await native.setProperty('force-seekable', 'yes');
-      await native.setProperty('cache', 'yes');
-      // TV boxes have little RAM (onn 4K: 2 GB, shared with the web page): a smaller cache
-      // still holds 30-60 s of 1080p and keeps Android from killing the app
-      final mb = PlayerSettings.effectiveBufferMb;
-      await native.setProperty('demuxer-max-bytes', '${mb}M');
-      await native.setProperty('demuxer-max-back-bytes', '${(mb / 3).round().clamp(8, 160)}M');
-      await native.setProperty('network-timeout', '60');
-      await native.setProperty('stream-buffer-size', '4M');
       final hz = TvPlaybackPrefs.displayRefreshRate();
-      if (hz > 0) await native.setProperty('display-fps-override', hz.toStringAsFixed(3));
-      if (isTvDevice) {
+      await native.setProperties({
+        // Same network/cache tuning Fladder uses for direct HTTP playback.
+        'force-seekable': 'yes',
+        'cache': 'yes',
+        'network-timeout': '60',
+        'stream-buffer-size': '4M',
+        ...userOptions(),
+        if (hz > 0) 'display-fps-override': hz.toStringAsFixed(3),
         // TV boxes have weak GPUs (Mi Box S: Mali-450): mpv's light rendering, as its "fast" profile.
         // High-quality scalers, debanding and dithering cost GPU time and look the same on a TV.
-        for (final (k, v) in const [
-          ('scale', 'bilinear'),
-          ('dscale', 'bilinear'),
-          ('cscale', 'bilinear'),
-          ('dither-depth', 'no'),
-          ('deband', 'no'),
-          ('correct-downscaling', 'no'),
-          ('linear-downscaling', 'no'),
-          ('sigmoid-upscaling', 'no'),
-          ('hdr-compute-peak', 'no'),
-        ]) {
-          await native.setProperty(k, v);
-        }
-      }
-      // When the cache runs dry, wait for a few seconds of data before playing on: one longer
-      // wait instead of a stop every second on a link that is barely fast enough.
-      await native.setProperty('cache-pause-wait', '3');
-      await native.setProperty('demuxer-readahead-secs', '60');
-      // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
-      await native.setProperty('sub-use-margins', 'yes');
-      await native.setProperty('sub-ass-force-margins', 'yes');
-      // Prefer Vietnamese, then English, for embedded tracks.
-      await native.setProperty('slang', PlayerSettings.mpvLangs(PlayerSettings.subLang));
-      await native.setProperty('alang', PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true));
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        await native.setProperty('ao', 'audiotrack');
-        // DTS-HD Master Audio: decode only its DTS core. The lossless extension is decoded on the
-        // CPU and is too heavy for TV boxes with small cores (onn 4K: 4x Cortex-A35), which made
-        // picture and sound stutter although the video decoder kept up. Through TV / monitor
-        // speakers the core sounds the same.
-        await native.setProperty('ad-lavc-o', 'core_only=1');
-      }
+        if (isTvDevice) ...const {
+          'scale': 'bilinear',
+          'dscale': 'bilinear',
+          'cscale': 'bilinear',
+          'dither-depth': 'no',
+          'deband': 'no',
+          'correct-downscaling': 'no',
+          'linear-downscaling': 'no',
+          'sigmoid-upscaling': 'no',
+          'hdr-compute-peak': 'no',
+        },
+        // When the cache runs dry, wait for a few seconds of data before playing on: one longer
+        // wait instead of a stop every second on a link that is barely fast enough.
+        'cache-pause-wait': '3',
+        'demuxer-readahead-secs': '60',
+        // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
+        'sub-use-margins': 'yes',
+        'sub-ass-force-margins': 'yes',
+        if (defaultTargetPlatform == TargetPlatform.android) ...const {
+          'ao': 'audiotrack',
+          // DTS-HD Master Audio: decode only its DTS core. The lossless extension is decoded on the
+          // CPU and is too heavy for TV boxes with small cores (onn 4K: 4x Cortex-A35), which made
+          // picture and sound stutter although the video decoder kept up. Through TV / monitor
+          // speakers the core sounds the same.
+          'ad-lavc-o': 'core_only=1',
+        },
+      });
       await native.observeProperty('aid', (v) async => host.active.value = host.active.value.copyWith(audio: v));
       await native.observeProperty('sid', (v) async => host.active.value = host.active.value.copyWith(subtitle: v));
       await native.observeProperty('vid', (v) async => host.active.value = host.active.value.copyWith(video: v));

@@ -154,16 +154,14 @@ class PlaybackController {
     _hdr = HdrSession(_host, hdrPlan);
     final native = player.platform;
     if (native is NativePlayer) {
-      // Per-file subtitle delay must not leak into the next session.
-      await native.setProperty('sub-delay', '0');
-      await native.setProperty('sub-speed', '1');
-      await native.setProperty('sub-visibility', 'yes');
-      // settings may have changed since the shared player was created
-      final mb = PlayerSettings.effectiveBufferMb;
-      await native.setProperty('demuxer-max-bytes', '${mb}M');
-      await native.setProperty('demuxer-max-back-bytes', '${(mb / 3).round().clamp(8, 160)}M');
-      await native.setProperty('slang', PlayerSettings.mpvLangs(PlayerSettings.subLang));
-      await native.setProperty('alang', PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true));
+      await native.setProperties({
+        // Per-file subtitle delay must not leak into the next session.
+        'sub-delay': '0',
+        'sub-speed': '1',
+        'sub-visibility': 'yes',
+        // settings may have changed since the shared player was created
+        ...PlayerHost.userOptions(),
+      });
     }
     // The shared player keeps its speed; every session starts at 1×.
     await player.setRate(1.0);
@@ -876,8 +874,10 @@ class PlaybackController {
   Future<void> _correctTiming(double scale, Duration offset) async {
     final n = player.platform;
     if (n is! NativePlayer) return;
-    await n.setProperty('sub-speed', scale.toStringAsFixed(6));
-    await n.setProperty('sub-delay', (offset.inMilliseconds / 1000).toStringAsFixed(3));
+    await n.setProperties({
+      'sub-speed': scale.toStringAsFixed(6),
+      'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
+    });
   }
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
@@ -912,8 +912,7 @@ class PlaybackController {
     try {
       final native = player.platform;
       if (mode && native is NativePlayer) {
-        await native.setProperty('keepaspect', stretch ? 'no' : 'yes');
-        await native.setProperty('panscan', '$panscan');
+        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan'});
       }
       if (size) await video?.setPadAspect(a);
     } catch (e) {
@@ -946,11 +945,11 @@ class PlaybackController {
     // picture ("Vừa màn hình") down to the bottom of the screen.
     final base = _pictureBottom;
     final pos = ((_subtitlesRaised ? base - 22 : base) - subOffset.value).clamp(0, 100).round();
-    await native.setProperty('sub-pos', '$pos');
-    // Second (bilingual) line sits just above the main one.
-    try {
-      await native.setProperty('secondary-sub-pos', '${(pos - 9 * SubtitleStyle.current.scale).clamp(0, 100).round()}');
-    } catch (_) {} // older libmpv: no secondary-sub-pos, mpv puts the second line at the top
+    await native.setProperties({
+      'sub-pos': '$pos',
+      // Second (bilingual) line sits just above the main one; an older libmpv has no such option and puts it at the top.
+      'secondary-sub-pos': '${(pos - 9 * SubtitleStyle.current.scale).clamp(0, 100).round()}',
+    });
   }
 
   /// Manual subtitle height, in % of the frame (positive = higher). Shared by every player
@@ -972,8 +971,7 @@ class PlaybackController {
     if (native is! NativePlayer || _disposed) {
       return _say('Phụ đề song ngữ cần trình phát mpv');
     }
-    await native.setProperty('secondary-sid', id);
-    await native.setProperty('secondary-sub-visibility', 'yes');
+    await native.setProperties({'secondary-sid': id, 'secondary-sub-visibility': 'yes'});
     secondarySubtitle.value = id;
     await _applySubtitlePosition();
   }
