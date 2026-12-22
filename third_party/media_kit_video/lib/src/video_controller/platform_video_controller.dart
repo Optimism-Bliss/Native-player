@@ -60,6 +60,25 @@ abstract class PlatformVideoController {
     padAspect = aspect;
   }
 
+  final Stopwatch _padClock = Stopwatch()..start();
+  int _padRequest = 0;
+  Duration? _padLast;
+
+  /// At most one resize every [every] while the window is dragged or a PiP animation runs: each one allocates new
+  /// textures. The first is immediate (rotation), the last one always goes through. False = a newer one took over.
+  @protected
+  Future<bool> padTurn({Duration every = const Duration(milliseconds: 150)}) async {
+    final id = ++_padRequest;
+    final last = _padLast;
+    if (last != null) {
+      final left = every - (_padClock.elapsed - last);
+      if (left > Duration.zero) await Future<void>.delayed(left);
+    }
+    if (id != _padRequest) return false;
+    _padLast = _padClock.elapsed;
+    return true;
+  }
+
   /// Output size for a video of [w] × [h] padded to [aspect]. Not smaller than the video, unless the padded side would
   /// exceed [maxSide] (4K film on a portrait phone: 3840 × 8300, over the texture limit of many GPUs): then the whole
   /// output is scaled down to it.
