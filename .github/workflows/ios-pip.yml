@@ -114,13 +114,15 @@ jobs:
           python3 tool/ios_probe/host.py work out/$R ios & HOST=$!
           sleep 2
           xcrun simctl launch --stdout=$PWD/out/$R/stdout.log --stderr=$PWD/out/$R/stderr.log booted "$IOS_ID"
-          for i in $(seq 1 90); do
-            [ -f out/$R/done ] && break
-            sleep 3
-            xcrun simctl spawn booted launchctl list 2>/dev/null | grep -q "$IOS_ID" || { echo "APP GONE after $((i * 3)) s"; break; }
+          END=$((SECONDS + 600))
+          while [ $SECONDS -lt $END ] && [ ! -f out/$R/done ]; do
+            sleep 5
+            # not piped into grep -q: with pipefail the broken pipe looked like a dead app
+            xcrun simctl spawn booted launchctl list > list.txt 2>/dev/null || true
+            if [ -s list.txt ] && ! grep -q "$IOS_ID" list.txt; then echo "APP GONE at $SECONDS s"; break; fi
           done
           [ -f out/$R/done ] && echo finished || echo "NOT FINISHED"
-          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'process == "Runner"' 2>/dev/null | grep -iE "PictureInPicture|VideoOutput|pegasus|Texture|fatal|error|terminat" | tail -500 > out/$R/system.log || true
+          xcrun simctl spawn booted log show --last 12m --style compact --predicate 'process == "Runner"' 2>/dev/null | grep -E "PictureInPicture: |VideoOutput|TextureSW|[Ff]atal|terminat|flutter: " | tail -800 > out/$R/system.log || true
           sleep 2
           cp ~/Library/Logs/DiagnosticReports/Runner* out/$R/ 2>/dev/null || true
           kill $HOST || true

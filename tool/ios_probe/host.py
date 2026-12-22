@@ -29,9 +29,11 @@ def cmd(x):
         subprocess.run(['xdotool', 'windowsize', wid, w, h])
 
 # leaves the app (it may be suspended meanwhile), looks at the screen twice, comes back
+trips = set()
+
 def trip(name):
-    cmd('home')
-    for i, pause in enumerate((3.5, 1.7)):
+    cmd('home')  # returns once the other app is up; simulators in CI need many seconds for that
+    for i, pause in enumerate((6, 3)):
         time.sleep(pause)
         shot(os.path.join(out, f'{name}_{i + 1}.png'))
     cmd('front')
@@ -39,6 +41,7 @@ def trip(name):
     shot(os.path.join(out, f'{name}_back1.png'))
     time.sleep(2.5)
     shot(os.path.join(out, f'{name}_back2.png'))
+    trips.add(name)
 
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -73,6 +76,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             cmd(q['x'][0])
         elif u.path == '/trip':
             threading.Thread(target=trip, args=(q['name'][0],), daemon=True).start()
+        elif u.path == '/tripdone':
+            if q['name'][0] not in trips:
+                return self.send_error(404)
         elif u.path == '/done':
             open(os.path.join(out, 'done'), 'w').close()
         else:

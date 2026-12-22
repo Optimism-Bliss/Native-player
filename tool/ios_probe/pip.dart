@@ -34,6 +34,16 @@ Future<void> host(String path, [Map<String, String> q = const {}]) async {
   }
 }
 
+Future<bool> tripDone(String name) async {
+  try {
+    final r = await (await _http.getUrl(Uri.parse('$base/tripdone?name=$name'))).close();
+    await r.drain<void>();
+    return r.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<void> log(String m) async {
   final line = '${(clock.elapsedMilliseconds / 1000).toStringAsFixed(2)} $m';
   print('PROBE $line');
@@ -60,11 +70,15 @@ Future<String> state() async =>
 Future<void> trip(String name, {Future<void> Function()? during}) async {
   await log('--- $name: before  ${await state()}');
   unawaited(host('trip', {'name': name}));
-  for (var i = 0; i < 18; i++) {
+  var inPip = 0;
+  final sw = Stopwatch()..start();
+  while (sw.elapsed < const Duration(seconds: 90)) {
     await wait(500);
-    if (i == 5) await during?.call();
-    await log('$name ${i + 1}  ${await state()}');
+    if (Pip.active.value && ++inPip == 5) await during?.call();
+    await log('$name  ${await state()}');
+    if (await tripDone(name)) break;
   }
+  await log('$name END  pipTicks=$inPip  ${await state()}');
 }
 
 Future<void> open(List<String> files, {Duration start = Duration.zero}) async {
