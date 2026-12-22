@@ -17,6 +17,7 @@ import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_service.dart';
 import 'hdr/renderer.dart';
 import 'media3_player.dart';
+import 'real_tracks.dart';
 import 'subtitle_style.dart';
 import 'tls_ca.dart';
 import 'player_settings.dart';
@@ -1145,7 +1146,7 @@ class PlaybackController {
   // ---------------- per-show audio / subtitle memory ----------------
 
   List<SubtitleTrack> get _embeddedSubs =>
-      player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no' && !isServerTrack(t.id)).toList();
+      player.state.tracks.realSubtitles.where((t) => !isServerTrack(t.id)).toList();
 
   /// Viewer picked an audio track in the sheet: remember it for this show.
   void rememberAudio(AudioTrack t) {
@@ -1345,12 +1346,25 @@ class PlaybackController {
     });
   }
 
-  /// Embedded track chosen or subtitles turned off: forget the server one.
-  Future<void> clearServerSubtitle({required bool off}) async {
+  /// Turns on a subtitle that came with the file (or its release).
+  Future<void> selectEmbeddedSubtitle(SubtitleTrack t) async {
+    await player.setSubtitleTrack(t);
+    await _forgetServerSubtitle();
+    // mpv only shows embedded events demuxed after the switch: an in-place seek brings back the line on screen now
+    if (!t.uri) await player.seek(player.state.position);
+  }
+
+  Future<void> subtitlesOff() async {
+    await player.setSubtitleTrack(SubtitleTrack.no());
+    await _forgetServerSubtitle();
+    await page?.send({'type': 'subOff', 'key': current.key});
+  }
+
+  /// No server / device subtitle on any more: its translation and timing go with it.
+  Future<void> _forgetServerSubtitle() async {
     serverSubtitleId.value = null;
     stopTranslation();
     await _resetSyncFor(null);
-    if (off) await page?.send({'type': 'subOff', 'key': current.key});
   }
 
   // ---------------- live subtitle translation (server /api/subs/translate) ----------------

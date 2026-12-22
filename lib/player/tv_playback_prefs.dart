@@ -1,9 +1,9 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../util/app_channel.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
 
@@ -80,14 +80,12 @@ class TvPlaybackPrefs {
     }
   }
 
-  static const _channel = MethodChannel('torboxstrm/intent');
-
   /// Asks Android for a display mode whose refresh rate fits [fps] (0 = back to the
   /// default mode). Returns the refresh rate in use afterwards, or null when nothing changed.
   static Future<double?> requestFrameRate(double fps) async {
     if (!Platform.isAndroid) return null;
     try {
-      final r = await _channel.invokeMethod<double>('frameRate', {'fps': fps});
+      final r = await appChannel.invokeMethod<double>('frameRate', {'fps': fps});
       return r;
     } catch (e) {
       appLog('frame rate: $e');

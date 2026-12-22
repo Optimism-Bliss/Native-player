@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -16,6 +15,7 @@ import 'screens/role_screen.dart';
 import 'connect_code.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'util/app_channel.dart';
 import 'util/fullscreen.dart';
 import 'util/links.dart';
 import 'util/log.dart';
@@ -71,7 +71,7 @@ Future<void> _start() async {
     // (a TV box killed for memory leaves no error of its own in this log)
     try {
       final version = (await PackageInfo.fromPlatform()).version;
-      final info = await const MethodChannel('torboxstrm/intent').invokeMethod<String>('startInfo');
+      final info = await appChannel.invokeMethod<String>('startInfo');
       appLog('start info: app $version, ${isTvDevice ? 'TV' : 'phone'}; $info');
     } catch (e) {
       appLog('start info: $e');

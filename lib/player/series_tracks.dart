@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'real_tracks.dart';
 
 /// Audio / subtitle chosen by hand in one episode, reused for the next episodes of the same show.
 ///
@@ -192,5 +193,5 @@ class SeriesTrackChoice {
   }
 
   static List<AudioTrack> realAudio(Tracks t) =>
-      t.audio.where((a) => a.id != 'auto' && a.id != 'no').toList();
+      t.realAudio;
 }

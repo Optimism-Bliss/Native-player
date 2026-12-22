@@ -5,8 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 
+import '../../util/app_channel.dart';
 import '../../util/log.dart';
 import 'device.dart';
 
@@ -38,11 +38,10 @@ Uri? ssdpLocation(String packet) {
 }
 
 /// Android drops multicast packets for apps that do not hold a WifiManager.MulticastLock.
-const _net = MethodChannel('torboxstrm/intent');
 Future<void> _multicastLock(bool on) async {
   if (!Platform.isAndroid) return;
   try {
-    await _net.invokeMethod('multicastLock', {'on': on});
+    await appChannel.invokeMethod('multicastLock', {'on': on});
   } on Object catch (e) {
     appLog('dlna: multicast lock: $e');
   }

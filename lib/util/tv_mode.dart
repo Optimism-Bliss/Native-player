@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'app_channel.dart';
 
 /// True when this device acts as a TV: a "Play on TV" receiver whose player
 /// is driven with a D-pad. Chosen by the user on first start (see
@@ -32,7 +32,7 @@ Future<void> detectTv() async {
   }
   if (!Platform.isAndroid) return;
   try {
-    looksLikeTv = await const MethodChannel('torboxstrm/intent').invokeMethod<bool>('isTv') ?? false;
+    looksLikeTv = await appChannel.invokeMethod<bool>('isTv') ?? false;
   } catch (_) {
     looksLikeTv = false;
   }

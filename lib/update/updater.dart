@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../util/app_channel.dart';
 import '../util/log.dart';
 
 /// Public repository whose GitHub Releases carry the app builds.
@@ -217,13 +217,11 @@ class Updater {
     }
   }
 
-  static const _channel = MethodChannel('torboxstrm/intent');
-
   /// Hands the downloaded build to the platform installer.
   /// Returns false when the user has to finish by hand (release page opened).
   static Future<bool> install(AppRelease release, File file) async {
     if (Platform.isAndroid) {
-      return await _channel.invokeMethod<bool>('installApk', {'path': file.path}) ?? false;
+      return await appChannel.invokeMethod<bool>('installApk', {'path': file.path}) ?? false;
     }
     if (Platform.isWindows) {
       // Silent per-user install; the installer closes this app and starts the new one.

@@ -8,6 +8,7 @@ import '../../bridge.dart';
 import '../../util/format.dart';
 import '../media3_player.dart';
 import '../playback_controller.dart';
+import '../real_tracks.dart';
 import 'subtitle_style_sheet.dart';
 
 String audioTrackLabel(AudioTrack t) {
@@ -48,7 +49,7 @@ Future<void> showAudioSheet(BuildContext context, Player player, ValueListenable
       valueListenable: active,
       builder: (context, act, _) {
         final selected = act.audio;
-        final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+        final tracks = player.state.tracks.realAudio;
         return _SheetList(
           title: 'Âm thanh',
           icon: IconsaxPlusLinear.audio_square,
@@ -151,9 +152,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
       builder: (context, _) {
         final selected = c.active.value.subtitle;
         final serverOn = c.serverSubtitleId.value != null && selected == c.serverSubtitleTrackId;
-        final embedded = player.state.tracks.subtitle
-            .where((t) => t.id != 'auto' && t.id != 'no' && !c.isServerTrack(t.id))
-            .toList();
+        final embedded = player.state.tracks.realSubtitles.where((t) => !c.isServerTrack(t.id)).toList();
         final search = c.search.value;
         final server = [
           ...c.localSubtitles.value,
@@ -237,8 +236,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               selected: selected == 'no',
               onTap: () {
                 Navigator.pop(context);
-                player.setSubtitleTrack(SubtitleTrack.no());
-                c.clearServerSubtitle(off: true);
+                c.subtitlesOff();
                 c.rememberSubtitleOff();
               },
             ),
@@ -248,14 +246,10 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                   label: subtitleTrackLabel(t),
                   selected: t.id == selected,
                   badge: t.uri ? 'Link' : 'Trong file',
-                  onTap: () async {
+                  onTap: () {
                     Navigator.pop(context);
                     c.rememberEmbeddedSubtitle(t);
-                    await player.setSubtitleTrack(t);
-                    await c.clearServerSubtitle(off: false);
-                    // mpv only shows embedded events demuxed after the switch;
-                    // an in-place seek brings back the line that is on screen now.
-                    if (!t.uri) await player.seek(player.state.position);
+                    c.selectEmbeddedSubtitle(t);
                   },
                 ),
             for (final s in server)

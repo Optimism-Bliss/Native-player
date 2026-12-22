@@ -19,6 +19,24 @@ final _keyPattern = RegExp(r'^[A-Za-z0-9_:.-]{8,160}$');
 bool isValidKey(Object? key) => key is String && _keyPattern.hasMatch(key);
 final _playPathPattern = RegExp(r'^/(s|x)/[A-Za-z0-9_-]{8,128}(\.[A-Za-z0-9]{1,8})?$');
 
+String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}…';
+
+/// Page messages addressed to the open player, wherever it runs: this app, or the TV this phone controls.
+const _playerMessages = <String, Object Function(Map)>{
+  'subs': SubtitleList.parse,
+  'subText': SubtitleText.parse,
+  'subSearch': SubtitleSearch.parse,
+  'subTr': SubtitleTranslation.parse,
+  'subSync': SubtitleSync.parse,
+  'alts': Alternatives.parse,
+  'altUrl': AltUrl.parse,
+};
+
+bool isPlayerMessage(Object? type) => _playerMessages.containsKey(type);
+
+/// The parsed message, null when it is not for the player. Throws [FormatException] when it must be rejected.
+Object? parsePlayerMessage(Map raw) => _playerMessages[raw['type']]?.call(raw);
+
 class SubtitleRef {
   const SubtitleRef({required this.url, required this.label, this.language});
   final Uri url;
@@ -157,8 +175,6 @@ class PlayRequest {
     if (uri.scheme == 'http' && server.scheme == 'http') return uri;
     return null;
   }
-
-  static String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}…';
 }
 
 /// Windows, xem nhiều ô: `{type:'multiplay', v, items:[{key,url,title}]}` — 1 đến 4 video phát cùng lúc.
@@ -191,8 +207,8 @@ class MvList {
           if (x is Map && x['group'] is String && (x['group'] as String).isNotEmpty)
             (
               x['group'] as String,
-              PlayRequest._clip((x['title'] is String ? x['title'] as String : '').trim().isEmpty ? x['group'] as String : (x['title'] as String).trim(), 160),
-              PlayRequest._clip(x['sub'] is String ? x['sub'] as String : '', 80),
+              _clip((x['title'] is String ? x['title'] as String : '').trim().isEmpty ? x['group'] as String : (x['title'] as String).trim(), 160),
+              _clip(x['sub'] is String ? x['sub'] as String : '', 80),
             ),
     ]);
   }
@@ -209,7 +225,7 @@ class MvItem {
     final rid = raw['rid'];
     if (rid is! String) throw const FormatException('Thiếu mã yêu cầu');
     final err = raw['error'];
-    if (err is String && err.isNotEmpty) return MvItem(rid, null, PlayRequest._clip(err, 200));
+    if (err is String && err.isNotEmpty) return MvItem(rid, null, _clip(err, 200));
     return MvItem(rid, PlayRequest.item(raw, server), '');
   }
 }
@@ -479,8 +495,6 @@ class SubtitleText {
     );
   }
 }
-
-String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}…';
 
 /// One other version / source of the file being played (`{type:'alts'}` from the page).
 class AltOption {

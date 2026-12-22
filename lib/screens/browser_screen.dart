@@ -26,6 +26,7 @@ import '../tv/protocol.dart';
 import '../tv/remote_screen.dart';
 import '../tv/sender.dart';
 import '../tv/tv_input.dart';
+import '../util/app_channel.dart';
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import '../update/update_ui.dart';
@@ -611,9 +612,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  /// Stay on the configured server; everything else opens in the system browser.
-  static const _intentChannel = MethodChannel('torboxstrm/intent');
-
   /// Stay on the configured server; other web pages open in the system
   /// browser, and player links (intent://, vlc://, mpv-handler://…) open the
   /// external app the user picked in the web UI's "▾" menu.
@@ -640,7 +638,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _openIntent(String url) async {
     try {
-      final ok = await _intentChannel.invokeMethod<bool>('open', {'uri': url}) ?? false;
+      final ok = await appChannel.invokeMethod<bool>('open', {'uri': url}) ?? false;
       if (!ok && mounted) _snack('Máy chưa cài app này');
     } catch (e) {
       appLog('intent failed: $e');
@@ -684,7 +682,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     try {
       // the page answers the player that asked: the TV's while it plays there
       final tv = _tvSession;
-      if (!_playerOpen && tv != null && tv.running && (type == 'subs' || type == 'subText' || type == 'subSearch' || type == 'alts' || type == 'altUrl')) {
+      if (!_playerOpen && tv != null && tv.running && isPlayerMessage(type)) {
         tv.client.page(raw!).catchError((Object e) => appLog('tv page relay: $e'));
         return {'ok': true};
       }
@@ -722,28 +720,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
         unawaited(_pickFile(raw as Map));
         return {'ok': true};
       }
+      final forPlayer = raw is Map ? parsePlayerMessage(raw) : null;
+      if (forPlayer != null) {
+        _toPlayer.add(forPlayer);
+        return {'ok': true};
+      }
       switch (type) {
-        case 'subs':
-          _toPlayer.add(SubtitleList.parse(raw as Map));
-          return {'ok': true};
-        case 'subText':
-          _toPlayer.add(SubtitleText.parse(raw as Map));
-          return {'ok': true};
-        case 'subTr':
-          _toPlayer.add(SubtitleTranslation.parse(raw as Map));
-          return {'ok': true};
-        case 'subSync':
-          _toPlayer.add(SubtitleSync.parse(raw as Map));
-          return {'ok': true};
-        case 'subSearch':
-          _toPlayer.add(SubtitleSearch.parse(raw as Map));
-          return {'ok': true};
-        case 'alts':
-          _toPlayer.add(Alternatives.parse(raw as Map));
-          return {'ok': true};
-        case 'altUrl':
-          _toPlayer.add(AltUrl.parse(raw as Map));
-          return {'ok': true};
         case 'mvList':
           _toPlayer.add(MvList.parse(raw as Map));
           return {'ok': true};
@@ -1413,7 +1395,7 @@ class SystemNavigatorPop {
   static Future<void> pop() async {
     if (!Platform.isAndroid) return;
     try {
-      final ok = await const MethodChannel('torboxstrm/intent').invokeMethod<bool>('quit');
+      final ok = await appChannel.invokeMethod<bool>('quit');
       if (ok == true) return;
     } catch (e) {
       appLog('quit: native: $e');
