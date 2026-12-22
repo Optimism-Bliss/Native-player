@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge.dart';
 import '../player/player_screen.dart';
+import '../util/snack.dart';
 import 'downloads.dart';
 
 String _size(int b) => b <= 0
@@ -35,7 +36,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _play(DownloadItem it) async {
     if (!await File(it.path).exists()) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không thấy file — tải lại phim này')));
+      if (mounted) showSnack(context, 'Không thấy file — tải lại phim này');
       return;
     }
     final sub = it.subPath.isNotEmpty && await File(it.subPath).exists()

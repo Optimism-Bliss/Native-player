@@ -31,16 +31,24 @@ import 'widgets/progress_bar.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/track_sheets.dart';
 
-/// Full-screen player. Layout and interactions follow Fladder's DesktopControls:
-/// gradient top bar with the title, a bottom panel with progress, info chips,
-/// track buttons and a large tonal play button; mouse hover reveals controls,
-/// touch uses tap / double-tap-to-seek.
+/// How a player opens over the current screen.
+Route<void> playerRoute(Widget Function() player) => PageRouteBuilder<void>(
+  opaque: true,
+  transitionDuration: const Duration(milliseconds: 220),
+  pageBuilder: (_, _, _) => player(),
+  transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
+);
+
 /// Lets something outside the screen (the TV receiver) drive the open player.
 class PlayerRemote {
   PlaybackController? controller;
   Future<void> Function()? close;
 }
 
+/// Full-screen player. Layout and interactions follow Fladder's DesktopControls:
+/// gradient top bar with the title, a bottom panel with progress, info chips,
+/// track buttons and a large tonal play button; mouse hover reveals controls,
+/// touch uses tap / double-tap-to-seek.
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,

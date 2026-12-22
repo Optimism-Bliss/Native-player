@@ -8,6 +8,7 @@ import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../util/format.dart';
+import '../util/snack.dart';
 import 'dlna/device.dart';
 import 'dlna/session.dart';
 import 'dlna/ssdp.dart';
@@ -142,7 +143,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
     try {
       await f();
     } on Object catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+      if (mounted) showSnack(context, '$e'.replaceFirst('Exception: ', ''));
     }
   }
 

@@ -16,6 +16,7 @@ import '../screens/role_screen.dart';
 import '../update/update_ui.dart';
 import '../update/updater.dart';
 import '../settings.dart';
+import '../util/snack.dart';
 import '../util/tv_mode.dart';
 import '../util/log.dart';
 import 'receiver.dart';
@@ -47,9 +48,7 @@ class _TvHomeState extends State<TvHome> {
     if (!mounted) return;
     setState(() => _server = server);
     if (changed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Điện thoại đã gửi máy chủ cho TV. Bấm "Duyệt phim trên TV" để đăng nhập.')),
-      );
+      showSnack(context, 'Điện thoại đã gửi máy chủ cho TV. Bấm "Duyệt phim trên TV" để đăng nhập.');
     }
   }
 
@@ -93,29 +92,21 @@ class _TvHomeState extends State<TvHome> {
     }
     if (!mounted) return;
     _playerOpen = true;
+    final page = PageLink(incoming: _rx.pageIn.stream, send: _rx.toPage, synced: request.watch != null);
     try {
       await Navigator.of(context).push(
-        PageRouteBuilder<void>(
-          opaque: true,
-          transitionDuration: const Duration(milliseconds: 220),
-          pageBuilder: (_, _, _) => PlayerScreen(
+        playerRoute(
+          () => PlayerScreen(
             request: request,
             remote: _rx.remote,
-            page: PageLink(incoming: _rx.pageIn.stream, send: _rx.toPage),
+            page: page,
             // TV gửi thẳng về máy chủ khi có token (không phụ thuộc trang trên điện thoại); trang chỉ cập nhật giao diện
-            onProgress: (key, pos, dur) => _rx.toPage({
-              'type': 'progress',
-              'key': key,
-              'pos': pos.inMilliseconds / 1000,
-              'dur': dur.inMilliseconds / 1000,
-              'synced': request.watch != null,
-            }),
+            onProgress: page.progress,
             onClosed: (key) {
-              _rx.toPage({'type': 'closed', 'key': key});
+              page.closed(key);
               _rx.playerClosed();
             },
           ),
-          transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
         ),
       );
     } catch (e) {
