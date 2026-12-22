@@ -8,77 +8,27 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ios-pip
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.50.1'
+  # run of this branch whose build is tested
+  BUILT_BY: '51012508834'
 
 jobs:
-  clips:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
-          bash tool/ios_probe/clips.sh work
-          cp tool/ios_probe/media/*.mkv work/media/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clips
-          path: work
-
-  # as the IPA of a release: OpenGL ES code is only compiled for real there
-  device:
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter config --no-analytics
-      - run: flutter build ios --release --no-codesign
-      - run: |
-          mkdir -p dist/Payload
-          cp -R build/ios/iphoneos/Runner.app dist/Payload/
-          (cd dist && zip -qry TorBox-STRM-ios.ipa Payload && rm -rf Payload)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TorBox-STRM-ios-thu
-          path: dist/*.ipa
-
-  build:
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: |
-          flutter config --no-analytics
-          flutter build ios --simulator --debug -t tool/ios_probe/pip.dart
-          tar czf Runner.app.tgz -C build/ios/iphonesimulator Runner.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: runner-app
-          path: Runner.app.tgz
-
   probe:
-    needs: [clips, build]
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        include:
+          - { device: iPad, runner: macos-15-intel }
+          - { device: iPad, runner: macos-14 }
+          - { device: iPhone, runner: macos-15-intel }
     env:
       R: ${{ matrix.device }}
     steps:
@@ -87,9 +37,13 @@ jobs:
         with:
           name: clips
           path: work
+          run-id: ${{ env.BUILT_BY }}
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: runner-app
+          run-id: ${{ env.BUILT_BY }}
+          github-token: ${{ github.token }}
       - name: Simulator
         run: |
           set -euo pipefail
@@ -130,5 +84,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-pip-${{ matrix.device }}
+          name: ios-pip-${{ matrix.device }}-${{ matrix.runner }}
           path: out
