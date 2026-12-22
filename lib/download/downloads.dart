@@ -5,6 +5,7 @@
 //   tiếp khi có mạng lại, tiến độ trên thanh thông báo; app chỉ hỏi trạng thái để hiện danh sách.
 // - Windows / máy khác: app tự tải từng file một (HTTP Range — tải tiếp được khi bị ngắt), chạy khi app còn mở
 //   (thu nhỏ cửa sổ vẫn tải).
+// - iPhone / iPad: cũng vậy, nhưng iOS cho app ngủ khi rời màn hình → quay lại app thì tự tải tiếp.
 // Danh sách + vị trí xem dở lưu ở `index.json`. Phát bằng trình phát của app, kể cả khi không có mạng.
 
 import 'dart:async';
@@ -13,6 +14,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:path_provider/path_provider.dart';
 
 import '../util/log.dart';
@@ -158,6 +160,10 @@ class Downloads extends ChangeNotifier {
             if (it.nativeId == 0 && (it.state == DownloadState.downloading || it.state == DownloadState.queued)) {
               it.state = DownloadState.paused;
             }
+            if (Platform.isIOS) {
+              it.path = inFolder(it.path, d.path);
+              it.subPath = inFolder(it.subPath, d.path);
+            }
             items.add(it);
           }
         }
@@ -165,8 +171,33 @@ class Downloads extends ChangeNotifier {
     } catch (e) {
       appLog('downloads: load: $e');
     }
+    if (Platform.isIOS) _watchScreen();
     notifyListeners();
     _watch();
+  }
+
+  /// iOS đổi thư mục của app sau mỗi lần cập nhật / cài đè (file bên trong được chuyển theo): đường dẫn đã lưu trỏ vào
+  /// thư mục cũ, chỉ tên file còn đúng.
+  @visibleForTesting
+  static String inFolder(String path, String folder) => path.isEmpty ? path : '$folder/${path.split('/').last}';
+
+  // ---------------------------------------------------------------- iOS: chỉ tải khi app ở trên màn hình
+
+  /// Rời app là iOS cho app ngủ, kết nối đang tải bị cắt. File đang tải không tính là lỗi: quay lại app thì tải tiếp.
+  bool _wentAway = false;
+  Completer<void>? _screen;
+
+  void _watchScreen() {
+    AppLifecycleListener(
+      onPause: () {
+        _wentAway = true;
+        _screen ??= Completer<void>();
+      },
+      onResume: () {
+        _screen?.complete();
+        _screen = null;
+      },
+    );
   }
 
   // ---------------------------------------------------------------- Android: DownloadManager
@@ -362,6 +393,8 @@ class Downloads extends ChangeNotifier {
       }
       if (next == null) return;
       _active = next;
+      await _screen?.future;
+      _wentAway = false;
       await _run(next);
       _active = null;
       await _save();
@@ -440,8 +473,12 @@ class Downloads extends ChangeNotifier {
       it.state = DownloadState.done;
       appLog('downloads: xong ${it.fileName}');
     } catch (e) {
-      it.state = _stop ? DownloadState.paused : DownloadState.error;
-      it.error = _stop ? '' : e.toString().replaceFirst('HttpException: ', '');
+      it.state = _stop
+          ? DownloadState.paused
+          : _wentAway
+          ? DownloadState.queued
+          : DownloadState.error;
+      it.error = it.state == DownloadState.error ? e.toString().replaceFirst('HttpException: ', '') : '';
       appLog('downloads: ${it.fileName}: $e');
     } finally {
       c.close(force: true);

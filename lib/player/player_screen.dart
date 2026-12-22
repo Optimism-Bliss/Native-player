@@ -1271,7 +1271,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     ];
     // phone / tablet: hold the phone upright for vertical videos (short dramas); landscape stays the default
-    final rotateBtn = isDesktop || isTvDevice
+    // (iPadOS does not let an app turn the screen: the tablet is simply turned by hand)
+    final iPad = Platform.isIOS && MediaQuery.sizeOf(context).shortestSide >= 600;
+    final rotateBtn = isDesktop || isTvDevice || iPad
         ? null
         : ValueListenableBuilder<bool>(
             valueListenable: FullscreenHelper.portrait,
