@@ -6,7 +6,6 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../bridge.dart';
 import '../../util/format.dart';
-import '../media3_player.dart';
 import '../playback_controller.dart';
 import '../player_host.dart';
 import '../real_tracks.dart';
@@ -576,24 +575,10 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 }
 
 Future<void> showPlaybackInfo(BuildContext context, Player player, ActiveTracks active) async {
-  final native = player.platform is NativePlayer ? player.platform as NativePlayer : null;
-  final media3 = player.platform is Media3Player ? player.platform as Media3Player : null;
-  Future<String> prop(String name) async {
-    try {
-      if (media3 != null) return await media3.getProperty(name);
-      return await native?.getProperty(name) ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  final hwdec = await prop('hwdec-current');
-  final vo = await prop('current-vo');
-  final container = await prop('file-format');
-  final drops = await prop('frame-drop-count');
-  final decoderDrops = await prop('decoder-frame-drop-count');
-  final fps = double.tryParse(await prop('estimated-vf-fps'));
-  final cache = double.tryParse(await prop('demuxer-cache-duration'));
+  final [hwdec, vo, container, drops, decoderDrops, rate, cached] = await player.props([
+    'hwdec-current', 'current-vo', 'file-format', 'frame-drop-count', 'decoder-frame-drop-count', 'estimated-vf-fps', 'demuxer-cache-duration', //
+  ]);
+  final fps = double.tryParse(rate), cache = double.tryParse(cached);
   if (!context.mounted) return;
   final v = player.state.videoParams;
   final tracks = player.state.tracks;

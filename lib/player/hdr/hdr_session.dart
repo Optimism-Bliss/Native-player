@@ -119,9 +119,8 @@ class HdrSession {
     final n = _host.player.platform;
     if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
     if (on) {
-      for (final k in _lightRender.keys) {
-        _renderSaved[k] = await _host.prop(k);
-      }
+      final names = _lightRender.keys.toList();
+      _renderSaved.addAll(Map.fromIterables(names, await _host.props(names)));
       await n.setProperties(_lightRender);
       appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
     } else {
@@ -205,8 +204,7 @@ class HdrSession {
     if (!MpvLibrary.iosLegacy || _host.isMedia3 || _iosSoftware) return false;
     Future<bool> hidden() async {
       if (!(await _host.prop('hwdec-current')).startsWith('videotoolbox')) return false;
-      return (await _host.prop('video-params/pixelformat')).startsWith('bgr') ||
-          (await _host.prop('video-params/hw-pixelformat')).startsWith('bgr');
+      return (await _host.props(['video-params/pixelformat', 'video-params/hw-pixelformat'])).any((f) => f.startsWith('bgr'));
     }
 
     if (!await hidden()) return false;
@@ -266,8 +264,9 @@ class HdrSession {
       transfer = transferFromMpv(input is Map ? input['transfer'] as String? : null);
       primaries = input is Map ? input['primaries'] as String? : null;
     } else {
-      transfer = transferFromMpv(await _host.prop('video-params/gamma'));
-      primaries = await _host.prop('video-params/primaries');
+      final [gamma, prim] = await _host.props(['video-params/gamma', 'video-params/primaries']);
+      transfer = transferFromMpv(gamma);
+      primaries = prim;
       if (dovi == null) {
         // The container probe before opening can time out (slow first byte, no Range): mpv's demuxer reports the
         // Dolby Vision profile of the track itself, so a P5 file is still recognised and switched to the
@@ -298,8 +297,7 @@ class HdrSession {
       active = await _host.prop('current-vo'); // mpv reports the selected vo for the --vo path
       if (active.isEmpty) return;
     } else {
-      active = await _host.prop('user-data/torbox/renderer');
-      note = await _host.prop('user-data/torbox/renderer-note');
+      [active, note] = await _host.props(['user-data/torbox/renderer', 'user-data/torbox/renderer-note']);
       if (active.isEmpty) return;
     }
     final prev = PlayerHost.renderer;
@@ -313,7 +311,12 @@ class HdrSession {
     final plan = current.value;
     if (plan == null) return const [];
     final p = _host.player.platform;
-    String signal;
+    final [peak, primaries, matrix, gamma, levels, format, tone, trc, peakMode, vo, hwdec, version] = await _host.props([
+      'video-params/sig-peak', 'video-params/primaries', 'video-params/colormatrix', 'video-params/gamma', //
+      'video-params/colorlevels', 'video-params/pixelformat', 'tone-mapping', 'target-trc', 'hdr-compute-peak', //
+      'current-vo', 'hwdec-current', 'mpv-version', //
+    ]);
+    final String signal;
     if (p is Media3Player) {
       final i = p.hdr['input'];
       final m = i is Map ? i : const {};
@@ -322,22 +325,16 @@ class HdrSession {
           'màu ${v('primaries')} · truyền ${v('transfer')} · ${v('range')} · ${v('bitDepth')} bit'
           '${m['maxCll'] != null ? ' · MaxCLL ${m['maxCll']} MaxFALL ${m['maxFall']}' : ''}';
     } else {
-      final peak = await _host.prop('video-params/sig-peak');
       signal =
-          'màu ${await _host.prop('video-params/primaries')} · ma trận ${await _host.prop('video-params/colormatrix')}'
-          ' · truyền ${await _host.prop('video-params/gamma')} · ${await _host.prop('video-params/colorlevels')}'
-          ' · ${await _host.prop('video-params/pixelformat')}${peak.isNotEmpty ? ' · đỉnh $peak' : ''}';
+          'màu $primaries · ma trận $matrix · truyền $gamma · $levels · $format${peak.isNotEmpty ? ' · đỉnh $peak' : ''}';
     }
     final d = dovi;
     final c = _caps;
     final dvNote = p is Media3Player ? '${p.hdr['dvNote'] ?? ''}' : '';
-    final tone = p is Media3Player
-        ? 'hệ thống (compositor/màn hình)'
-        : '${await _host.prop('tone-mapping')} · target-trc ${await _host.prop('target-trc')} · peak ${await _host.prop('hdr-compute-peak')}';
     return [
       if (PlayerHost.rendererManaged)
         ('Bộ kết xuất', '${PlayerHost.renderer} · cài đặt ${PlayerSettings.renderer.label}'
-            ' · vo ${await _host.prop('current-vo')} · mpv ${await _host.prop('mpv-version')}'),
+            ' · vo $vo · mpv $version'),
       ('HDR', '${plan.source} → ${plan.output}'),
       ('Đường phát', '${plan.pipeline.name}${plan.reason.isEmpty ? '' : ' · ${plan.reason}'}'),
       if (plan.fallbackReason != null) ('Dự phòng', plan.fallbackReason!),
@@ -349,12 +346,11 @@ class HdrSession {
         ),
       if (dvNote.isNotEmpty) ('Giải mã DV', dvNote),
       ('Tín hiệu', signal),
-      ('Ánh xạ tông', tone),
+      ('Ánh xạ tông', p is Media3Player ? 'hệ thống (compositor/màn hình)' : '$tone · target-trc $trc · peak $peakMode'),
       if (p is! Media3Player)
         (
           'Bộ kết xuất',
-          'vo ${await _host.prop('current-vo')} · hwdec ${await _host.prop('hwdec-current')}'
-              ' · ma trận ${await _host.prop('video-params/colormatrix')}',
+          'vo $vo · hwdec $hwdec · ma trận $matrix',
         ),
       if (c.known)
         (

@@ -39,17 +39,8 @@ class PlayerHost {
   /// only reports "auto" until the user picks a track, so the UI uses these.
   final ValueNotifier<ActiveTracks> active = ValueNotifier(const ActiveTracks());
 
-  /// libmpv property (or the Media3 equivalent), '' when unknown.
-  Future<String> prop(String name) async {
-    final n = player.platform;
-    if (n is Media3Player) return n.getProperty(name);
-    if (n is! NativePlayer) return '';
-    try {
-      return await n.getProperty(name);
-    } catch (_) {
-      return '';
-    }
-  }
+  Future<String> prop(String name) => player.prop(name);
+  Future<List<String>> props(List<String> names) => player.props(names);
 
   static Future<PlayerHost>? _instance;
 
@@ -296,6 +287,23 @@ class PlayerHost {
     }
     return host;
   }
+}
+
+extension PlayerProps on Player {
+  /// libmpv property (or the Media3 equivalent), '' when unknown.
+  Future<String> prop(String name) async {
+    final n = platform;
+    if (n is Media3Player) return n.getProperty(name);
+    if (n is! NativePlayer) return '';
+    try {
+      return await n.getProperty(name);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Several at once, in the order asked: one round trip to mpv instead of one each.
+  Future<List<String>> props(List<String> names) => Future.wait(names.map(prop));
 }
 
 class ActiveTracks {

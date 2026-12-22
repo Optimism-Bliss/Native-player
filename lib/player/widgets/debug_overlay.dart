@@ -42,36 +42,37 @@ class _DebugOverlayState extends State<DebugOverlay> {
   Future<void> _refresh() async {
     final c = widget.c;
     if (!c.initialized) return;
-    Future<String> p(String n) => c.prop(n);
     final s = c.player.state;
     final media3 = c.player.platform is Media3Player;
-    final fps = double.tryParse(await p('estimated-vf-fps'));
-    final cache = double.tryParse(await p('demuxer-cache-duration'));
-    final speed = double.tryParse(await p('cache-speed'));
-    final vbr = double.tryParse(await p('video-bitrate'));
+    final [fps, cache, speed, vbr, displayFps] = [
+      for (final v in await c.props(['estimated-vf-fps', 'demuxer-cache-duration', 'cache-speed', 'video-bitrate', 'display-fps']))
+        double.tryParse(v),
+    ];
+    final [hwdec, codec, dropped, decoderDropped, audio, mpv, ffmpeg] = await c.props([
+      'hwdec-current', 'video-codec', 'frame-drop-count', 'decoder-frame-drop-count', 'audio-codec-name', 'mpv-version', 'ffmpeg-version', //
+    ]);
     final rows = <(String, String)>[
       ('Trình phát', media3 ? 'Media3 (ExoPlayer)' : 'mpv (libmpv)'),
-      ('Giải mã', [_hw(await p('hwdec-current')), await p('video-codec')].where((x) => x.isNotEmpty).join(' · ')),
+      ('Giải mã', [_hw(hwdec), codec].where((x) => x.isNotEmpty).join(' · ')),
       ('Hình', '${s.width ?? '?'}×${s.height ?? '?'}${fps != null ? ' · ${fps.toStringAsFixed(2)} fps' : ''}'),
       (
         'Màn hình',
         [
           '${TvPlaybackPrefs.displayRefreshRate().toStringAsFixed(0)} Hz',
-          if ((await p('display-fps')).isNotEmpty)
-            'mpv ${double.tryParse(await p('display-fps'))?.toStringAsFixed(1) ?? ''}',
+          if (displayFps != null) 'mpv ${displayFps.toStringAsFixed(1)}',
         ].join(' · '),
       ),
-      ('Rơi khung', '${await p('frame-drop-count')} hiển thị · ${await p('decoder-frame-drop-count')} giải mã'),
+      ('Rơi khung', '$dropped hiển thị · $decoderDropped giải mã'),
       ('Bộ đệm', cache == null ? '—' : '${cache.toStringAsFixed(1)} s${s.buffering ? ' · đang chờ' : ''}'),
       if (speed != null) ('Tải', '${(speed * 8 / 1e6).toStringAsFixed(1)} Mbit/s'),
       if (vbr != null && vbr > 0) ('Bitrate phim', '${(vbr / 1e6).toStringAsFixed(1)} Mbit/s'),
-      ('Âm thanh', await p('audio-codec-name')),
+      ('Âm thanh', audio),
       (
         'RAM app',
         '${(ProcessInfo.currentRss / 1048576).round()} MB (đỉnh ${(ProcessInfo.maxRss / 1048576).round()} MB)',
       ),
       ('Vị trí', '${s.position.inSeconds}/${s.duration.inSeconds} s · ${s.rate}×'),
-      if (!media3) ('Phiên bản', [await p('mpv-version'), await p('ffmpeg-version')].where((x) => x.isNotEmpty).join(' · ')),
+      if (!media3) ('Phiên bản', [mpv, ffmpeg].where((x) => x.isNotEmpty).join(' · ')),
     ];
     rows.addAll(await c.hdrRows());
     if (!mounted) return;

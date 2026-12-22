@@ -382,6 +382,7 @@ class PlaybackController {
 
   /// libmpv property (or the Media3 equivalent), '' when unknown. Used by the diagnostics overlay.
   Future<String> prop(String name) => _host.prop(name);
+  Future<List<String>> props(List<String> names) => _host.props(names);
 
   /// Rows about HDR for the diagnostics overlay.
   Future<List<(String, String)>> hdrRows() => _hdr.rows();
@@ -389,19 +390,16 @@ class PlaybackController {
   /// Download speed now, the file's average bitrate and seconds buffered: tells a slow
   /// link (speed below bitrate, cache at 0) from a slow decoder.
   Future<String> _netStats() async {
-    final speed = double.tryParse(await prop('cache-speed')) ?? 0; // bytes/s
-    final size = double.tryParse(await prop('file-size')) ?? 0;
-    final dur = double.tryParse(await prop('duration')) ?? 0;
-    final cached = double.tryParse(await prop('demuxer-cache-duration')) ?? 0;
+    final [speed, size, dur, cached] = [
+      for (final v in await props(['cache-speed', 'file-size', 'duration', 'demuxer-cache-duration'])) double.tryParse(v) ?? 0.0,
+    ]; // bytes/s, bytes, s, s
     final rate = size > 0 && dur > 0 ? size * 8 / dur / 1e6 : 0.0;
     return 'tải ${(speed * 8 / 1e6).toStringAsFixed(1)} Mbit/s · phim ${rate.toStringAsFixed(1)} Mbit/s'
         ' · đệm ${cached.toStringAsFixed(0)} s';
   }
 
   Future<void> _logStream() async {
-    final codec = await prop('video-codec');
-    final w = await prop('width'), h = await prop('height');
-    final hw = await prop('hwdec-current');
+    final [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
     appLog('play: ${w}x$h $codec · giải mã ${hw.isEmpty || hw == 'no' ? 'mềm' : hw} · ${await _netStats()}');
   }
 
