@@ -830,8 +830,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             LayoutBuilder(
               builder: (context, box) {
                 // mpv's output has the screen's shape in every mode and mpv fits / crops / stretches inside it:
-                // switching modes never resizes the output (that stalls playback on Android). The BoxFit below
-                // then has nothing left to do, except before the first resize.
+                // switching modes never resizes the output. The BoxFit below then has nothing left to do, except
+                // before a resize is done.
                 final aspect = box.maxHeight > 0 ? box.maxWidth / box.maxHeight : null;
                 final fit = _fit;
                 WidgetsBinding.instance.addPostFrameCallback(

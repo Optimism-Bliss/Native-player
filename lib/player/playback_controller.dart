@@ -1602,9 +1602,8 @@ class PlaybackController {
   bool _subtitlesRaised = true;
 
   /// Picture mode. mpv's output always has the shape of the screen, and mpv itself fits ([panscan] 0), crops
-  /// ([panscan] 1) or stretches the picture inside it. Changing these two options is a redraw; changing the size of the
-  /// output is not: on Android it recreates the surface and the vo, and mpv then reopens the decoder and seeks
-  /// (a visible stall), so the size must depend on the screen only, never on the mode.
+  /// ([panscan] 1) or stretches the picture inside it: switching modes is a plain redraw, and the size of the output
+  /// depends on the screen only, never on the mode.
   /// With the bars inside mpv's frame, subtitles can also be moved down into them.
   double? _padAspect;
   double _panscan = 0;
