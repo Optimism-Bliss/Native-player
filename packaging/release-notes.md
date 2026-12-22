@@ -1,3 +1,27 @@
+**Có gì mới trong 2.6.0**
+- **Đổi tỉ lệ khung hình không còn giật (Android):** chuyển giữa Vừa màn hình, Lấp đầy, Kéo giãn, Tự do là đổi ngay, phim không khựng.
+- **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.
+- **Lấp đầy:** phụ đề dài không còn bị cắt ở hai mép màn hình.
+
+**Có gì mới trong 2.5.3**
+- **Xem dọc trên điện thoại:** trong trình phát có nút **Xem dọc / Xem ngang** — tiện cho phim ngắn, clip quay dọc. Mở phim vẫn mặc định xem ngang như trước. Màn hình hẹp xếp các nút thành 2 hàng cho dễ bấm.
+- **Chỉnh độ trễ phụ đề nhanh hơn:** thanh kéo ±10 giây, hoặc bấm vào con số để gõ đúng số giây.
+- **iOS – phim HDR 10-bit đúng màu hơn:** phim HDR không còn nhạt màu. Phim Dolby Vision profile 5 (chưa phát đúng màu trên iOS) được báo rõ và gợi ý "Đổi bản / nguồn".
+
+**Có gì mới trong 2.5.2**
+- **Dịch phụ đề không phải chờ:** bấm Dịch là xem ngay với phụ đề gốc, câu đã dịch thay dần theo đoạn đang xem. Tắt phim giữa chừng máy chủ vẫn dịch tiếp đến hết và lưu thành phụ đề **"Tiếng Việt (AI)"** trong danh sách, lần sau chọn là có ngay. Bản dịch được biên tập lại lượt thứ hai cho tự nhiên hơn (câu đùa, thành ngữ, xưng hô).
+- **Nút Thử lại khi dịch bị dừng:** hiện rõ lý do (sai khoá API, hết hạn mức, nhà cung cấp quá tải) và bấm **Thử lại** để dịch tiếp ngay, không phải chờ.
+- **Tự khớp thời gian phụ đề:** phụ đề bị sớm / muộn hoặc lệch dần (bản 25 fps với phim 23,976 fps) thì vào bảng Phụ đề → **Khớp** (đối chiếu phụ đề kèm torrent) hoặc **Theo âm thanh** (dò lời thoại trong phim, mất khoảng 1 phút).
+- **Sửa:** phụ đề có sẵn trong torrent không chọn được trong app.
+
+Các tính năng dịch và khớp phụ đề cần máy chủ bản mới (2.5.8 trở lên).
+
+**Có gì mới trong 2.5.1**
+- **Dịch phụ đề sang tiếng Việt bằng AI:** trong bảng Phụ đề có nút **Dịch** — dịch phụ đề đang bật (của máy chủ, tìm online hoặc file trên máy), ưu tiên đoạn đang xem, vừa xem vừa nạp thêm câu mới. Cần máy chủ bản 2.5.6 trở lên và quản trị bật trong Cài đặt → Dịch (Claude / Gemini / OpenAI). Phụ đề nhúng trong file chưa dịch được.
+- **Phát lên TV qua DLNA (tuỳ chọn):** chiếu phim lên TV Samsung / LG / Panasonic… trong mạng nhà, kèm phụ đề, chỉnh âm lượng, đổi phụ đề trên TV, lưu tiến độ Xem tiếp. Mặc định tắt — bật ở Cài đặt trình phát → Phát lên TV. TV cũ không phát được bản 4K / HDR thì app gợi ý bản hợp hơn.
+- **Nhớ độ sáng, âm lượng và tốc độ** giữa các lần mở trình phát (tắt được ở Cài đặt trình phát → Ghi nhớ khi mở lại).
+- **Android "Tự động" nhẹ hơn:** phim thường dùng GPU cũ, phim HDR10 / HLG / Dolby Vision tự bật GPU Next cho riêng file đó; GPU Next lỗi thì tự quay về GPU cũ và ghi nhớ.
+
 **Có gì mới trong 2.5.0**
 - **Dolby Vision hết xanh / tím (Android):** phim Dolby Vision profile 5 (nhiều anime / phim web 4K) trước đây ra màu xanh lá – tím; nay được chuyển đổi đúng màu bằng libplacebo. App tự nhận ra loại file và tự chọn cách phát phù hợp, không cần chỉnh gì.
 - **Trình phát Android nâng cấp lõi:** mpv 0.42 + FFmpeg 9.1 + libplacebo 7.387 (trước đây là bản 2023). Kết nối HTTPS có kiểm chứng chỉ.

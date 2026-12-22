@@ -51,6 +51,13 @@ int compareVersions(List<int> a, List<int> b) {
   return 0;
 }
 
+/// Whether [tag] should be offered to an app at [current]. A test build (`2.6.0-dev`) is older than the release of the
+/// same number; the release tag itself never carries a suffix (dev-* pre-releases are not looked at).
+bool isUpdate(String tag, String current) {
+  final c = compareVersions(parseVersion(tag), parseVersion(current));
+  return c > 0 || (c == 0 && current.split('+').first.contains('-'));
+}
+
 /// Asset name suffix for this device (matches the names CI publishes).
 String? assetSuffix() {
   if (Platform.isAndroid) {
@@ -170,8 +177,7 @@ class Updater {
     final release = await latest();
     await prefs.setInt(_lastCheckKey, DateTime.now().millisecondsSinceEpoch);
     if (release == null) return null;
-    final current = parseVersion(await currentVersion());
-    if (compareVersions(release.version, current) <= 0) return null;
+    if (!isUpdate(release.tag, await currentVersion())) return null;
     if (automatic && prefs.getString(_skipKey) == release.tag) return null;
     return release;
   }
