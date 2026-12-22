@@ -256,6 +256,9 @@ extension VideoOutput {
     NSLog("VideoOutput: \(on ? "CPU, small picture" : "GPU, full picture")")
     // the choice ("auto"), not the track in use: the next episode chooses again
     let vid = mpvGet("options/vid")
+    // media_kit: a film without sound is not at its end now (NativePlayer._betweenRenderers)
+    mpvSet("user-data/torbox/changing-renderer", "yes")
+    defer { mpvSet("user-data/torbox/changing-renderer", "no") }
     // closes mpv's video output first: taking the renderer away from a running one switches the video track off anyway,
     // at a moment of mpv's choosing
     mpvSet("vid", "no")
