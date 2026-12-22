@@ -6,7 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../bridge.dart';
-import '../player/playback_controller.dart';
+import '../player/page_link.dart';
 import '../player/player_settings.dart';
 import '../player/player_settings_screen.dart';
 import '../player/subtitle_style.dart';

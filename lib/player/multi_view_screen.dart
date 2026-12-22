@@ -9,7 +9,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../bridge.dart';
 import '../util/format.dart';
 import '../util/fullscreen.dart';
-import 'playback_controller.dart' show PageLink, PlayerHost;
+import 'page_link.dart';
+import 'player_host.dart';
 import '../util/log.dart';
 import 'real_tracks.dart';
 

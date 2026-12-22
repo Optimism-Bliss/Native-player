@@ -8,6 +8,7 @@ import '../../bridge.dart';
 import '../../util/format.dart';
 import '../media3_player.dart';
 import '../playback_controller.dart';
+import '../player_host.dart';
 import '../real_tracks.dart';
 import 'subtitle_style_sheet.dart';
 
@@ -740,18 +741,18 @@ class _TranslateRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([c.translateTarget, c.translation, c.serverSubtitleId]),
+      listenable: Listenable.merge([c.translator.target, c.translator.state, c.serverSubtitleId]),
       builder: (context, _) {
-        final target = c.translateTarget.value;
+        final target = c.translator.target.value;
         if (target == null) return const SizedBox.shrink();
-        final st = c.translation.value;
+        final st = c.translator.state.value;
         final lang = languageName(target);
         final src = c.translatableSubtitle;
         String subtitle;
         Widget? trailing;
         if (st != null && st.error.isNotEmpty && st.done == 0) {
           subtitle = 'Lỗi: ${st.error}';
-          trailing = TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'));
+          trailing = TextButton(onPressed: c.translate, child: const Text('Thử lại'));
         } else if (st != null) {
           final pct = st.total > 0 ? (st.done * 100 / st.total).floor() : 0;
           subtitle = st.running && st.error.isNotEmpty
@@ -765,13 +766,13 @@ class _TranslateRow extends StatelessWidget {
                       : 'Đã dịch ${st.done}/${st.total} câu';
           // error (rate limit, bad key…): always offer a manual retry, even while the server keeps waiting
           trailing = st.error.isNotEmpty
-              ? TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'))
+              ? TextButton(onPressed: c.translate, child: const Text('Thử lại'))
               : st.running
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : null;
         } else if (src != null) {
           subtitle = 'Dịch "${src.label}" sang $lang khi đang xem';
-          trailing = FilledButton.tonal(onPressed: c.startTranslation, child: const Text('Dịch'));
+          trailing = FilledButton.tonal(onPressed: c.translate, child: const Text('Dịch'));
         } else {
           subtitle = 'Chọn một phụ đề của máy chủ hoặc trên máy trước (phụ đề nhúng trong file chưa dịch được)';
         }
@@ -801,28 +802,28 @@ class _SyncRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([c.sync, c.serverSubtitleId]),
+      listenable: Listenable.merge([c.timing.state, c.serverSubtitleId]),
       builder: (context, _) {
         final src = c.syncableSubtitle;
-        final st = c.sync.value;
+        final st = c.timing.state.value;
         if (src == null && st == null) return const SizedBox.shrink();
         String subtitle;
         Widget? trailing;
         if (st == null) {
           subtitle = 'Phụ đề nhanh / chậm so với lời thoại? Máy chủ so với phụ đề đi kèm bản phim hoặc nghe âm thanh để chỉnh';
-          trailing = FilledButton.tonal(onPressed: c.startSync, child: const Text('Khớp'));
+          trailing = FilledButton.tonal(onPressed: c.fixTiming, child: const Text('Khớp'));
         } else if (st.state == 'running') {
           subtitle = st.step.isNotEmpty ? st.step : 'Đang khớp…';
           trailing = const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
         } else if (st.state == 'error') {
           subtitle = 'Lỗi: ${st.error}';
-          trailing = TextButton(onPressed: c.startSync, child: const Text('Thử lại'));
+          trailing = TextButton(onPressed: c.fixTiming, child: const Text('Thử lại'));
         } else {
           final fps = (st.scale - 1).abs() > 1e-6 ? ' · tốc độ ×${st.scale.toStringAsFixed(4)}' : '';
           final how = st.method == 'audio' ? 'theo âm thanh phim' : st.note;
           subtitle = 'Đã chỉnh ${_offset(st.offset)}$fps ($how)${st.confident ? '' : ' — chưa chắc chắn'}';
           // reference result looks off: check against the audio instead
-          trailing = TextButton(onPressed: () => c.startSync(audio: true), child: const Text('Theo âm thanh'));
+          trailing = TextButton(onPressed: () => c.fixTiming(audio: true), child: const Text('Theo âm thanh'));
         }
         return ListTile(
           dense: true,

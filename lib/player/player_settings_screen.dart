@@ -8,7 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'pip.dart';
-import 'playback_controller.dart';
+import 'player_host.dart';
 import 'hdr/renderer.dart';
 import 'mpv_library.dart';
 import 'player_settings.dart';
