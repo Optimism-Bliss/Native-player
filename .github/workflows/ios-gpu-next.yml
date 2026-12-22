@@ -1,0 +1,102 @@
+name: iOS GPU Next probe
+
+# Test branch only: builds MpvNext.xcframework, runs the real player on the iOS simulator with both renderers and
+# uploads measurements, screenshots and mpv's log.
+on:
+  push:
+    branches: ['test/ios-gpu-next']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-gpu-next
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          bash tool/ios_probe/clips.sh work
+          cp tool/ios_probe/media/*.mkv work/media/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: work
+
+  probe:
+    needs: clips
+    runs-on: macos-15
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: mpv
+        with:
+          path: third_party/media_kit_libs_ios_video/ios/media_kit_libs_ios_video/Frameworks/MpvNext.xcframework
+          key: mpvnext-${{ hashFiles('tool/ios_mpv/**') }}
+      - name: libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        run: bash tool/ios_mpv/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mpvnext
+          path: third_party/media_kit_libs_ios_video/ios/media_kit_libs_ios_video/Frameworks
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips
+          path: work
+      - name: Build
+        run: |
+          flutter config --no-analytics
+          flutter build ios --simulator --debug -t tool/ios_probe/main.dart
+          ls build/ios/iphonesimulator/Runner.app/Frameworks
+      - name: Simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re
+          d=json.load(sys.stdin)['devices']
+          def ver(k):
+              m=re.search(r'iOS-(\d+)-(\d+)',k); return (int(m.group(1)),int(m.group(2))) if m else (0,0)
+          k=max((k for k in d if 'iOS' in k and any('iPhone' in x['name'] for x in d[k])),key=ver)
+          x=[x for x in d[k] if 'iPhone' in x['name']][0]
+          print(k,x['name'],file=sys.stderr); print(x['udid'])")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Run
+        run: |
+          set -uo pipefail
+          APP=build/ios/iphonesimulator/Runner.app
+          export IOS_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' $APP/Info.plist)
+          xcrun simctl install booted $APP
+          for r in gpuNext auto; do
+            echo "=== $r"
+            echo $r > work/renderer.txt
+            python3 tool/ios_probe/host.py work out/$r ios & HOST=$!
+            sleep 1
+            xcrun simctl launch --console-pty booted "$IOS_ID" > out/$r/console.log 2>&1 &
+            for i in $(seq 1 140); do [ -f out/$r/done ] && break; sleep 3; done
+            [ -f out/$r/done ] && echo finished || echo "TIMEOUT"
+            xcrun simctl io booted screenshot out/$r/final.png || true
+            xcrun simctl terminate booted "$IOS_ID" || true
+            kill $HOST; wait $HOST 2>/dev/null
+            tail -60 out/$r/console.log
+          done
+          cp ~/Library/Logs/DiagnosticReports/Runner* out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-gpu-next
+          path: out
