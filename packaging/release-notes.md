@@ -2,6 +2,7 @@
 - **Đổi tỉ lệ khung hình không còn giật (Android):** chuyển giữa Vừa màn hình, Lấp đầy, Kéo giãn, Tự do là đổi ngay, phim không khựng.
 - **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.
 - **Lấp đầy:** phụ đề dài không còn bị cắt ở hai mép màn hình.
+- **Đang dừng phim mà xoay dọc / ngang (Android):** hình hiện lại ngay, không còn màn hình đen.
 
 Cần máy chủ bản 2.5.26 trở lên — hãy cập nhật máy chủ trước khi cập nhật app.
 
