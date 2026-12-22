@@ -255,6 +255,12 @@ class HdrSession {
   Future<void> whenPictureUp() async {
     final alive = _alive;
     if (!HdrService.enabled || !alive()) return;
+    // "Playing" can come before the first decoded frame, and mpv knows the colour signal only with that frame: read
+    // too early, an HDR10 file looks like SDR and keeps the SDR path.
+    for (var i = 0; !_host.isMedia3 && i < 100 && (await _host.prop('video-params/gamma')).isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (!alive()) return;
+    }
     if (await _iosUnhideTenBit()) return;
     final p = _host.player.platform;
     final Transfer transfer;
