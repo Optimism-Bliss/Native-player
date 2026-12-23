@@ -3,10 +3,8 @@ import 'dart:io';
 
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -16,10 +14,13 @@ import 'screens/role_screen.dart';
 import 'connect_code.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'util/app_channel.dart';
 import 'util/fullscreen.dart';
 import 'util/links.dart';
 import 'util/log.dart';
 import 'util/tv_mode.dart';
+import 'player/mpv_library.dart';
+import 'player/pip.dart';
 import 'player/player_settings.dart';
 import 'player/subtitle_style.dart';
 import 'player/tv_playback_prefs.dart';
@@ -45,7 +46,6 @@ Future<void> _start() async {
     } catch (_) {}
   }
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
-  MediaKit.ensureInitialized();
   if (isDesktop) {
     await windowManager.ensureInitialized();
     // Not awaited: the Linux runner only maps the window after Flutter's first
@@ -66,12 +66,14 @@ Future<void> _start() async {
   await TvPlaybackPrefs.load();
   await SubtitleStyle.load();
   await PlayerSettings.load();
+  MpvLibrary.ensureInitialized();
+  await Pip.prepare();
   if (Platform.isAndroid) {
     // which build runs where, how much RAM is free, and why the previous run ended
     // (a TV box killed for memory leaves no error of its own in this log)
     try {
       final version = (await PackageInfo.fromPlatform()).version;
-      final info = await const MethodChannel('torboxstrm/intent').invokeMethod<String>('startInfo');
+      final info = await appChannel.invokeMethod<String>('startInfo');
       appLog('start info: app $version, ${isTvDevice ? 'TV' : 'phone'}; $info');
     } catch (e) {
       appLog('start info: $e');

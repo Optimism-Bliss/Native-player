@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../util/log.dart';
+import '../util/snack.dart';
 import 'updater.dart';
 
 /// Checks GitHub Releases and offers the update. [automatic] runs quietly at
@@ -17,7 +18,7 @@ Future<void> checkForUpdate(BuildContext context, {bool automatic = false}) asyn
     if (!automatic) {
       final v = await Updater.currentVersion();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đang dùng bản mới nhất ($v)')));
+      showSnack(context, 'Đang dùng bản mới nhất ($v)');
     }
     return;
   }

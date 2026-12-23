@@ -12,6 +12,8 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
       let binaryMessenger = registrar.messenger()
       let registry = registrar.textures()
       let utils: UtilsProtocol? = nil
+      // TorBox STRM: picture drawn by mpv into a Metal layer (metal/MetalVideoOutput.swift)
+      registrar.register(MetalVideoOutputs(messenger: binaryMessenger), withId: MetalVideoOutputs.viewType)
     #elseif canImport(FlutterMacOS)
       let binaryMessenger = registrar.messenger
       let registry = registrar.textures
@@ -28,11 +30,19 @@ public class MediaKitVideoPlugin: NSObject, FlutterPlugin {
       utils: utils
     )
     registrar.addMethodCallDelegate(instance, channel: channel)
+    #if os(iOS)
+      // TorBox STRM: pip/PictureInPicture.swift
+      if #available(iOS 15.0, *) {
+        instance.pictureInPicture = PictureInPicture(
+          messenger: binaryMessenger, outputs: instance.videoOutputManager)
+      }
+    #endif
   }
 
   private let channel: FlutterMethodChannel
   private let videoOutputManager: VideoOutputManager
   private let utils: UtilsProtocol?
+  private var pictureInPicture: AnyObject?
 
   init(
     registry: FlutterTextureRegistry,

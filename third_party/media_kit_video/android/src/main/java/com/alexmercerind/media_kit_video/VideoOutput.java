@@ -72,18 +72,20 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
         }
     }
 
-    public void setSurfaceSize(int width, int height) {
-        setSurfaceSize(width, height, false);
-    }
-
-    private void setSurfaceSize(int width, int height, boolean force) {
+    /**
+     * TorBox STRM: with keepSurface the surface in use stays (the producer changes the size of its buffers itself: mpv
+     * --android-surface-size); the size is only recorded for the next surface, e.g. after the app was in the background.
+     */
+    public void setSurfaceSize(int width, int height, boolean keepSurface) {
         synchronized (lock) {
             try {
-                if (!force && surfaceProducer.getWidth() == width && surfaceProducer.getHeight() == height) {
+                if (surfaceProducer.getWidth() == width && surfaceProducer.getHeight() == height) {
                     return;
                 }
                 surfaceProducer.setSize(width, height);
-                onSurfaceAvailable();
+                if (!keepSurface) {
+                    onSurfaceAvailable();
+                }
             } catch (Throwable e) {
                 Log.e(TAG, "setSurfaceSize", e);
             }

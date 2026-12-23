@@ -56,7 +56,8 @@ public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler {
                 final long handle = Long.parseLong(call.argument("handle"));
                 final int width = Integer.parseInt(call.argument("width"));
                 final int height = Integer.parseInt(call.argument("height"));
-                videoOutputManager.setSurfaceSize(handle, width, height);
+                final boolean keepSurface = Boolean.parseBoolean(call.argument("keepSurface"));
+                videoOutputManager.setSurfaceSize(handle, width, height, keepSurface);
                 result.success(null);
                 break;
             }

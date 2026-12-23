@@ -3,6 +3,18 @@ import 'package:torbox_strm_player/bridge.dart';
 import 'package:torbox_strm_player/settings.dart';
 
 void main() {
+  test('every page message for the player is recognised, others are not', () {
+    for (final t in ['subs', 'subText', 'subSearch', 'subTr', 'subSync', 'alts', 'altUrl']) {
+      expect(isPlayerMessage(t), isTrue, reason: t);
+    }
+    for (final t in ['play', 'mvList', 'caps', null, 1]) {
+      expect(isPlayerMessage(t), isFalse, reason: '$t');
+    }
+    expect(parsePlayerMessage({'type': 'play'}), isNull);
+    expect(parsePlayerMessage({'type': 'alts', 'key': 'abcdefgh1234'}), isA<Alternatives>());
+    expect(() => parsePlayerMessage({'type': 'alts', 'key': '?'}), throwsFormatException);
+  });
+
   final https = Uri.parse('https://media.example/');
   final key = 'e139a94889b21075dffda2f876fa2690';
 

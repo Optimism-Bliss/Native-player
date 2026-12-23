@@ -15,7 +15,8 @@ import 'package:window_manager/window_manager.dart';
 import '../bridge.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
-import '../player/playback_controller.dart';
+import '../player/page_link.dart';
+import '../player/player_host.dart';
 import '../player/multi_view_screen.dart';
 import '../player/player_screen.dart';
 import '../player/player_settings.dart';
@@ -26,7 +27,9 @@ import '../tv/protocol.dart';
 import '../tv/remote_screen.dart';
 import '../tv/sender.dart';
 import '../tv/tv_input.dart';
+import '../util/app_channel.dart';
 import '../util/fullscreen.dart';
+import '../util/snack.dart';
 import '../util/tv_mode.dart';
 import '../update/update_ui.dart';
 import '../update/updater.dart';
@@ -132,7 +135,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _approveDevice(String code) async {
     if (_external || !mounted) return;
     appLog('device login: opening approval');
-    await _web.loadRequest(widget.server.replace(path: '/device', queryParameters: {'c': code}));
+    await _web.loadRequest(appEntry(widget.server, Uri(path: '/device', queryParameters: {'c': code}).toString()));
   }
 
   StreamSubscription<String>? _links;
@@ -413,15 +416,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// Desktop quit that cannot hang: stop libmpv (bounded), then end the
   /// process so no stream keeps downloading in the background.
   Future<void> _quitDesktop() async {
-    try {
-      final pending = PlayerHost.existing;
-      if (pending != null) {
-        final host = await pending.timeout(const Duration(seconds: 1));
-        await host.player.stop().timeout(const Duration(seconds: 2));
-      }
-    } catch (e) {
-      appLog('quit: stop player: $e');
-    }
+    await PlayerHost.stopForQuit();
     try {
       await _window?.close().timeout(const Duration(seconds: 2));
     } catch (_) {}
@@ -430,20 +425,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   /// "Thoát app" on phones / TV: stop playback first, then close the task.
   Future<void> _quitMobile() async {
-    try {
-      final pending = PlayerHost.existing;
-      if (pending != null) {
-        final host = await pending.timeout(const Duration(seconds: 1));
-        await host.player.stop().timeout(const Duration(seconds: 2));
-      }
-    } catch (e) {
-      appLog('quit: stop player: $e');
-    }
+    await PlayerHost.stopForQuit();
     await SystemNavigatorPop.pop();
   }
 
   Future<void> _reload() async => _external ? _window!.reload() : _web.reload();
-  Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(widget.server);
+  Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(appEntry(widget.server));
   Future<void> _goBack() async {
     if (_external) return _window!.back();
     if (await _web.canGoBack()) await _web.goBack();
@@ -547,7 +534,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
     appLog('load ${widget.server.origin}');
     try {
-      await _web.loadRequest(widget.server);
+      await _web.loadRequest(appEntry(widget.server));
     } catch (e, st) {
       appLog('webview load failed: $e\n$st');
       final busy = '$e'.contains('in use by another process');
@@ -611,9 +598,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  /// Stay on the configured server; everything else opens in the system browser.
-  static const _intentChannel = MethodChannel('torboxstrm/intent');
-
   /// Stay on the configured server; other web pages open in the system
   /// browser, and player links (intent://, vlc://, mpv-handler://…) open the
   /// external app the user picked in the web UI's "▾" menu.
@@ -640,7 +624,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _openIntent(String url) async {
     try {
-      final ok = await _intentChannel.invokeMethod<bool>('open', {'uri': url}) ?? false;
+      final ok = await appChannel.invokeMethod<bool>('open', {'uri': url}) ?? false;
       if (!ok && mounted) _snack('Máy chưa cài app này');
     } catch (e) {
       appLog('intent failed: $e');
@@ -656,7 +640,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String text) => showSnack(context, text);
 
   /// Subtitle lists and content from the page, for the open player.
   final StreamController<Object> _toPlayer = StreamController.broadcast();
@@ -684,7 +668,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     try {
       // the page answers the player that asked: the TV's while it plays there
       final tv = _tvSession;
-      if (!_playerOpen && tv != null && tv.running && (type == 'subs' || type == 'subText' || type == 'subSearch' || type == 'alts' || type == 'altUrl')) {
+      if (!_playerOpen && tv != null && tv.running && isPlayerMessage(type)) {
         tv.client.page(raw!).catchError((Object e) => appLog('tv page relay: $e'));
         return {'ok': true};
       }
@@ -703,11 +687,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return {'ok': true};
       }
       if (type == 'menu') {
-        _openMenuFromPage();
+        unawaited(_fromPage(_showAppMenu));
         return {'ok': true};
       }
       if (type == 'downloads') {
-        unawaited(_openDownloads());
+        unawaited(_fromPage(() => DownloadsScreen.open(context)));
         return {'ok': true};
       }
       if (type == 'download') {
@@ -722,28 +706,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
         unawaited(_pickFile(raw as Map));
         return {'ok': true};
       }
+      final forPlayer = raw is Map ? parsePlayerMessage(raw) : null;
+      if (forPlayer != null) {
+        _toPlayer.add(forPlayer);
+        return {'ok': true};
+      }
       switch (type) {
-        case 'subs':
-          _toPlayer.add(SubtitleList.parse(raw as Map));
-          return {'ok': true};
-        case 'subText':
-          _toPlayer.add(SubtitleText.parse(raw as Map));
-          return {'ok': true};
-        case 'subTr':
-          _toPlayer.add(SubtitleTranslation.parse(raw as Map));
-          return {'ok': true};
-        case 'subSync':
-          _toPlayer.add(SubtitleSync.parse(raw as Map));
-          return {'ok': true};
-        case 'subSearch':
-          _toPlayer.add(SubtitleSearch.parse(raw as Map));
-          return {'ok': true};
-        case 'alts':
-          _toPlayer.add(Alternatives.parse(raw as Map));
-          return {'ok': true};
-        case 'altUrl':
-          _toPlayer.add(AltUrl.parse(raw as Map));
-          return {'ok': true};
         case 'mvList':
           _toPlayer.add(MvList.parse(raw as Map));
           return {'ok': true};
@@ -810,40 +778,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  /// Player reports to the server itself (page gave a token): the page only updates its view.
-  bool _playerSyncs = false;
-
-  void _sendProgress(String key, Duration pos, Duration dur) => _sendEvent({
-    'type': 'progress',
-    'key': key,
-    'pos': pos.inMilliseconds / 1000,
-    'dur': dur.inMilliseconds / 1000,
-    'synced': _playerSyncs,
-  });
-
   Future<void> _openPlayer(PlayRequest request) {
-    _playerSyncs = request.watch != null;
+    final page = PageLink(incoming: _toPlayer.stream, send: _sendEvent, synced: request.watch != null);
     return _openPlayerPage(
-    () => PlayerScreen(
-      request: request,
-      page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
-      onProgress: _sendProgress,
-      onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
-    ),
-  );
+      () => PlayerScreen(request: request, page: page, onProgress: page.progress, onClosed: page.closed),
+    );
   }
 
   /// Windows, xem nhiều ô (thử nghiệm): 2–4 video cùng lúc.
   Future<void> _openMultiView(MultiPlayRequest request) {
-    _playerSyncs = false;
+    final page = PageLink(incoming: _toPlayer.stream, send: _sendEvent);
     return _openPlayerPage(
-    () => MultiViewScreen(
-      items: request.items,
-      page: PageLink(incoming: _toPlayer.stream, send: _sendEvent),
-      onProgress: _sendProgress,
-      onClosed: (key) => _sendEvent({'type': 'closed', 'key': key}),
-    ),
-  );
+      () => MultiViewScreen(items: request.items, page: page, onProgress: page.progress, onClosed: page.closed),
+    );
   }
 
   Future<void> _openPlayerPage(Widget Function() page) async {
@@ -853,12 +800,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (!mounted) return;
     }
     await Navigator.of(context).push(
-      PageRouteBuilder<void>(
-        opaque: true,
-        transitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (_, _, _) => page(),
-        transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
-      ),
+      playerRoute(page),
     );
     _playerOpen = false;
     if (_external && WebWindowNative.embedded) {
@@ -909,7 +851,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     await WebViewCookieManager().clearCookies();
     await _web.clearLocalStorage();
-    await _web.loadRequest(widget.server);
+    await _web.loadRequest(appEntry(widget.server));
   }
 
   /// Android Back / back swipe:
@@ -1017,41 +959,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
     await _sendEvent(reply);
   }
 
-  /// "Phim đã tải" (xem không cần mạng).
-  Future<void> _openDownloads() async {
-    if (WebWindowNative.embedded) {
-      await _overPage(() => DownloadsScreen.open(context));
-      return;
-    }
+  /// Something of the app opened from the web page: "Phim đã tải", or "📱 Ứng dụng" in its account menu
+  /// (phones have no toolbar). In the Windows web window the app window is hidden: show it for that long.
+  Future<void> _fromPage(Future<void> Function() show) async {
+    if (WebWindowNative.embedded) return _overPage(show);
     if (_external) {
       try {
         await windowManager.show();
         await windowManager.focus();
       } catch (_) {}
     }
-    if (mounted) await DownloadsScreen.open(context);
-    if (_external && !_playerOpen && (_window?.isOpen.value ?? false)) {
-      try {
-        await windowManager.hide();
-      } catch (_) {}
-    }
-  }
-
-  /// "📱 Ứng dụng" in the page's account menu: phones have no toolbar, and
-  /// in the Windows web window the app window is hidden.
-  Future<void> _openMenuFromPage() async {
-    if (WebWindowNative.embedded) {
-      await _overPage(_showAppMenu);
-      return;
-    }
-    if (_external) {
-      try {
-        await windowManager.show();
-        await windowManager.focus();
-      } catch (_) {}
-    }
-    if (mounted) await _showAppMenu();
-    // menu done: back to the web window only, no empty app window left behind it
+    if (mounted) await show();
+    // done: back to the web window only, no empty app window left behind it
     if (_external && !_playerOpen && (_window?.isOpen.value ?? false)) {
       try {
         await windowManager.hide();
@@ -1077,7 +996,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   subtitle: Text(_version.isEmpty ? 'TorBox STRM' : 'TorBox STRM $_version'),
                 ),
                 // paired TV first: remote, its log
-                if (_canCast) ..._tvMenuTiles(context),
+                if (_canCast) ...[
+                  const Divider(height: 1),
+                  for (final (value, icon, title, subtitle) in _tvMenu)
+                    ListTile(
+                      leading: Icon(icon),
+                      title: Text(title),
+                      subtitle: subtitle == null ? null : Text(subtitle),
+                      onTap: () => Navigator.pop(context, value),
+                    ),
+                ],
                 const Divider(height: 1),
                 for (final (value, icon, label) in [
                   ('reload', IconsaxPlusLinear.refresh, 'Tải lại trang'),
@@ -1100,6 +1028,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
       ),
     );
+    await _onMenu(choice);
+  }
+
+  /// An entry of the app menu (bottom sheet) or of the desktop toolbar's menu.
+  Future<void> _onMenu(String? choice) async {
     switch (choice) {
       case 'reload':
         await _reload();
@@ -1133,41 +1066,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         } else {
           await _quitMobile();
         }
-      default:
-        await _onTvMenu(choice);
-    }
-  }
-
-  List<Widget> _tvMenuTiles(BuildContext context) => [
-    const Divider(height: 1),
-    if (_tv != null)
-      ListTile(
-        leading: const Icon(IconsaxPlusLinear.monitor_recorder),
-        title: Text('Remote ${_tv?.name ?? 'TV'} (điều khiển, gõ chữ)'),
-        onTap: () => Navigator.pop(context, 'tv-remote'),
-      ),
-    ListTile(
-      leading: const Icon(IconsaxPlusLinear.monitor),
-      title: Text(_tv == null ? 'Kết nối TV' : 'Kết nối TV khác'),
-      subtitle: _tv == null ? null : Text('Đang dùng: ${_tv!.name} (${_tv!.host})'),
-      onTap: () => Navigator.pop(context, 'tv-pair'),
-    ),
-    if (_tv != null)
-      ListTile(
-        leading: const Icon(IconsaxPlusLinear.document_text),
-        title: Text('Xem nhật ký ${_tv?.name ?? 'TV'}'),
-        onTap: () => Navigator.pop(context, 'tv-log'),
-      ),
-    if (_tv != null)
-      ListTile(
-        leading: const Icon(IconsaxPlusLinear.monitor_mobbile),
-        title: const Text('Ngắt kết nối TV'),
-        onTap: () => Navigator.pop(context, 'tv-forget'),
-      ),
-  ];
-
-  Future<void> _onTvMenu(String? choice) async {
-    switch (choice) {
+      case 'web-window':
+        await WebWindow.setEnabled(!_external);
+        if (mounted) _snack('Đã lưu — mở lại app để áp dụng');
       case 'tv-remote':
         await _openRemote();
       case 'tv-pair':
@@ -1177,6 +1078,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
       case 'tv-log':
         await _showTvLog();
     }
+  }
+
+  /// Menu entries for the paired TV: remote, pairing, its log.
+  List<(String value, IconData icon, String title, String? subtitle)> get _tvMenu {
+    final tv = _tv;
+    return [
+      if (tv != null) ('tv-remote', IconsaxPlusLinear.monitor_recorder, 'Remote ${tv.name} (điều khiển, gõ chữ)', null),
+      (
+        'tv-pair',
+        IconsaxPlusLinear.monitor,
+        tv == null ? 'Kết nối TV' : 'Kết nối TV khác',
+        tv == null ? null : 'Đang dùng: ${tv.name} (${tv.host})',
+      ),
+      if (tv != null) ('tv-log', IconsaxPlusLinear.document_text, 'Xem nhật ký ${tv.name}', null),
+      if (tv != null) ('tv-forget', IconsaxPlusLinear.monitor_mobbile, 'Ngắt kết nối TV', null),
+    ];
   }
 
   Future<void> _showTvLog() async {
@@ -1192,7 +1109,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         path: 'TV ${tv.name}',
       );
     } on TvError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) _snack(e.message);
     } finally {
       client.close();
     }
@@ -1338,66 +1255,31 @@ class _BrowserScreenState extends State<BrowserScreen> {
           PopupMenuButton<String>(
             tooltip: 'Tuỳ chọn',
             icon: const Icon(IconsaxPlusLinear.more, size: 20),
-            onSelected: (v) => switch (v) {
-              'signout' => _signOut(),
-              'server' => _changeServer(),
-              'update' => checkForUpdate(context),
-              'player-settings' => PlayerSettingsScreen.open(context),
-              'log' => _showLog(),
-              'web-window' => WebWindow.setEnabled(!_external).then((_) => _snack('Đã lưu — mở lại app để áp dụng')),
-              _ => _onTvMenu(v),
-            },
+            onSelected: _onMenu,
             itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'signout',
-                child: ListTile(leading: Icon(IconsaxPlusLinear.logout), title: Text('Đăng xuất')),
-              ),
-              const PopupMenuItem(
-                value: 'server',
-                child: ListTile(leading: Icon(IconsaxPlusLinear.global_edit), title: Text('Đổi máy chủ')),
-              ),
-              PopupMenuItem(
-                value: 'update',
-                child: ListTile(
-                  leading: const Icon(IconsaxPlusLinear.refresh_circle),
-                  title: const Text('Kiểm tra cập nhật'),
-                  subtitle: _version.isEmpty ? null : Text('Bản $_version'),
-                ),
-              ),
-              if (_tv != null)
-                const PopupMenuItem(
-                  value: 'tv-remote',
-                  child: ListTile(leading: Icon(IconsaxPlusLinear.monitor_recorder), title: Text('Điều khiển TV')),
-                ),
-              PopupMenuItem(
-                value: 'tv-pair',
-                child: ListTile(
-                  leading: const Icon(IconsaxPlusLinear.monitor),
-                  title: Text(_tv == null ? 'Kết nối TV' : 'Kết nối TV khác'),
-                ),
-              ),
-              if (_tv != null)
-                const PopupMenuItem(
-                  value: 'tv-forget',
-                  child: ListTile(leading: Icon(IconsaxPlusLinear.monitor_mobbile), title: Text('Ngắt kết nối TV')),
-                ),
-              if (Platform.isWindows)
+              for (final (value, icon, title, subtitle) in [
+                ('signout', IconsaxPlusLinear.logout, 'Đăng xuất', null),
+                ('server', IconsaxPlusLinear.global_edit, 'Đổi máy chủ', null),
+                ('update', IconsaxPlusLinear.refresh_circle, 'Kiểm tra cập nhật', _version.isEmpty ? null : 'Bản $_version'),
+                ..._tvMenu,
+                if (Platform.isWindows)
+                  (
+                    'web-window',
+                    IconsaxPlusLinear.export_3,
+                    _external ? 'Hiện web trong cửa sổ app' : 'Mở web ở cửa sổ riêng',
+                    'Áp dụng khi mở lại app',
+                  ),
+                ('player-settings', IconsaxPlusLinear.setting_2, 'Cài đặt trình phát', null),
+                ('log', IconsaxPlusLinear.document_text, 'Nhật ký', null),
+              ])
                 PopupMenuItem(
-                  value: 'web-window',
+                  value: value,
                   child: ListTile(
-                    leading: const Icon(IconsaxPlusLinear.export_3),
-                    title: Text(_external ? 'Hiện web trong cửa sổ app' : 'Mở web ở cửa sổ riêng'),
-                    subtitle: const Text('Áp dụng khi mở lại app'),
+                    leading: Icon(icon),
+                    title: Text(title),
+                    subtitle: subtitle == null ? null : Text(subtitle),
                   ),
                 ),
-              const PopupMenuItem(
-                value: 'player-settings',
-                child: ListTile(leading: Icon(IconsaxPlusLinear.setting_2), title: Text('Cài đặt trình phát')),
-              ),
-              const PopupMenuItem(
-                value: 'log',
-                child: ListTile(leading: Icon(IconsaxPlusLinear.document_text), title: Text('Nhật ký')),
-              ),
             ],
           ),
         ],
@@ -1413,7 +1295,7 @@ class SystemNavigatorPop {
   static Future<void> pop() async {
     if (!Platform.isAndroid) return;
     try {
-      final ok = await const MethodChannel('torboxstrm/intent').invokeMethod<bool>('quit');
+      final ok = await appChannel.invokeMethod<bool>('quit');
       if (ok == true) return;
     } catch (e) {
       appLog('quit: native: $e');

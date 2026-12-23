@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../bridge.dart';
 import '../connect_code.dart';
 import '../player/player_screen.dart';
+import '../player/real_tracks.dart';
 import '../player/widgets/track_sheets.dart';
+import '../util/app_channel.dart';
 import '../util/log.dart';
 import 'protocol.dart';
 import 'tv_input.dart';
@@ -171,8 +171,8 @@ class TvReceiver {
     if (c == null || !c.initialized) return TvState(active: _active, input: TvInput.field.value);
     final p = c.player.state;
     final embedded = [
-      for (final t in p.tracks.subtitle)
-        if (t.id != 'auto' && t.id != 'no' && !c.isServerTrack(t.id)) TvTrack(t.id, subtitleTrackLabel(t)),
+      for (final t in p.tracks.realSubtitles)
+        if (!c.isServerTrack(t.id)) TvTrack(t.id, subtitleTrackLabel(t)),
     ];
     return TvState(
       active: true,
@@ -184,8 +184,7 @@ class TvReceiver {
       index: c.index.value,
       count: c.request.queue.length,
       audio: [
-        for (final t in p.tracks.audio)
-          if (t.id != 'auto' && t.id != 'no') TvTrack(t.id, audioTrackLabel(t)),
+        for (final t in p.tracks.realAudio) TvTrack(t.id, audioTrackLabel(t)),
       ],
       subtitles: embedded,
       serverSubtitles: [for (final s in c.serverSubtitles.value) TvTrack(s.id, serverSubtitleLabel(s))],
@@ -243,14 +242,7 @@ class TvReceiver {
           final body = await _body(req);
           final msg = body['msg'];
           if (msg is Map) {
-            final parsed = switch (msg['type']) {
-              'subs' => SubtitleList.parse(msg),
-              'subText' => SubtitleText.parse(msg),
-              'subSearch' => SubtitleSearch.parse(msg),
-              'alts' => Alternatives.parse(msg),
-              'altUrl' => AltUrl.parse(msg),
-              _ => null,
-            };
+            final parsed = parsePlayerMessage(msg);
             if (parsed != null) pageIn.add(parsed);
           }
           return await _json(res, {'ok': true});
@@ -403,7 +395,7 @@ class TvReceiver {
         return null;
       }
       if (!Platform.isAndroid || key is! String) return 'TV không nhận phím này';
-      final ok = await const MethodChannel('torboxstrm/intent').invokeMethod<bool>('key', {'key': key}) ?? false;
+      final ok = await appChannel.invokeMethod<bool>('key', {'key': key}) ?? false;
       return ok ? null : 'TV không nhận phím này';
     }
     if (action == 'stop') {
@@ -441,16 +433,13 @@ class TvReceiver {
       case 'sub':
         final t = p.state.tracks.subtitle.where((t) => t.id == s('id')).firstOrNull;
         if (t == null) return 'Không có phụ đề này';
-        await p.setSubtitleTrack(t);
-        await c.clearServerSubtitle(off: false);
-        if (!t.uri) await p.seek(p.state.position);
+        await c.selectEmbeddedSubtitle(t);
       case 'serverSub':
         final sub = c.serverSubtitles.value.where((x) => x.id == s('id')).firstOrNull;
         if (sub == null) return 'Không có phụ đề này';
         await c.selectServerSubtitle(sub);
       case 'subOff':
-        await p.setSubtitleTrack(SubtitleTrack.no());
-        await c.clearServerSubtitle(off: true);
+        await c.subtitlesOff();
       default:
         return 'Lệnh không hỗ trợ';
     }

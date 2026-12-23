@@ -1,4 +1,3 @@
-import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -104,10 +103,15 @@ void main() {
       expect(played.single.queue.single.title, 'Phim');
 
       // page answers reach the player's PageLink
-      final got = Completer<Object>();
-      final sub = rx.pageIn.stream.listen(got.complete);
-      await c.page({'type': 'subs', 'key': 'abcdefgh1234', 'list': [], 'auto': null});
-      expect(await got.future.timeout(const Duration(seconds: 2)), isA<SubtitleList>());
+      final got = <Object>[];
+      final sub = rx.pageIn.stream.listen(got.add);
+      const key = 'abcdefgh1234';
+      await c.page({'type': 'subs', 'key': key, 'list': [], 'auto': null});
+      // subtitle translation and timing asked by the player on the TV
+      await c.page({'type': 'subTr', 'key': key, 'id': 'aio:x', 'req': 1, 'total': 9, 'done': 3, 'running': true});
+      await c.page({'type': 'subSync', 'key': key, 'id': 'aio:x', 'req': 1, 'state': 'running'});
+      await c.page({'type': 'mvList', 'rid': '1', 'items': []}); // not for a player on the TV
+      expect(got, [isA<SubtitleList>(), isA<SubtitleTranslation>(), isA<SubtitleSync>()]);
       await sub.cancel();
 
       // what the player sends to the page comes back in the poll

@@ -7,8 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
+import '../../util/app_channel.dart';
 import '../../util/log.dart';
 import '../../player/watch_sync.dart';
 import 'avtransport.dart';
@@ -164,7 +164,7 @@ class DlnaSession {
     if (!Platform.isAndroid || on == _service) return;
     _service = on;
     try {
-      await const MethodChannel('torboxstrm/intent').invokeMethod('castService', {'on': on, 'title': 'Đang phát lên ${renderer.name}', 'text': media.title});
+      await appChannel.invokeMethod('castService', {'on': on, 'title': 'Đang phát lên ${renderer.name}', 'text': media.title});
     } on Object catch (e) {
       appLog('dlna: dịch vụ nền: $e');
     }

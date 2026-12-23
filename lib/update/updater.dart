@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../util/app_channel.dart';
 import '../util/log.dart';
 
 /// Public repository whose GitHub Releases carry the app builds.
@@ -49,6 +49,13 @@ int compareVersions(List<int> a, List<int> b) {
     if (x != y) return x.compareTo(y);
   }
   return 0;
+}
+
+/// Whether [tag] should be offered to an app at [current]. A test build (`2.6.0-dev`) is older than the release of the
+/// same number; the release tag itself never carries a suffix (dev-* pre-releases are not looked at).
+bool isUpdate(String tag, String current) {
+  final c = compareVersions(parseVersion(tag), parseVersion(current));
+  return c > 0 || (c == 0 && current.split('+').first.contains('-'));
 }
 
 /// Asset name suffix for this device (matches the names CI publishes).
@@ -170,8 +177,7 @@ class Updater {
     final release = await latest();
     await prefs.setInt(_lastCheckKey, DateTime.now().millisecondsSinceEpoch);
     if (release == null) return null;
-    final current = parseVersion(await currentVersion());
-    if (compareVersions(release.version, current) <= 0) return null;
+    if (!isUpdate(release.tag, await currentVersion())) return null;
     if (automatic && prefs.getString(_skipKey) == release.tag) return null;
     return release;
   }
@@ -211,13 +217,11 @@ class Updater {
     }
   }
 
-  static const _channel = MethodChannel('torboxstrm/intent');
-
   /// Hands the downloaded build to the platform installer.
   /// Returns false when the user has to finish by hand (release page opened).
   static Future<bool> install(AppRelease release, File file) async {
     if (Platform.isAndroid) {
-      return await _channel.invokeMethod<bool>('installApk', {'path': file.path}) ?? false;
+      return await appChannel.invokeMethod<bool>('installApk', {'path': file.path}) ?? false;
     }
     if (Platform.isWindows) {
       // Silent per-user install; the installer closes this app and starts the new one.

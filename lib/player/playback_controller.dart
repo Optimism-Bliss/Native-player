@@ -1,300 +1,35 @@
 import 'dart:io';
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-// ignore: implementation_imports
-import 'package:media_kit_video/src/video_controller/android_video_controller/real.dart' show AndroidVideoController;
 
 import '../bridge.dart';
 import '../util/tv_mode.dart';
-import 'hdr/dovi_config.dart';
 import '../cast/dlna/session.dart';
 import 'hdr/hdr_pipeline.dart';
-import 'hdr/hdr_service.dart';
-import 'hdr/renderer.dart';
+import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
+import 'real_tracks.dart';
+import 'subtitle_state.dart';
 import 'subtitle_style.dart';
-import 'tls_ca.dart';
+import 'subtitle_tools.dart';
+import 'page_link.dart';
+import 'player_host.dart';
 import 'player_settings.dart';
+import 'resume_point.dart';
 import 'series_tracks.dart';
 import 'watch_sync.dart';
-import 'subtitle_fonts.dart';
 import 'tv_playback_prefs.dart';
 import '../util/log.dart';
 import '../util/format.dart';
-
-typedef ProgressCallback = void Function(String key, Duration position, Duration duration);
-
-/// Font libass falls back to on Android, where there is no system fontconfig
-/// (same approach and font as Fladder). Covers Vietnamese and CJK.
-const libassAndroidFont = 'assets/fonts/DroidSansFallback.ttf';
-const libassAndroidFontName = 'Droid Sans Fallback';
-
-/// The single libmpv instance of the app, created on first playback and kept
-/// for the app's lifetime (Fladder does the same). Creating and destroying the
-/// video output per session is what broke rendering on Linux: tearing down
-/// mpv's EGL context races Flutter's raster thread. Between sessions the
-/// player is only stopped.
-class PlayerHost {
-  PlayerHost._(this.player, this.video);
-
-  /// Android TV with Media3: the picture is under the Flutter surface, there is no texture.
-  bool get isMedia3 => player.platform is Media3Player;
-
-  final Player player;
-  final VideoController? video;
-
-  /// Track ids mpv actually selected (`aid`/`sid`/`vid`). `player.state.track`
-  /// only reports "auto" until the user picks a track, so the UI uses these.
-  final ValueNotifier<ActiveTracks> active = ValueNotifier(const ActiveTracks());
-
-  static Future<PlayerHost>? _instance;
-
-  /// Media3 (TV setting): a fresh player per session, released when it ends. libmpv: one shared
-  /// instance for the app's lifetime (see above).
-  static Future<PlayerHost> get() {
-    if (TvPlaybackPrefs.nativePlayer) return _createMedia3();
-    return _instance ??= _create();
-  }
-
-  static Future<PlayerHost> _createMedia3() async {
-    final platform = Media3Player(
-      options: {
-        'matchFrameRate': TvPlaybackPrefs.matchFrameRate,
-        'tunneling': TvPlaybackPrefs.tunneling,
-        'bufferMb': PlayerSettings.bufferMb,
-        'audioLang': PlayerSettings.audioLang,
-        'subLang': PlayerSettings.subLang,
-      },
-    );
-    final player = Player(platformPlayer: platform);
-    final host = PlayerHost._(player, null);
-    player.stream.track.listen(
-      (t) => host.active.value = ActiveTracks(audio: t.audio.id, subtitle: t.subtitle.id, video: t.video.id),
-    );
-    appLog('player: media3 (picture under the Flutter UI)');
-    return host;
-  }
-
-  /// The shared player if one was created (quitting must not start libmpv).
-  static Future<PlayerHost>? get existing => _instance;
-
-  /// TV decoding mode changed in settings: switch libmpv's decoder in place (takes effect from
-  /// the next file), so no app restart is needed.
-  static Future<void> applyDecodeMode() async {
-    final pending = _instance;
-    if (pending == null) return; // not created yet: _create() reads the setting
-    final native = (await pending).player.platform;
-    if (native is! NativePlayer) return;
-    final hwdec = baseHwdec;
-    await native.setProperty('hwdec', hwdec);
-    appLog('player: decoding -> $hwdec');
-  }
-
-  /// What libmpv was asked to render with ("gpu-next" | "gpu"), from the setting + this device's history, and
-  /// what is verified active once a picture is up. Android: the bundled build has libplacebo; Windows / Linux:
-  /// the native Render API side reports whether the libmpv in use can (client API >= 2.7).
-  static RendererState renderer = const RendererState(requested: 'gpu');
-
-  /// Renderer to request for a desktop output created outside the main player. Multi-view runs 2–4 render contexts
-  /// at once (unmeasured with libplacebo on integrated GPUs), so Auto keeps the legacy renderer there; an explicit
-  /// "GPU Next" still wins.
-  static String desktopRendererRequest({bool multiView = false}) {
-    if (multiView && PlayerSettings.renderer == VideoRenderer.auto) return 'gpu';
-    return resolveRenderer(PlayerSettings.renderer, supported: true, failedBefore: PlayerSettings.gpuNextFailed);
-  }
-  /// A per-file gpu-next (HDR / Dolby Vision on Android) is being set up: its init errors count towards switching
-  /// gpu-next off on this device, and [onGpuNextFailed] puts the playing file back on the legacy renderer at once.
-  static bool perFileGpuNextStarting = false;
-  static void Function()? onGpuNextFailed;
-
-  static bool get _rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux;
-
-  /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
-  /// for that file only, even when the setting keeps the legacy renderer for everything else.
-  static bool get _gpuNextAvailable => Platform.isAndroid && !PlayerSettings.gpuNextFailed;
-
-  /// The decoding mode the app runs libmpv in when no file asks otherwise (same value everywhere).
-  static String get baseHwdec => TvPlaybackPrefs.zeroCopy
-      ? 'mediacodec,mediacodec-copy'
-      : (TvPlaybackPrefs.available ? 'mediacodec-copy' : 'auto-safe');
-
-  static Future<PlayerHost> _create() async {
-    MediaKit.ensureInitialized();
-    final fontsDir = await SubtitleFonts.prepare();
-    final player = Player(
-      configuration: const PlayerConfiguration(
-        title: 'TorBox STRM',
-        libass: true,
-        libassAndroidFont: libassAndroidFont,
-        libassAndroidFontName: libassAndroidFontName,
-        bufferSize: 64 * 1024 * 1024,
-        logLevel: MPVLogLevel.warn,
-      ),
-    );
-    final zeroCopy = TvPlaybackPrefs.zeroCopy;
-    // media_kit already runs mpv with gpu-context=android / opengl-es; its default hwdec (auto-safe)
-    // ends up as mediacodec-copy. Zero-copy asks for mediacodec first, as mpv-android does.
-    // Android "Tự động": the legacy renderer for ordinary (SDR) files, gpu-next switched on per file for HDR / Dolby
-    // Vision ([PlaybackController._applyDecodeFor]). Desktop picks the renderer once, when the output is created.
-    final request = !_rendererManaged
-        ? 'gpu'
-        : Platform.isAndroid && PlayerSettings.renderer == VideoRenderer.auto
-        ? 'gpu'
-        : desktopRendererRequest();
-    renderer = RendererState(requested: request);
-    final rendererTarget = player.platform;
-    if (!Platform.isAndroid && _rendererManaged && rendererTarget is NativePlayer) {
-      // read by the native Render API code when the output is created (before VideoController below)
-      await rendererTarget.setProperty('user-data/torbox/renderer-request', request);
-    }
-    // Android drives mpv with --vo (gpu / gpu-next); desktop keeps media_kit's `libmpv` output and picks the renderer
-    // through the Render API. Other platforms are untouched.
-    final vo = Platform.isAndroid ? request : null;
-    final video = VideoController(
-      player,
-      configuration: zeroCopy
-          ? VideoControllerConfiguration(vo: vo, hwdec: 'mediacodec,mediacodec-copy')
-          : VideoControllerConfiguration(vo: vo, enableHardwareAcceleration: true),
-    );
-    appLog(
-      'player: renderer=$request (setting ${PlayerSettings.renderer.name}), ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
-      '${TvPlaybackPrefs.matchFrameRate ? ', frame-rate matching' : ''}',
-    );
-    final host = PlayerHost._(player, video);
-    // libmpv's own warnings and errors (video output, decoder, network) into the app log: a black
-    // picture with sound, or a stall, is explained there. Repeats are dropped, at most 300 lines a run.
-    var mpvLines = 0;
-    var voFailures = 0;
-    var firstFrame = false;
-    player.stream.width.listen((w) {
-      if ((w ?? 0) > 0) firstFrame = true;
-    });
-    String? lastMpv;
-    player.stream.log.listen((l) {
-      final line = 'mpv ${l.level} ${l.prefix}: ${l.text.trim()}';
-      if (line == lastMpv || mpvLines >= 300) return;
-      lastMpv = line;
-      mpvLines++;
-      appLog(line);
-      // Only a renderer that never started counts: the same init error twice before the first picture. Surface
-      // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
-      final starting = (renderer.requested == 'gpu-next' && !firstFrame) || perFileGpuNextStarting;
-      if (starting && l.level == 'error' && l.text.contains('selected video_out')) {
-        if (++voFailures >= 2 && !PlayerSettings.gpuNextFailed) {
-          PlayerSettings.gpuNextFailed = true;
-          unawaited(PlayerSettings.save());
-          appLog('player: gpu-next không khởi tạo được 2 lần: dùng GPU cũ (ngay cho file này, và từ nay ở chế độ Tự động)');
-          onGpuNextFailed?.call();
-        }
-      }
-    });
-    final native = player.platform;
-    if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
-    if (native is NativePlayer && Platform.isAndroid) {
-      // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give mbedtls a CA bundle. Without one every
-      // https link fails, so fall back to no verification (the behaviour of the older libmpv) rather than no playback.
-      final ca = await TlsCa.prepare();
-      if (ca != null) {
-        await native.setProperty('tls-ca-file', ca);
-        await native.setProperty('tls-verify', 'yes');
-      } else {
-        await native.setProperty('tls-verify', 'no');
-      }
-      appLog('player: tls ${ca != null ? 'verify (cacert.pem)' : 'không kiểm chứng chỉ'}');
-    }
-    if (native is NativePlayer) {
-      // mpv's disk cache ("Failed to create file cache" on Android and Windows): a folder the app may write to
-      try {
-        final cacheDir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}mpv-cache');
-        await cacheDir.create(recursive: true);
-        // mpv 0.39+: demuxer-cache-dir (cache-dir is the old, deprecated name)
-        try {
-          await native.setProperty('demuxer-cache-dir', cacheDir.path);
-        } catch (_) {
-          await native.setProperty('cache-dir', cacheDir.path);
-        }
-      } catch (e) {
-        appLog('player: cache dir: $e');
-      }
-    }
-    if (native is NativePlayer) {
-      // Same network/cache tuning Fladder uses for direct HTTP playback.
-      await native.setProperty('force-seekable', 'yes');
-      await native.setProperty('cache', 'yes');
-      // TV boxes have little RAM (onn 4K: 2 GB, shared with the web page): a smaller cache
-      // still holds 30-60 s of 1080p and keeps Android from killing the app
-      final mb = PlayerSettings.effectiveBufferMb;
-      await native.setProperty('demuxer-max-bytes', '${mb}M');
-      await native.setProperty('demuxer-max-back-bytes', '${(mb / 3).round().clamp(8, 160)}M');
-      await native.setProperty('network-timeout', '60');
-      await native.setProperty('stream-buffer-size', '4M');
-      final hz = TvPlaybackPrefs.displayRefreshRate();
-      if (hz > 0) await native.setProperty('display-fps-override', hz.toStringAsFixed(3));
-      if (isTvDevice) {
-        // TV boxes have weak GPUs (Mi Box S: Mali-450): mpv's light rendering, as its "fast" profile.
-        // High-quality scalers, debanding and dithering cost GPU time and look the same on a TV.
-        for (final (k, v) in const [
-          ('scale', 'bilinear'),
-          ('dscale', 'bilinear'),
-          ('cscale', 'bilinear'),
-          ('dither-depth', 'no'),
-          ('deband', 'no'),
-          ('correct-downscaling', 'no'),
-          ('linear-downscaling', 'no'),
-          ('sigmoid-upscaling', 'no'),
-          ('hdr-compute-peak', 'no'),
-        ]) {
-          await native.setProperty(k, v);
-        }
-      }
-      // When the cache runs dry, wait for a few seconds of data before playing on: one longer
-      // wait instead of a stop every second on a link that is barely fast enough.
-      await native.setProperty('cache-pause-wait', '3');
-      await native.setProperty('demuxer-readahead-secs', '60');
-      // Subtitles may use the black bars mpv draws around the picture (setLetterbox), ASS too.
-      await native.setProperty('sub-use-margins', 'yes');
-      await native.setProperty('sub-ass-force-margins', 'yes');
-      // Prefer Vietnamese, then English, for embedded tracks.
-      await native.setProperty('slang', PlayerSettings.mpvLangs(PlayerSettings.subLang));
-      await native.setProperty('alang', PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true));
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        await native.setProperty('ao', 'audiotrack');
-        // DTS-HD Master Audio: decode only its DTS core. The lossless extension is decoded on the
-        // CPU and is too heavy for TV boxes with small cores (onn 4K: 4x Cortex-A35), which made
-        // picture and sound stutter although the video decoder kept up. Through TV / monitor
-        // speakers the core sounds the same.
-        await native.setProperty('ad-lavc-o', 'core_only=1');
-      }
-      await native.observeProperty('aid', (v) async => host.active.value = host.active.value.copyWith(audio: v));
-      await native.observeProperty('sid', (v) async => host.active.value = host.active.value.copyWith(subtitle: v));
-      await native.observeProperty('vid', (v) async => host.active.value = host.active.value.copyWith(video: v));
-    }
-    return host;
-  }
-}
 
 /// Player core for one playback session on the shared [PlayerHost].
 ///
 /// It only knows URLs, positions and tracks. It does not know about WebView,
 /// the TorBox library model or Jellyfin. The UI listens to [player] streams
 /// and to the notifiers below.
-/// Messages between the player and the page that opened it. The page does
-/// every authenticated call (subtitle list and content, progress).
-class PageLink {
-  PageLink({required this.incoming, required this.send});
-
-  /// [SubtitleList] and [SubtitleText] sent by the page.
-  final Stream<Object> incoming;
-
-  /// Sends an event to `window.TorBoxStrmBridge.event(...)`.
-  final Future<void> Function(Map<String, Object?> event) send;
-}
-
 class PlaybackController {
   PlaybackController({required this.request, required this.onProgress, this.page});
 
@@ -337,21 +72,7 @@ class PlaybackController {
 
   /// HDR10 / Dolby Vision decision for the file now playing (lib/player/hdr); null until the file is open.
   final ValueNotifier<HdrPlan?> hdrPlan = ValueNotifier(null);
-  DoviConfig? _dovi;
-  DeviceHdrCaps _caps = const DeviceHdrCaps.unknown();
-  /// Per-file hwdec override set by [_applyDecodeFor] ('no' | 'mediacodec-copy'); null = base mode.
-  String? _hwdecOverride;
-
-  /// iOS: media-kit's libmpv makes VideoToolbox hand 10-bit video over as 8-bit BGRA (OpenGL ES cannot map its
-  /// 10-bit buffers), so mpv's renderer never sees the PQ / BT.2020 signal and cannot tone-map: washed-out HDR.
-  /// For such a file VideoToolbox decodes to P010 and the frames are copied to mpv ([_iosTenBit]); if that still
-  /// comes out as BGRA, ffmpeg decodes it ([_iosSoftware]). Both are per file.
-  bool _iosTenBit = false;
-  bool _iosSoftware = false;
-
-  /// The decoder in its base mode keeps HDR frames away from mpv's renderer (Android zero-copy, iOS always).
-  static bool get _decoderHidesHdr => Platform.isIOS || TvPlaybackPrefs.zeroCopy;
-  PlayerEngine get _engine => isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
+  late final HdrSession _hdr;
 
   final List<StreamSubscription<Object?>> _subs = [];
 
@@ -366,7 +87,7 @@ class PlaybackController {
   bool get syncsDirectly => _sync != null;
   Timer? _progressTimer;
   Timer? _stallTimer;
-  Duration _lastPosition = Duration.zero;
+  final _point = ResumePoint();
   Duration _lastDuration = Duration.zero;
   int _retries = 0;
   int _openGeneration = 0;
@@ -413,7 +134,7 @@ class PlaybackController {
       url: _urlOverride[item.key] ?? item.url,
       title: item.title,
       subtitle: item.subtitle?.url,
-      start: now > Duration.zero ? now : _lastPosition,
+      start: now > Duration.zero ? now : _point.at,
       mid: item.mid,
       spec: item.spec,
       watch: request.watch,
@@ -431,22 +152,20 @@ class PlaybackController {
   Future<void> init() async {
     _series = await SeriesTrackChoice.load(_group);
     _host = await PlayerHost.get();
+    _hdr = HdrSession(_host, hdrPlan);
     final native = player.platform;
     if (native is NativePlayer) {
-      // Per-file subtitle delay must not leak into the next session.
-      await native.setProperty('sub-delay', '0');
-      await native.setProperty('sub-speed', '1');
-      await native.setProperty('sub-visibility', 'yes');
-      // settings may have changed since the shared player was created
-      final mb = PlayerSettings.effectiveBufferMb;
-      await native.setProperty('demuxer-max-bytes', '${mb}M');
-      await native.setProperty('demuxer-max-back-bytes', '${(mb / 3).round().clamp(8, 160)}M');
-      await native.setProperty('slang', PlayerSettings.mpvLangs(PlayerSettings.subLang));
-      await native.setProperty('alang', PlayerSettings.mpvLangs(PlayerSettings.audioLang, audio: true));
+      await native.setProperties({
+        // Per-file subtitle delay must not leak into the next session.
+        'sub-delay': '0',
+        'sub-speed': '1',
+        'sub-visibility': 'yes',
+        // settings may have changed since the shared player was created
+        ...PlayerHost.userOptions(),
+      });
     }
     // The shared player keeps its speed; every session starts at 1×.
     await player.setRate(1.0);
-    if (native is NativePlayer) {}
     // Controls are visible when the player opens.
     await raiseSubtitles(true);
     await SubtitleStyle.current.apply(player);
@@ -459,8 +178,7 @@ class PlaybackController {
       ..add(
         player.stream.position.listen((p) {
           // a jump (seek / chapter): report once it settles, not on every step
-          final jump = (p - _lastPosition).inMilliseconds.abs() > 4000;
-          _lastPosition = p;
+          final jump = _point.update(p);
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -556,7 +274,7 @@ class PlaybackController {
   Future<void> _switchTo(Uri url, String label) async {
     // sau lỗi phát, player có thể đã về 0: dùng vị trí cuối cùng còn biết
     final now = player.state.position;
-    final pos = now > Duration.zero ? now : _lastPosition;
+    final pos = now > Duration.zero ? now : _point.at;
     _urlOverride[current.key] = url;
     appLog('play: switch source -> $label at ${pos.inSeconds}s');
     _say('Chuyển sang: $label');
@@ -567,7 +285,7 @@ class PlaybackController {
     final generation = ++_openGeneration;
     final item = current;
     error.value = null;
-    _lastPosition = start;
+    _point.opening(start);
     _lastDuration = Duration.zero;
     // một phiên phát cho mỗi file (mở lại sau lỗi vẫn là phiên cũ)
     if (_syncKey != item.key) {
@@ -586,9 +304,9 @@ class PlaybackController {
     }
     serverSubtitles.value = const [];
     serverSubtitleId.value = null;
-    stopTranslation();
-    // timing fix belongs to the previous file's subtitle
-    await _resetSyncFor(null);
+    // both belong to the previous file's subtitle
+    translator.stop();
+    await timing.switchedTo(null);
     chapterCount.value = 0;
     if (search.value.key != item.key) search.value = const SubtitleSearchState();
     _serverTitle = null;
@@ -609,35 +327,30 @@ class PlaybackController {
     appLog('play: open "${item.title}"${start > Duration.zero ? ' at ${start.inSeconds}s' : ''}');
     final url = _urlOverride[item.key] ?? item.url;
     _seriesSubDone = false;
-    _iosTenBit = _iosSoftware = false;
     // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
-    final hdr = await HdrService.preflight(
+    final plan = await _hdr.prepare(
       key: '${item.key}|${_urlOverride[item.key] ?? ''}',
       url: url,
-      engine: _engine,
-      zeroCopy: _decoderHidesHdr,
-      gpuNext: PlayerHost._gpuNextAvailable,
+      alive: () => !_disposed && generation == _openGeneration,
     );
-    if (_disposed || generation != _openGeneration) return;
-    _dovi = hdr.dovi;
-    _caps = hdr.caps;
-    hdrPlan.value = hdr.plan;
-    if (hdr.plan.blocked) {
-      appLog('hdr: không phát: ${hdr.plan.fallbackReason}');
+    if (plan == null) return; // another file took over
+    if (plan.blocked) {
+      appLog('hdr: không phát: ${plan.fallbackReason}');
       unawaited(player.stop());
-      error.value = '${hdr.plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.';
+      error.value = '${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.';
       return;
     }
-    await _applyDecodeFor(hdr.plan);
+    await _hdr.apply(plan);
     await player.open(
       Media(
         url.toString(),
         start: start > Duration.zero ? start : null,
-        extras: {if (hdr.dovi != null) 'dv': hdr.dovi!.toMap()},
+        extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
       ),
     );
+    if (generation == _openGeneration) _point.opened();
     unawaited(_applySeries(generation));
-    if (!isMedia3 && _dovi == null && HdrService.enabled) unawaited(_dvEarly(generation));
+    unawaited(_hdr.whenTracksRead());
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
@@ -669,322 +382,25 @@ class PlaybackController {
   int _waits = 0;
 
   /// libmpv property (or the Media3 equivalent), '' when unknown. Used by the diagnostics overlay.
-  Future<String> prop(String name) => _prop(name);
+  Future<String> prop(String name) => _host.prop(name);
+  Future<List<String>> props(List<String> names) => _host.props(names);
 
-  Future<String> _prop(String name) async {
-    final n = player.platform;
-    if (n is Media3Player) return n.getProperty(name);
-    if (n is! NativePlayer) return '';
-    try {
-      return await n.getProperty(name);
-    } catch (_) {
-      return '';
-    }
-  }
+  /// Rows about HDR for the diagnostics overlay.
+  Future<List<(String, String)>> hdrRows() => _hdr.rows();
 
   /// Download speed now, the file's average bitrate and seconds buffered: tells a slow
   /// link (speed below bitrate, cache at 0) from a slow decoder.
   Future<String> _netStats() async {
-    final speed = double.tryParse(await _prop('cache-speed')) ?? 0; // bytes/s
-    final size = double.tryParse(await _prop('file-size')) ?? 0;
-    final dur = double.tryParse(await _prop('duration')) ?? 0;
-    final cached = double.tryParse(await _prop('demuxer-cache-duration')) ?? 0;
+    final [speed, size, dur, cached] = [
+      for (final v in await props(['cache-speed', 'file-size', 'duration', 'demuxer-cache-duration'])) double.tryParse(v) ?? 0.0,
+    ]; // bytes/s, bytes, s, s
     final rate = size > 0 && dur > 0 ? size * 8 / dur / 1e6 : 0.0;
     return 'tải ${(speed * 8 / 1e6).toStringAsFixed(1)} Mbit/s · phim ${rate.toStringAsFixed(1)} Mbit/s'
         ' · đệm ${cached.toStringAsFixed(0)} s';
   }
 
-  String? _voOverride;
-
-  /// gpu-next for this file: Dolby Vision profile 5 always (only libplacebo shows it right); HDR10 / HLG (and Dolby
-  /// Vision played as its HDR base layer) when the setting is "Tự động", for libplacebo's tone mapping. SDR files keep
-  /// the legacy renderer. Not when gpu-next already failed to start on this device.
-  bool _needsGpuNext(HdrPlan plan) {
-    if (!Platform.isAndroid || !PlayerHost._gpuNextAvailable) return false;
-    if (plan.forceSoftwareDecode) return true;
-    final hdr = plan.baseLayer == BaseLayer.hdr10 || plan.baseLayer == BaseLayer.hlg;
-    return hdr && PlayerSettings.renderer == VideoRenderer.auto;
-  }
-
-  /// Render options changed for the current file, with the values they had before (restored afterwards).
-  final Map<String, String> _renderSaved = {};
-
-  /// 4K Dolby Vision through gpu-next on a phone: the decoder keeps up but presenting does not (display drops).
-  /// Light rendering for that file, as mpv's `fast` profile: plain bilinear downscaling of the 4K picture instead of
-  /// linear-light / anti-aliased passes, and no per-frame peak detection (the Dolby Vision RPU already carries the
-  /// scene brightness). Colour handling (reshaping, tone and gamut mapping) is unchanged.
-  static const _lightRender = {
-    'dscale': 'bilinear',
-    'correct-downscaling': 'no',
-    'linear-downscaling': 'no',
-    'sigmoid-upscaling': 'no',
-    'hdr-compute-peak': 'no',
-    'allow-delayed-peak-detect': 'yes',
-  };
-
-  Future<void> _setLightRender(bool on) async {
-    final n = player.platform;
-    if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
-    if (on) {
-      for (final e in _lightRender.entries) {
-        _renderSaved[e.key] = await _prop(e.key);
-        await n.setProperty(e.key, e.value);
-      }
-      appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
-    } else {
-      for (final e in _renderSaved.entries) {
-        if (e.value.isNotEmpty) await n.setProperty(e.key, e.value);
-      }
-      _renderSaved.clear();
-    }
-  }
-
-  /// Per-file video output (media_kit keeps it across surface re-creation); null = the app's renderer.
-  Future<void> _setVoOverride(String? vo) async {
-    if (vo == _voOverride) return;
-    final c = video == null ? null : await video!.platform.future;
-    if (c is! AndroidVideoController) return;
-    if (vo == 'gpu-next') {
-      PlayerHost.perFileGpuNextStarting = true;
-      PlayerHost.onGpuNextFailed = () => unawaited(_setVoOverride(null));
-      Timer(const Duration(seconds: 10), () => PlayerHost.perFileGpuNextStarting = false);
-    }
-    await c.setVoOverride(vo);
-    _voOverride = vo;
-    appLog('player: vo=${vo ?? 'mặc định'} cho file này');
-  }
-
-  /// mpv with zero-copy MediaCodec cannot tone-map (the renderer never sees the PQ frames, so HDR looks
-  /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
-  Future<void> _applyDecodeFor(HdrPlan plan) async {
-    final n = player.platform;
-    if (n is! NativePlayer) return;
-    // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
-    // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
-    final String? want;
-    if (Platform.isIOS) {
-      want = _iosSoftware
-          ? 'no'
-          : (plan.forceCopyDecode || _iosTenBit)
-          ? 'videotoolbox-copy'
-          : null;
-    } else {
-      want = plan.forceSoftwareDecode
-          ? 'no'
-          : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
-          ? 'mediacodec-copy'
-          : null;
-    }
-    // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
-    // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
-    // per-file gpu-next must not make the next one skip it.
-    await _setVoOverride(_needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
-    await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
-    if (want == _hwdecOverride) return;
-    // read when the decoder is (re)created, so before hwdec
-    if (Platform.isIOS) await n.setProperty('videotoolbox-format', want == 'videotoolbox-copy' ? 'p010' : 'no');
-    await n.setProperty('hwdec', want ?? PlayerHost.baseHwdec);
-    _hwdecOverride = want;
-    if (want != null) {
-      final why = Platform.isIOS
-          ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
-          : (want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được');
-      appLog('hdr: hwdec=$want cho ${plan.source} ($why)');
-    }
-  }
-
-  /// iOS, once the first picture is up: VideoToolbox frames that arrive as BGRA are a 10-bit stream whose colour
-  /// signal is hidden from mpv (see [_iosTenBit]). Restarts the decoder one step further (P010 copy, then software)
-  /// and plans again with the real signal. True when it took over [_hdrAfterLoad].
-  Future<bool> _iosUnhideTenBit() async {
-    if (!Platform.isIOS || isMedia3 || _iosSoftware) return false;
-    Future<bool> hidden() async {
-      if (!(await _prop('hwdec-current')).startsWith('videotoolbox')) return false;
-      return (await _prop('video-params/pixelformat')).startsWith('bgr') ||
-          (await _prop('video-params/hw-pixelformat')).startsWith('bgr');
-    }
-
-    if (!await hidden()) return false;
-    final generation = _openGeneration;
-    if (_iosTenBit || _hwdecOverride == 'videotoolbox-copy') {
-      _iosSoftware = true;
-    } else {
-      _iosTenBit = true;
-    }
-    appLog('hdr: iOS: video 10-bit đang ra BGRA 8-bit → ${_iosSoftware ? 'giải mã mềm' : 'VideoToolbox P010'}');
-    await _applyDecodeFor(hdrPlan.value ?? const HdrPlan(pipeline: Pipeline.standard, source: 'SDR', output: 'SDR'));
-    // the decoder restarts at the current position (may refetch over the network): wait for its first frame
-    for (var i = 0; i < 100; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (_disposed || generation != _openGeneration) return true;
-      // a real software format: not the old frames (`videotoolbox` / `bgr*`), not the gap while the decoder restarts
-      final fmt = await _prop('video-params/pixelformat');
-      if (fmt.isNotEmpty && fmt != 'videotoolbox' && !fmt.startsWith('bgr')) break;
-    }
-    await _hdrAfterLoad();
-    return true;
-  }
-
-  /// The container probe before opening missed (slow first byte): as soon as mpv has read the tracks, before the first
-  /// frame is decoded, look at the Dolby Vision profile it reports and switch decoder / renderer then, instead of
-  /// after the first picture (green flash, decoder restarted mid-GOP).
-  Future<void> _dvEarly(int generation) async {
-    for (var i = 0; i < 300; i++) {
-      if (_disposed || generation != _openGeneration || _dovi != null) return;
-      if ((await _prop('current-tracks/video/id')).isNotEmpty) {
-        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
-        if (profile == null || profile <= 0) return;
-        _dovi = DoviConfig(
-          profile: profile,
-          level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
-        );
-        final plan = planHdr(
-          engine: _engine,
-          device: _caps,
-          dovi: _dovi,
-          zeroCopy: _decoderHidesHdr,
-          gpuNext: PlayerHost._gpuNextAvailable,
-        );
-        appLog('hdr: mpv báo Dolby Vision P$profile ngay khi mở track → $plan');
-        hdrPlan.value = plan;
-        if (plan.forceSoftwareDecode || plan.forceCopyDecode) await _applyDecodeFor(plan);
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-  }
-
-  /// Once the picture is up the decoder reports the colour signal: plain HDR10 / HLG (no Dolby Vision
-  /// record) is only known now. Re-plans with it and logs the result.
-  Future<void> _hdrAfterLoad() async {
-    if (!HdrService.enabled || _disposed) return;
-    if (await _iosUnhideTenBit()) return;
-    final p = player.platform;
-    final Transfer transfer;
-    String? primaries;
-    if (p is Media3Player) {
-      final input = p.hdr['input'];
-      transfer = transferFromMpv(input is Map ? input['transfer'] as String? : null);
-      primaries = input is Map ? input['primaries'] as String? : null;
-    } else {
-      transfer = transferFromMpv(await _prop('video-params/gamma'));
-      primaries = await _prop('video-params/primaries');
-      if (_dovi == null) {
-        // The container probe before opening can time out (slow first byte, no Range): mpv's demuxer reports the
-        // Dolby Vision profile of the track itself, so a P5 file is still recognised and switched to the
-        // reshaping path instead of staying green / purple.
-        final profile = int.tryParse(await _prop('current-tracks/video/dolby-vision-profile'));
-        if (profile != null && profile > 0) {
-          _dovi = DoviConfig(
-            profile: profile,
-            level: int.tryParse(await _prop('current-tracks/video/dolby-vision-level')) ?? 0,
-          );
-          appLog('hdr: mpv báo Dolby Vision P$profile (probe trước khi mở không đọc được)');
-        }
-      }
-    }
-    final plan = planHdr(
-      engine: _engine,
-      device: _caps,
-      dovi: _dovi,
-      signal: VideoSignal(transfer: transfer, primaries: primaries),
-      zeroCopy: _decoderHidesHdr,
-      gpuNext: PlayerHost._gpuNextAvailable,
-    );
-    if (_disposed) return;
-    await _verifyRenderer();
-    hdrPlan.value = plan;
-    appLog('hdr: $plan');
-    // Idempotent: only changes what differs (plain HDR10 is only known now, so its gpu-next switch happens here).
-    if (!isMedia3) await _applyDecodeFor(plan);
-  }
-
-  /// Reads what libmpv is really rendering with (never trusts the request) and logs it once per change.
-  Future<void> _verifyRenderer() async {
-    final p = player.platform;
-    if (p is! NativePlayer || !PlayerHost._rendererManaged) return;
-    String active;
-    String note = '';
-    // A per-file vo (Dolby Vision P5) is not the app's renderer: do not record it as the verified one.
-    if (_voOverride != null) return;
-    if (Platform.isAndroid) {
-      active = await _prop('current-vo'); // mpv reports the selected vo for the --vo path
-      if (active.isEmpty) return;
-    } else {
-      active = await _prop('user-data/torbox/renderer');
-      note = await _prop('user-data/torbox/renderer-note');
-      if (active.isEmpty) return;
-    }
-    final prev = PlayerHost.renderer;
-    final next = prev.verified(active, note);
-    if (prev.active != next.active) appLog('player: $next');
-    PlayerHost.renderer = next;
-  }
-
-  /// Rows for the diagnostics overlay: the signal, the Dolby Vision record, the display, the decision.
-  Future<List<(String, String)>> hdrRows() async {
-    final plan = hdrPlan.value;
-    if (plan == null) return const [];
-    final p = player.platform;
-    String signal;
-    if (p is Media3Player) {
-      final i = p.hdr['input'];
-      final m = i is Map ? i : const {};
-      String v(String k) => m[k] == null ? '?' : '${m[k]}';
-      signal =
-          'màu ${v('primaries')} · truyền ${v('transfer')} · ${v('range')} · ${v('bitDepth')} bit'
-          '${m['maxCll'] != null ? ' · MaxCLL ${m['maxCll']} MaxFALL ${m['maxFall']}' : ''}';
-    } else {
-      final peak = await _prop('video-params/sig-peak');
-      signal =
-          'màu ${await _prop('video-params/primaries')} · ma trận ${await _prop('video-params/colormatrix')}'
-          ' · truyền ${await _prop('video-params/gamma')} · ${await _prop('video-params/colorlevels')}'
-          ' · ${await _prop('video-params/pixelformat')}${peak.isNotEmpty ? ' · đỉnh $peak' : ''}';
-    }
-    final d = _dovi;
-    final c = _caps;
-    final dvNote = p is Media3Player ? '${p.hdr['dvNote'] ?? ''}' : '';
-    final tone = p is Media3Player
-        ? 'hệ thống (compositor/màn hình)'
-        : '${await _prop('tone-mapping')} · target-trc ${await _prop('target-trc')} · peak ${await _prop('hdr-compute-peak')}';
-    return [
-      if (PlayerHost._rendererManaged)
-        ('Bộ kết xuất', '${PlayerHost.renderer} · cài đặt ${PlayerSettings.renderer.label}'
-            ' · vo ${await _prop('current-vo')} · mpv ${await _prop('mpv-version')}'),
-      ('HDR', '${plan.source} → ${plan.output}'),
-      ('Đường phát', '${plan.pipeline.name}${plan.reason.isEmpty ? '' : ' · ${plan.reason}'}'),
-      if (plan.fallbackReason != null) ('Dự phòng', plan.fallbackReason!),
-      if (d != null)
-        (
-          'Dolby Vision',
-          '${d.label} lv${d.level} · compat ${d.blCompat ?? '?'} · lớp nền ${plan.baseLayer.name}'
-              ' · RPU ${d.rpuPresent ? 'có' : 'không'} · EL ${d.elPresent ? 'có' : 'không'}',
-        ),
-      if (dvNote.isNotEmpty) ('Giải mã DV', dvNote),
-      ('Tín hiệu', signal),
-      ('Ánh xạ tông', tone),
-      if (p is! Media3Player)
-        (
-          'Bộ kết xuất',
-          'vo ${await _prop('current-vo')} · hwdec ${await _prop('hwdec-current')}'
-              ' · ma trận ${await _prop('video-params/colormatrix')}',
-        ),
-      if (c.known)
-        (
-          'Thiết bị HDR',
-          'màn ${[if (c.displayHdr10) 'HDR10', if (c.displayHlg) 'HLG', if (c.displayHdr10Plus) 'HDR10+', if (c.displayDolbyVision) 'DV'].join('/')}'
-              '${c.displayHdr ? '' : 'SDR'}'
-              ' · decoder DV ${c.dvDecoderProfiles.isEmpty ? '—' : 'P${c.dvDecoderProfiles.join(',P')}'}'
-              '${c.maxLuminance != null ? ' · ${c.maxLuminance!.round()} nit' : ''}',
-        ),
-      if (p is Media3Player) ('Giải mã', p.hdr['software'] == true ? 'phần mềm' : 'phần cứng'),
-    ];
-  }
-
   Future<void> _logStream() async {
-    final codec = await _prop('video-codec');
-    final w = await _prop('width'), h = await _prop('height');
-    final hw = await _prop('hwdec-current');
+    final [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
     appLog('play: ${w}x$h $codec · giải mã ${hw.isEmpty || hw == 'no' ? 'mềm' : hw} · ${await _netStats()}');
   }
 
@@ -994,9 +410,10 @@ class PlaybackController {
     _stallTimer?.cancel();
     if (!buffering && !_playingLogged && player.state.duration > Duration.zero) {
       _playingLogged = true;
+      _point.pictureUp();
       appLog('play: picture after $_t');
       unawaited(_logStream());
-      unawaited(_hdrAfterLoad());
+      unawaited(_hdr.whenPictureUp());
       unawaited(_matchFrameRate());
     } else if (_playingLogged) {
       if (buffering) {
@@ -1051,10 +468,10 @@ class PlaybackController {
     if (_disposed) return;
     _retries++;
     recovering.value = true;
-    debugPrint('reopening ${current.key} at $_lastPosition ($reason)');
+    debugPrint('reopening ${current.key} at ${_point.at} ($reason)');
     await Future<void>.delayed(const Duration(milliseconds: 1500));
     if (_disposed) return;
-    await _open(start: _lastPosition);
+    await _open(start: _point.at);
   }
 
   void _fail(String message) {
@@ -1075,7 +492,7 @@ class PlaybackController {
 
   Future<void> retry() async {
     _retries = 0;
-    await _open(start: _lastPosition);
+    await _open(start: _point.at);
   }
 
   void _onCompleted() {
@@ -1101,7 +518,7 @@ class PlaybackController {
       appLog('subs: list (${message.list.length}) after $_t');
       serverSubtitles.value = message.list;
       if (message.languages.isNotEmpty) subtitleLanguages = message.languages;
-      translateTarget.value = message.translateTarget;
+      translator.target.value = message.translateTarget;
       final prefer = message.byId(message.preferId);
       if (message.autoId == null) {
         // lựa chọn đã nhớ cho bộ này thắng gợi ý tự động của trang
@@ -1135,17 +552,17 @@ class PlaybackController {
       _loadServerSubtitle(message);
     } else if (message is SubtitleTranslation) {
       if (message.key != current.key) return;
-      unawaited(_onTranslation(message));
+      unawaited(translator.onAnswer(message));
     } else if (message is SubtitleSync) {
       if (message.key != current.key) return;
-      unawaited(_onSync(message));
+      unawaited(timing.onAnswer(message));
     }
   }
 
   // ---------------- per-show audio / subtitle memory ----------------
 
   List<SubtitleTrack> get _embeddedSubs =>
-      player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no' && !isServerTrack(t.id)).toList();
+      player.state.tracks.realSubtitles.where((t) => !isServerTrack(t.id)).toList();
 
   /// Viewer picked an audio track in the sheet: remember it for this show.
   void rememberAudio(AudioTrack t) {
@@ -1249,8 +666,8 @@ class PlaybackController {
     }
     if (_disposed || generation != _openGeneration) return;
     appLog('subs: "${sub.label}" loaded after $_t');
-    stopTranslation();
-    await _resetSyncFor(sub.id);
+    translator.stop();
+    await timing.switchedTo(sub.id);
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
@@ -1345,24 +762,37 @@ class PlaybackController {
     });
   }
 
-  /// Embedded track chosen or subtitles turned off: forget the server one.
-  Future<void> clearServerSubtitle({required bool off}) async {
-    serverSubtitleId.value = null;
-    stopTranslation();
-    await _resetSyncFor(null);
-    if (off) await page?.send({'type': 'subOff', 'key': current.key});
+  /// Turns on a subtitle that came with the file (or its release).
+  Future<void> selectEmbeddedSubtitle(SubtitleTrack t) async {
+    await player.setSubtitleTrack(t);
+    await _forgetServerSubtitle();
+    // mpv only shows embedded events demuxed after the switch: an in-place seek brings back the line on screen now
+    if (!t.uri) await player.seek(player.state.position);
   }
 
-  // ---------------- live subtitle translation (server /api/subs/translate) ----------------
+  Future<void> subtitlesOff() async {
+    await player.setSubtitleTrack(SubtitleTrack.no());
+    await _forgetServerSubtitle();
+    await page?.send({'type': 'subOff', 'key': current.key});
+  }
 
-  /// Language the server translates subtitles into (null = admin has not turned it on).
-  final ValueNotifier<String?> translateTarget = ValueNotifier(null);
+  /// No server / device subtitle on any more: its translation and timing go with it.
+  Future<void> _forgetServerSubtitle() async {
+    serverSubtitleId.value = null;
+    translator.stop();
+    await timing.switchedTo(null);
+  }
 
-  /// Progress of the running translation, null when none.
-  final ValueNotifier<SubtitleTranslationState?> translation = ValueNotifier(null);
-  Timer? _trTimer;
-  int _trReq = 0;
-  ServerSubtitle? _trSource;
+  // ---------------- subtitle translation and timing (subtitle_tools.dart) ----------------
+
+  late final SubtitleTranslator translator = SubtitleTranslator(
+    ask: _askAbout,
+    position: () => player.state.position,
+    show: _showTranslated,
+    say: _say,
+  );
+
+  late final SubtitleTiming timing = SubtitleTiming(ask: _askAbout, correct: _correctTiming, say: _say);
 
   static const _trPrefix = 'tr:';
 
@@ -1381,98 +811,46 @@ class PlaybackController {
   ServerSubtitle? get syncableSubtitle {
     final id = serverSubtitleId.value;
     if (id == null) return null;
-    if (id.startsWith(_trPrefix)) return _trSource ?? _subById(id.substring(_trPrefix.length));
+    if (id.startsWith(_trPrefix)) return translator.source ?? _subById(id.substring(_trPrefix.length));
     return _subById(id);
   }
 
-  /// Translates the subtitle on screen, the part being watched first; the track is reloaded as more lines arrive.
-  Future<void> startTranslation() async {
-    final src = translatableSubtitle;
-    if (page == null || translateTarget.value == null) return;
-    if (src == null) {
-      _say('Chọn một phụ đề (máy chủ / trên máy) để dịch');
-      return;
-    }
-    if (src.id.startsWith('device:') && _localTexts[src.id] == null) return;
-    _trTimer?.cancel();
-    _trSource = src;
-    translation.value = SubtitleTranslationState(source: src, running: true);
-    _say('Đang dịch nền — phụ đề gốc vẫn hiện, câu nào dịch xong sẽ thay dần');
-    await _sendTranslation(first: true);
-  }
-
-  void stopTranslation() {
-    _trTimer?.cancel();
-    _trTimer = null;
-    _trSource = null;
-    _trReq++;
-    translation.value = null;
-  }
-
-  /// Manual retry: the server drops the providers' cool-down and wakes the background translation.
-  Future<void> retryTranslation() async {
-    if (_trSource == null) return startTranslation();
-    _trTimer?.cancel();
-    await _sendTranslation(retry: true);
-  }
-
-  Future<void> _sendTranslation({bool first = false, bool retry = false}) async {
-    final src = _trSource;
+  Future<bool> _askAbout(String type, ServerSubtitle sub, Map<String, Object?> request) async {
     final link = page;
-    if (src == null || link == null || _disposed) return;
-    final local = src.id.startsWith('device:');
+    if (link == null || _disposed) return false;
+    final device = sub.id.startsWith('device:');
+    final text = _localTexts[sub.id];
+    if (device && text == null) return false;
     await link.send({
-      'type': 'subTr',
+      'type': type,
       'key': current.key,
-      'id': local ? '' : src.id,
-      'lang': src.language ?? '',
-      'at_ms': player.state.position.inMilliseconds,
-      'have': first ? null : translation.value?.done,
-      'req': ++_trReq,
-      'label': src.label,
-      if (retry) 'retry': true,
-      if (local) 'text': _localTexts[src.id],
+      'id': device ? '' : sub.id,
+      'lang': sub.language ?? '',
+      ...request,
+      if (device) 'text': text,
     });
+    return true;
   }
 
-  Future<void> _onTranslation(SubtitleTranslation m) async {
-    final src = _trSource;
-    if (src == null || m.req != _trReq || _disposed) return;
-    if (m.error.isNotEmpty && m.done == 0) {
-      appLog('subs: translate failed: ${m.error}');
-      translation.value = SubtitleTranslationState(source: src, error: m.error);
-      _say('Không dịch được phụ đề: ${m.error}');
-      return;
-    }
-    final srt = m.srt;
-    if (srt != null) await _loadTranslated(src, srt);
-    if (_trSource != src) return;
-    final finished = m.total > 0 && m.done >= m.total;
-    translation.value = SubtitleTranslationState(
-      source: src,
-      done: m.done,
-      total: m.total,
-      running: !finished && m.running,
-      error: m.error,
-      provider: m.provider,
-      saved: m.saved != null,
-    );
-    if (finished) {
-      _say(m.saved != null ? 'Đã dịch xong — lưu trong danh sách phụ đề để lần sau chọn ngay' : 'Đã dịch xong phụ đề');
-      // the saved copy shows up in the list the next time the page sends it
-      if (m.saved == null) {
-        _trTimer?.cancel();
-        _trTimer = Timer(const Duration(seconds: 5), () => unawaited(_sendTranslation()));
-      }
-    } else if (m.error.isEmpty || m.running) {
-      // keep asking: the server translates ahead of the position sent with each poll (seeks included)
-      _trTimer?.cancel();
-      _trTimer = Timer(Duration(seconds: m.done == 0 ? 2 : 4), () => unawaited(_sendTranslation()));
-    }
+  /// Translates the subtitle on screen; again after an error.
+  Future<void> translate() async {
+    if (translator.source != null) return translator.retry();
+    final src = translatableSubtitle;
+    if (src == null) return _say('Chọn một phụ đề (máy chủ / trên máy) để dịch');
+    await translator.start(src);
   }
 
-  Future<void> _loadTranslated(ServerSubtitle src, String srt) async {
-    final target = translateTarget.value ?? 'vi';
+  Future<void> fixTiming({bool audio = false}) async {
+    final src = syncableSubtitle;
+    if (src == null) {
+      return _say('Chọn một phụ đề của máy chủ hoặc trên máy để khớp (phụ đề trong file thường đã khớp)');
+    }
+    await timing.start(src, audio: audio);
+  }
+
+  Future<void> _showTranslated(ServerSubtitle src, String srt) async {
+    if (_disposed) return;
+    final target = translator.target.value ?? 'vi';
     final title = '${src.label} → ${languageName(target)} (AI)';
     final old = player.state.tracks.subtitle.where((t) => t.title == title).map((t) => t.id).toList();
     _serverTitle = title;
@@ -1492,103 +870,14 @@ class PlaybackController {
     }
   }
 
-  // ---------------- automatic subtitle timing (server /api/subs/sync) ----------------
-
-  /// Progress / result of "Tự khớp thời gian", null when none for the subtitle on screen.
-  final ValueNotifier<SubtitleSyncState?> sync = ValueNotifier(null);
-  Timer? _syncTimer;
-  int _syncReq = 0;
-  ServerSubtitle? _syncSource;
-
-  /// Source id whose timing fix is applied in mpv (sub-speed / sub-delay), to undo it on another subtitle.
-  String? _syncApplied;
-
-  /// Finds how far the subtitle on screen is off (against a subtitle shipped with the release, else the film's audio)
-  /// and fixes it with mpv's sub-speed / sub-delay — the AI translation of the same subtitle follows.
-  Future<void> startSync({bool audio = false}) async {
-    final src = syncableSubtitle;
-    if (page == null) return;
-    if (src == null) {
-      _say('Chọn một phụ đề của máy chủ hoặc trên máy để khớp (phụ đề trong file thường đã khớp)');
-      return;
-    }
-    _syncTimer?.cancel();
-    _syncSource = src;
-    sync.value = SubtitleSyncState(source: src, state: 'running', step: 'Bắt đầu…');
-    await _sendSync(audio: audio);
-  }
-
-  Future<void> _sendSync({bool audio = false}) async {
-    final src = _syncSource;
-    final link = page;
-    if (src == null || link == null || _disposed) return;
-    final local = src.id.startsWith('device:');
-    await link.send({
-      'type': 'subSync',
-      'key': current.key,
-      'id': local ? '' : src.id,
-      'lang': src.language ?? '',
-      'audio': audio,
-      'req': ++_syncReq,
-      if (local) 'text': _localTexts[src.id],
-    });
-    _syncAudio = audio;
-  }
-
-  bool _syncAudio = false;
-
-  Future<void> _onSync(SubtitleSync m) async {
-    final src = _syncSource;
-    if (src == null || m.req != _syncReq || _disposed) return;
-    if (m.state == 'running') {
-      sync.value = SubtitleSyncState(source: src, state: 'running', step: m.step);
-      _syncTimer?.cancel();
-      _syncTimer = Timer(const Duration(seconds: 3), () => unawaited(_sendSync(audio: _syncAudio)));
-      return;
-    }
-    if (m.state == 'error') {
-      sync.value = SubtitleSyncState(source: src, state: 'error', error: m.error);
-      _say('Không tự khớp được: ${m.error}');
-      return;
-    }
-    await _applySync(src.id, m.scale, m.offset);
-    sync.value = SubtitleSyncState(
-      source: src,
-      state: 'done',
-      scale: m.scale,
-      offset: m.offset,
-      method: m.method,
-      note: m.note,
-      confident: m.confident,
-    );
-    final ms = m.offset.inMilliseconds;
-    final sec = '${ms >= 0 ? '+' : '−'}${(ms.abs() / 1000).toStringAsFixed(1)} s';
-    final fps = (m.scale - 1).abs() > 1e-6 ? ', chỉnh tốc độ ×${m.scale.toStringAsFixed(4)}' : '';
-    _say('Đã khớp phụ đề: $sec$fps${m.confident ? '' : ' (chưa chắc — thử "Theo âm thanh")'}');
-  }
-
   /// t' = scale·t + offset → mpv: sub-speed = scale, sub-delay = offset.
-  Future<void> _applySync(String sourceId, double scale, Duration offset) async {
+  Future<void> _correctTiming(double scale, Duration offset) async {
     final n = player.platform;
     if (n is! NativePlayer) return;
-    await n.setProperty('sub-speed', scale.toStringAsFixed(6));
-    await n.setProperty('sub-delay', (offset.inMilliseconds / 1000).toStringAsFixed(3));
-    _syncApplied = sourceId;
-  }
-
-  /// Another subtitle (not the translation of the synced one) went on: drop the timing fix.
-  Future<void> _resetSyncFor(String? newSourceId) async {
-    if (_syncApplied == null || _syncApplied == newSourceId) return;
-    _syncApplied = null;
-    _syncTimer?.cancel();
-    _syncSource = null;
-    _syncReq++;
-    sync.value = null;
-    final n = player.platform;
-    if (n is NativePlayer) {
-      await n.setProperty('sub-speed', '1');
-      await n.setProperty('sub-delay', '0');
-    }
+    await n.setProperties({
+      'sub-speed': scale.toStringAsFixed(6),
+      'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
+    });
   }
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
@@ -1600,33 +889,39 @@ class PlaybackController {
   }
 
   bool _subtitlesRaised = true;
-  double _hiddenBottom = 0;
 
-  /// Part of the frame (0..0.45 of its height) cut off below the screen in
-  /// "fill" mode. libass draws subtitles inside the frame, so without this
-  /// they slide off the bottom of the screen when the picture is zoomed.
-  Future<void> setFrameCrop(double hiddenBottom) async {
-    final v = hiddenBottom.clamp(0.0, 0.45);
-    if ((v - _hiddenBottom).abs() < 0.005) return;
-    _hiddenBottom = v;
-    await _applySubtitlePosition();
-  }
-
-  /// "Vừa màn hình": mpv's output is widened to the screen's aspect ratio and mpv draws the black bars,
-  /// so subtitles can be moved down into the bars (Flutter's letterbox is outside mpv's frame).
+  /// Picture mode. mpv's output always has the shape of the screen, and mpv itself fits ([panscan] 0), crops
+  /// ([panscan] 1) or stretches the picture inside it: switching modes is a plain redraw, and the size of the output
+  /// depends on the screen only, never on the mode.
+  /// With the bars inside mpv's frame, subtitles can also be moved down into them.
   double? _padAspect;
+  double _panscan = 0;
+  bool _stretch = false;
 
-  Future<void> setLetterbox(double? screenAspect) async {
+  Future<void> setPictureMode(double? screenAspect, {double panscan = 0, bool stretch = false}) async {
+    if (_disposed) return;
     final a = screenAspect == null || !screenAspect.isFinite || screenAspect <= 0 ? null : (screenAspect * 100).round() / 100;
-    if (a == _padAspect || _disposed) return;
+    // the libmpv instance is shared between sessions: the first call always writes the mode of this one
+    final mode = !_pictureModeSet || panscan != _panscan || stretch != _stretch;
+    final size = a != _padAspect;
+    if (!mode && !size) return;
+    _pictureModeSet = true;
     _padAspect = a;
+    _panscan = panscan;
+    _stretch = stretch;
     try {
-      await video?.setPadAspect(a);
+      final native = player.platform;
+      if (mode && native is NativePlayer) {
+        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan'});
+      }
+      if (size) await video?.setPadAspect(a);
     } catch (e) {
-      appLog('subs: letterbox: $e');
+      appLog('player: picture mode: $e');
     }
     await _applySubtitlePosition();
   }
+
+  bool _pictureModeSet = false;
 
   /// Bottom edge of the picture inside mpv's frame, in % of the frame height (100 = no bars below).
   double get _pictureBottom {
@@ -1634,6 +929,7 @@ class PlaybackController {
     final p = player.state.videoParams;
     final w = (p.rotate == 90 || p.rotate == 270) ? p.dh : p.dw;
     final h = (p.rotate == 90 || p.rotate == 270) ? p.dw : p.dh;
+    if (_stretch || _panscan > 0) return 100; // the picture fills the frame
     if (a == null || w == null || h == null || w <= 0 || h <= 0) return 100;
     final video = w / h;
     if (a >= video - 0.01) return 100; // bars left / right only
@@ -1647,14 +943,13 @@ class PlaybackController {
     // sub-pos: 100 = bottom edge of mpv's frame. By default the line sits at the bottom of the picture
     // (above the controls while they are shown); moving it down goes into the black bar below the
     // picture ("Vừa màn hình") down to the bottom of the screen.
-    final visibleBottom = 100 * (1 - _hiddenBottom) - (_hiddenBottom > 0 ? 3 : 0);
-    final base = _pictureBottom < visibleBottom ? _pictureBottom : visibleBottom;
+    final base = _pictureBottom;
     final pos = ((_subtitlesRaised ? base - 22 : base) - subOffset.value).clamp(0, 100).round();
-    await native.setProperty('sub-pos', '$pos');
-    // Second (bilingual) line sits just above the main one.
-    try {
-      await native.setProperty('secondary-sub-pos', '${(pos - 9 * SubtitleStyle.current.scale).clamp(0, 100).round()}');
-    } catch (_) {} // older libmpv: no secondary-sub-pos, mpv puts the second line at the top
+    await native.setProperties({
+      'sub-pos': '$pos',
+      // Second (bilingual) line sits just above the main one; an older libmpv has no such option and puts it at the top.
+      'secondary-sub-pos': '${(pos - 9 * SubtitleStyle.current.scale).clamp(0, 100).round()}',
+    });
   }
 
   /// Manual subtitle height, in % of the frame (positive = higher). Shared by every player
@@ -1676,8 +971,7 @@ class PlaybackController {
     if (native is! NativePlayer || _disposed) {
       return _say('Phụ đề song ngữ cần trình phát mpv');
     }
-    await native.setProperty('secondary-sid', id);
-    await native.setProperty('secondary-sub-visibility', 'yes');
+    await native.setProperties({'secondary-sid': id, 'secondary-sub-visibility': 'yes'});
     secondarySubtitle.value = id;
     await _applySubtitlePosition();
   }
@@ -1688,7 +982,7 @@ class PlaybackController {
   final ValueNotifier<int> chapterCount = ValueNotifier(0);
 
   Future<void> _readChapters() async {
-    final n = int.tryParse(await _prop('chapters')) ?? 0;
+    final n = int.tryParse(await prop('chapters')) ?? 0;
     if (!_disposed) chapterCount.value = n;
   }
 
@@ -1701,12 +995,12 @@ class PlaybackController {
   /// Previous / next chapter, with its name in the notice.
   Future<void> chapterStep(int delta) async {
     if (chapterCount.value < 2) return;
-    final before = int.tryParse(await _prop('chapter')) ?? 0;
+    final before = int.tryParse(await prop('chapter')) ?? 0;
     // "back" within the first seconds of a chapter goes to the previous one, like most players
     await _mpv(['add', 'chapter', '$delta']);
     await Future<void>.delayed(const Duration(milliseconds: 150));
-    final now = int.tryParse(await _prop('chapter')) ?? before;
-    final title = await _prop('chapter-metadata/title');
+    final now = int.tryParse(await prop('chapter')) ?? before;
+    final title = await prop('chapter-metadata/title');
     _say('Chương ${now + 1}/${chapterCount.value}${title.isNotEmpty ? ': $title' : ''}');
   }
 
@@ -1714,13 +1008,13 @@ class PlaybackController {
   Future<void> subtitleDelay(double seconds) async {
     if (isMedia3) return _say('Trình phát Media3 chưa chỉnh được lệch phụ đề (đổi sang mpv trong Cài đặt)');
     await _mpv(['add', 'sub-delay', seconds.toStringAsFixed(2)]);
-    final d = double.tryParse(await _prop('sub-delay')) ?? 0;
+    final d = double.tryParse(await prop('sub-delay')) ?? 0;
     _say('Lệch phụ đề: ${d >= 0 ? '+' : ''}${(d * 1000).round()} ms');
   }
 
   Future<void> toggleSubtitles() async {
     await _mpv(['cycle', 'sub-visibility']);
-    final on = await _prop('sub-visibility');
+    final on = await prop('sub-visibility');
     _say(on == 'no' ? 'Đã ẩn phụ đề' : 'Đã hiện phụ đề');
   }
 
@@ -1735,7 +1029,8 @@ class PlaybackController {
   /// Saves the position: straight to the server (`/api/watch/report`, also from the TV) when the page gave a
   /// token, and to the page (its view; old pages store it themselves via `/api/progress`).
   void reportProgress({bool force = false, String? state}) {
-    final pos = _lastPosition;
+    if (!_point.reached && state != 'ended') return;
+    final pos = _point.at;
     final dur = _lastDuration;
     if (pos < const Duration(seconds: 5) && !force) return;
     if (pos <= Duration.zero && state != 'ended') return;
@@ -1774,7 +1069,7 @@ class PlaybackController {
     // phones: 120 Hz screens drop to 60 Hz for video on many ROMs; 24 fps on 60 Hz judders (3:2)
     final phone = Platform.isAndroid && !isTvDevice && PlayerSettings.phoneFrameRate;
     if (!(TvPlaybackPrefs.matchFrameRate || phone) || _disposed || isMedia3) return;
-    final fps = double.tryParse(await _prop('container-fps')) ?? double.tryParse(await _prop('estimated-vf-fps')) ?? 0;
+    final fps = double.tryParse(await prop('container-fps')) ?? double.tryParse(await prop('estimated-vf-fps')) ?? 0;
     if (fps < 10 || fps > 121) return;
     final before = TvPlaybackPrefs.displayRefreshRate();
     final hz = await TvPlaybackPrefs.requestFrameRate(fps);
@@ -1803,8 +1098,8 @@ class PlaybackController {
     }
     reportProgress(force: true, state: 'stopped');
     _seekReport?.cancel();
-    _trTimer?.cancel();
-    _syncTimer?.cancel();
+    translator.dispose();
+    timing.dispose();
     _disposed = true;
     _progressTimer?.cancel();
     _stallTimer?.cancel();
@@ -1819,20 +1114,7 @@ class PlaybackController {
       await player.stop();
       await player.setSubtitleTrack(SubtitleTrack.auto());
     }
-    if (_voOverride != null) {
-      await _setVoOverride(null);
-    }
-    PlayerHost.onGpuNextFailed = null;
-    await _setLightRender(false);
-    if (_hwdecOverride != null) {
-      // the libmpv instance is shared: back to the base decoding mode for the next file
-      _hwdecOverride = null;
-      final n = player.platform;
-      if (n is NativePlayer) {
-        if (Platform.isIOS) await n.setProperty('videotoolbox-format', 'no');
-        await n.setProperty('hwdec', PlayerHost.baseHwdec);
-      }
-    }
+    await _hdr.restore();
     index.dispose();
     error.dispose();
     recovering.dispose();
@@ -1844,110 +1126,4 @@ class PlaybackController {
     chapterCount.dispose();
     notice.dispose();
   }
-}
-
-class ActiveTracks {
-  const ActiveTracks({this.audio = 'no', this.subtitle = 'no', this.video = 'no'});
-  final String audio;
-  final String subtitle;
-  final String video;
-
-  ActiveTracks copyWith({String? audio, String? subtitle, String? video}) =>
-      ActiveTracks(audio: audio ?? this.audio, subtitle: subtitle ?? this.subtitle, video: video ?? this.video);
-
-  static bool _real(String id) => id != 'no' && id != 'auto' && id.isNotEmpty;
-
-  AudioTrack? audioOf(Tracks t) => _real(audio) ? t.audio.where((x) => x.id == audio).firstOrNull : null;
-  SubtitleTrack? subtitleOf(Tracks t) => _real(subtitle) ? t.subtitle.where((x) => x.id == subtitle).firstOrNull : null;
-  VideoTrack? videoOf(Tracks t) => _real(video) ? t.video.where((x) => x.id == video).firstOrNull : null;
-}
-
-class SubtitleSearchState {
-  const SubtitleSearchState({
-    this.key,
-    this.loading = false,
-    this.results = const [],
-    this.note = '',
-    this.languages = '',
-  });
-  final String? key;
-  final bool loading;
-  final List<ServerSubtitle> results;
-  final String note;
-  final String languages;
-
-  bool get done => key != null && !loading;
-}
-
-/// Subtitle files come in UTF-8 (with or without BOM), UTF-16 or older
-/// single-byte encodings; mpv needs UTF-8 text.
-String decodeSubtitle(List<int> bytes) {
-  if (bytes.length >= 2) {
-    final le = bytes[0] == 0xFF && bytes[1] == 0xFE;
-    final be = bytes[0] == 0xFE && bytes[1] == 0xFF;
-    if (le || be) {
-      final units = <int>[];
-      for (var i = 2; i + 1 < bytes.length; i += 2) {
-        units.add(le ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1]);
-      }
-      return String.fromCharCodes(units);
-    }
-  }
-  var start = 0;
-  if (bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) start = 3;
-  try {
-    return utf8.decode(bytes.sublist(start));
-  } on FormatException {
-    // Not UTF-8: Latin-1 keeps the bytes; old Vietnamese code pages (VNI,
-    // TCVN3) need converting to Unicode before use.
-    return latin1.decode(bytes.sublist(start));
-  }
-}
-
-/// What the subtitle sheet shows about a live translation.
-class SubtitleTranslationState {
-  const SubtitleTranslationState({
-    required this.source,
-    this.done = 0,
-    this.total = 0,
-    this.running = false,
-    this.error = '',
-    this.provider = '',
-    this.saved = false,
-  });
-  final ServerSubtitle source;
-
-  /// The finished translation was saved on the server (in the subtitle list for next time).
-  final bool saved;
-  final int done;
-  final int total;
-  final bool running;
-  final String error;
-  final String provider;
-}
-
-/// What the subtitle sheet shows about "Tự khớp thời gian".
-class SubtitleSyncState {
-  const SubtitleSyncState({
-    required this.source,
-    required this.state,
-    this.step = '',
-    this.error = '',
-    this.scale = 1,
-    this.offset = Duration.zero,
-    this.method = '',
-    this.note = '',
-    this.confident = false,
-  });
-  final ServerSubtitle source;
-
-  /// running | done | error
-  final String state;
-  final String step;
-  final String error;
-  final double scale;
-  final Duration offset;
-  final String method;
-  final String note;
-  final bool confident;
 }

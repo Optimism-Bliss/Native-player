@@ -33,8 +33,8 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
   }
 
   deinit {
+    dispose()
     disposePixelBuffer()
-    disposeMPV()
     OpenGLESHelpers.deleteTextureCache(textureCache)
 
     // Deleting the context may cause potential RAM or VRAM memory leaks, as it
@@ -101,6 +101,20 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     )
   }
 
+  /// TorBox STRM: see ResizableTextureProtocol. The pictures stay: Flutter shows the last one until another renderer
+  /// has drawn.
+  public func dispose() {
+    guard renderContext != nil else { return }
+    disposeMPV()
+    renderContext = nil
+  }
+
+  public func finish() {
+    EAGLContext.setCurrent(context)
+    glFinish()
+    EAGLContext.setCurrent(nil)
+  }
+
   private func disposeMPV() {
     EAGLContext.setCurrent(context)
     defer {
@@ -151,6 +165,7 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
   }
 
   public func render(_ size: CGSize) {
+    guard renderContext != nil else { return }
     let textureContext = textureContexts.nextAvailable()
     if textureContext == nil {
       return

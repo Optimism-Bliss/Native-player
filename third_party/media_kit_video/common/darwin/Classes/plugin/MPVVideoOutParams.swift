@@ -6,15 +6,22 @@ public class MPVVideoOutParams {
   public let dw: Int64
   public let dh: Int64
   public let rotate: Int64
+  /// TorBox STRM: mpv's names ("pq", "bt.2020"…), empty when unknown.
+  public let gamma: String
+  public let primaries: String
 
   init(
     dw: Int64,
     dh: Int64,
-    rotate: Int64
+    rotate: Int64,
+    gamma: String = "",
+    primaries: String = ""
   ) {
     self.dw = dw
     self.dh = dh
     self.rotate = rotate
+    self.gamma = gamma
+    self.primaries = primaries
   }
 
   public static let empty = MPVVideoOutParams(
@@ -29,6 +36,8 @@ public class MPVVideoOutParams {
     var dw: Int64 = 0
     var dh: Int64 = 0
     var rotate: Int64 = 0
+    var gamma = ""
+    var primaries = ""
 
     var kptr = map.keys!
     var vptr = map.values!
@@ -47,13 +56,21 @@ public class MPVVideoOutParams {
         } else if key == "rotate" {
           rotate = value.u.int64
         }
+      } else if value.format == MPV_FORMAT_STRING, let text = value.u.string {
+        if key == "gamma" {
+          gamma = String(cString: text)
+        } else if key == "primaries" {
+          primaries = String(cString: text)
+        }
       }
     }
 
     return MPVVideoOutParams(
       dw: dw,
       dh: dh,
-      rotate: rotate
+      rotate: rotate,
+      gamma: gamma,
+      primaries: primaries
     )
   }
 }

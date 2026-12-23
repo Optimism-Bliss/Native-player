@@ -7,15 +7,12 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../bridge.dart';
+import '../util/format.dart';
 import '../util/fullscreen.dart';
-import 'playback_controller.dart' show PageLink, PlayerHost;
+import 'page_link.dart';
+import 'player_host.dart';
 import '../util/log.dart';
-
-String _hms(Duration d) {
-  final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
-  String two(int n) => n.toString().padLeft(2, '0');
-  return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-}
+import 'real_tracks.dart';
 
 /// Một ô: trình phát mpv riêng (giải mã phần cứng), âm lượng riêng.
 class _Tile {
@@ -47,20 +44,16 @@ class _Tile {
     }
     if (native is NativePlayer) {
       // như trình phát thường, bộ đệm nhỏ hơn vì 4 luồng cùng lúc
-      for (final (k, v) in const [
-        ('force-seekable', 'yes'),
-        ('cache', 'yes'),
-        ('demuxer-max-bytes', '150M'),
-        ('demuxer-max-back-bytes', '40M'),
-        ('network-timeout', '60'),
-        ('cache-pause-wait', '3'),
-        ('demuxer-readahead-secs', '40'),
-        ('sid', 'no'),
-      ]) {
-        try {
-          await native.setProperty(k, v);
-        } catch (_) {}
-      }
+      await native.setProperties(const {
+        'force-seekable': 'yes',
+        'cache': 'yes',
+        'demuxer-max-bytes': '150M',
+        'demuxer-max-back-bytes': '40M',
+        'network-timeout': '60',
+        'cache-pause-wait': '3',
+        'demuxer-readahead-secs': '40',
+        'sid': 'no',
+      });
     }
     player.stream.error.listen((e) {
       if (e.trim().isNotEmpty) error = e;
@@ -253,7 +246,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   /// Phụ đề của một ô: tắt / phụ đề trong file / phụ đề máy chủ (tải lên, AIOStreams…).
   Future<void> _subs(_Tile t) async {
-    final embedded = t.player.state.tracks.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    final embedded = t.player.state.tracks.realSubtitles;
     final server = await _ask<SubtitleList>('subs:${t.item.key}', {'type': 'subs', 'key': t.item.key});
     if (!mounted) return;
     final opts = <(String, Object)>[
@@ -283,7 +276,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   /// Âm thanh + tốc độ của một ô.
   Future<void> _audio(_Tile t) async {
-    final tracks = t.player.state.tracks.audio.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    final tracks = t.player.state.tracks.realAudio;
     final opts = <(String, Object)>[
       for (final x in tracks) ('Âm thanh · ${[x.title, x.language].whereType<String>().where((e) => e.isNotEmpty).join(' · ').ifEmpty('rãnh ${x.id}')}', x),
       for (final r in const [0.75, 1.0, 1.25, 1.5, 2.0]) ('Tốc độ ${r}x${r == t.rate ? '  ✓' : ''}', r),
@@ -515,7 +508,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           ),
           _btn('Lùi 10 giây', IconsaxPlusLinear.backward_10_seconds, () => _seek(t, -10)),
           _btn('Tới 30 giây', IconsaxPlusLinear.forward_10_seconds, () => _seek(t, 30)),
-          Text('${_hms(s.position)} / ${_hms(s.duration)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text('${formatDuration(s.position)} / ${formatDuration(s.duration)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
           Expanded(
             child: Slider(
               value: pos,

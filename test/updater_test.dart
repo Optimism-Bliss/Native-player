@@ -8,6 +8,13 @@ void main() {
     expect(parseVersion('v1.0.0-beta.2'), [1, 0, 0]);
   });
 
+  test('a test build is offered the release of the same number', () {
+    expect(isUpdate('v2.6.0', '2.6.0-dev'), isTrue);
+    expect(isUpdate('v2.6.0', '2.6.0'), isFalse);
+    expect(isUpdate('v2.5.3', '2.6.0-dev'), isFalse);
+    expect(isUpdate('v2.6.1', '2.6.0'), isTrue);
+  });
+
   test('compares versions numerically', () {
     expect(compareVersions(parseVersion('v0.4.10'), parseVersion('0.4.9')), greaterThan(0));
     expect(compareVersions(parseVersion('v0.4.2'), parseVersion('0.4.2+6')), 0);

@@ -32,15 +32,25 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
 
     super.init()
 
-    DispatchQueue.main.async {
-      self.initMPV()
-    }
+    // TorBox STRM: at once, not later on the main thread: a video track switched on before mpv has a render context
+    // stays without a picture
+    initMPV()
   }
 
   deinit {
+    dispose()
     disposePixelBuffer()
-    disposeMPV()
   }
+
+  /// TorBox STRM: see ResizableTextureProtocol.
+  public func dispose() {
+    guard renderContext != nil else { return }
+    disposeMPV()
+    renderContext = nil
+  }
+
+  /// TorBox STRM: last touch to a picture mpv has drawn, before anyone sees it (Picture in Picture: HDR to SDR).
+  var finishing: ((CVPixelBuffer) -> Void)?
 
   public func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
     let textureContext = textureContexts.current
@@ -108,6 +118,7 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
   }
 
   public func render(_ size: CGSize) {
+    guard renderContext != nil else { return }
     let textureContext = textureContexts.nextAvailable()
     if textureContext == nil {
       return
@@ -148,6 +159,8 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
     ]
 
     mpv_render_context_render(renderContext, &params)
+    SmallPicture.makeOpaque(textureContext!.pixelBuffer)
+    finishing?(textureContext!.pixelBuffer)
 
     textureContexts.pushAsReady(textureContext!)
   }

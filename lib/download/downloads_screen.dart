@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge.dart';
 import '../player/player_screen.dart';
+import '../util/snack.dart';
 import 'downloads.dart';
 
 String _size(int b) => b <= 0
@@ -35,7 +36,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _play(DownloadItem it) async {
     if (!await File(it.path).exists()) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không thấy file — tải lại phim này')));
+      if (mounted) showSnack(context, 'Không thấy file — tải lại phim này');
       return;
     }
     final sub = it.subPath.isNotEmpty && await File(it.subPath).exists()
@@ -101,7 +102,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Text(
                   '${_dl.items.length} phim · dùng ${_size(_dl.usedBytes)} trên máy · xem được khi không có mạng'
-                  '${Downloads.native ? ' · tải chạy nền, kể cả khi đã tắt app' : ' · tải khi app còn mở (thu nhỏ cửa sổ vẫn tải)'}',
+                  '${Downloads.native
+                      ? ' · tải chạy nền, kể cả khi đã tắt app'
+                      : Platform.isIOS
+                      ? ' · chỉ tải khi app đang mở trên màn hình; rời app thì tạm dừng, quay lại sẽ tải tiếp'
+                      : ' · tải khi app còn mở (thu nhỏ cửa sổ vẫn tải)'}',
                   style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
                 ),
               ),

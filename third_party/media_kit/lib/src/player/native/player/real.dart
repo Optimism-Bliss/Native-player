@@ -111,6 +111,19 @@ class NativePlayer extends PlatformPlayer {
       await super.dispose();
 
       Initializer(mpv).dispose(ctx);
+      // No replies from here on: let whoever still waits for one go on.
+      for (final m in [_setPropertyRequests, _commandRequests]) {
+        final waiting = m.values.toList();
+        m.clear();
+        for (final c in waiting) {
+          c.complete(0);
+        }
+      }
+      final reads = _getPropertyRequests.values.toList();
+      _getPropertyRequests.clear();
+      for (final c in reads) {
+        c.complete('');
+      }
 
       Future.delayed(const Duration(seconds: 5), () {
         mpv.mpv_terminate_destroy(ctx);
@@ -1229,10 +1242,15 @@ class NativePlayer extends PlatformPlayer {
   /// * https://mpv.io/manual/master/#options
   /// * https://mpv.io/manual/master/#properties
   ///
+  /// TorBox STRM: completes when mpv has applied the value, without holding up this thread meanwhile: mpv's core may be
+  /// waiting for its video output, and on iOS the video output for this very thread (UI thread = main thread).
+  /// [direct]: applied when this call returns, before its Future is awaited (Android: mpv has to let go of a surface
+  /// before it is destroyed).
   Future<void> setProperty(
     String property,
     String value, {
     bool waitForInitialization = true,
+    bool direct = false,
   }) async {
     if (disposed) {
       throw AssertionError('[Player] has been disposed');
@@ -1245,14 +1263,37 @@ class NativePlayer extends PlatformPlayer {
 
     final name = property.toNativeUtf8();
     final data = value.toNativeUtf8();
-    mpv.mpv_set_property_string(
-      ctx,
-      name.cast(),
-      data.cast(),
-    );
-    calloc.free(name);
-    calloc.free(data);
+    try {
+      if (!direct && _mayWaitForReply) {
+        final requestNumber = _asyncRequestNumber++;
+        final completer =
+            _setPropertyRequests[requestNumber] = Completer<int>();
+        final pointer = calloc<Pointer<Void>>()..value = data.cast();
+        final immediate = mpv.mpv_set_property_async(
+          ctx,
+          requestNumber,
+          name.cast(),
+          generated.mpv_format.MPV_FORMAT_STRING,
+          pointer.cast(),
+        );
+        calloc.free(pointer);
+        if (immediate >= 0) {
+          await completer.future;
+          return;
+        }
+        // Not initialized yet or too many requests: the direct call below.
+        _setPropertyRequests.remove(requestNumber);
+      }
+      mpv.mpv_set_property_string(ctx, name.cast(), data.cast());
+    } finally {
+      calloc.free(name);
+      calloc.free(data);
+    }
   }
+
+  /// TorBox STRM: several properties in the given order, in one round trip.
+  Future<void> setProperties(Map<String, String> properties) =>
+      Future.wait([for (final e in properties.entries) setProperty(e.key, e.value)]);
 
   /// Retrieves the value of a property from the internal libmpv instance of this [Player].
   /// Please use this method only if you know what you are doing, existing methods in [Player] implementation are suited for the most use cases.
@@ -1276,6 +1317,19 @@ class NativePlayer extends PlatformPlayer {
 
     final name = property.toNativeUtf8();
     try {
+      if (_mayWaitForReply) {
+        final requestNumber = _asyncRequestNumber++;
+        final completer =
+            _getPropertyRequests[requestNumber] = Completer<String>();
+        final immediate = mpv.mpv_get_property_async(
+          ctx,
+          requestNumber,
+          name.cast(),
+          generated.mpv_format.MPV_FORMAT_STRING,
+        );
+        if (immediate >= 0) return await completer.future;
+        _getPropertyRequests.remove(requestNumber);
+      }
       final value = mpv.mpv_get_property_string(ctx, name.cast());
       if (value != nullptr) {
         try {
@@ -1445,7 +1499,60 @@ class NativePlayer extends PlatformPlayer {
     await _command(command);
   }
 
+  /// TorBox STRM: media_kit_video turns the video track off for a moment to change renderers (iOS Picture in Picture,
+  /// VideoOutput.setSoftware). A film without sound has nothing left to play then, and mpv reports `eof-reached`
+  /// although the film goes on.
+  bool get _betweenRenderers {
+    String get(String name) {
+      final n = name.toNativeUtf8();
+      final value = mpv.mpv_get_property_string(ctx, n.cast());
+      calloc.free(n);
+      if (value == nullptr) return '';
+      final text = value.cast<Utf8>().toDartString();
+      mpv.mpv_free(value.cast());
+      return text;
+    }
+
+    // the message may arrive during the change or after it
+    // (mpv puts text from user-data in quotes)
+    return get('user-data/torbox/changing-renderer').contains('yes') || get('eof-reached') == 'no';
+  }
+
+  /// TorBox STRM: events being handled. Hooks and observers are awaited there, and the next event (such as a reply)
+  /// is only read afterwards: waiting for a reply inside one would never end.
+  int _handling = 0;
+
+  bool get _mayWaitForReply => configuration.async && _handling == 0;
+
   Future<void> _handler(Pointer<generated.mpv_event> event) async {
+    if (event.ref.event_id ==
+        generated.mpv_event_id.MPV_EVENT_GET_PROPERTY_REPLY) {
+      var value = '';
+      if (event.ref.error >= 0 && event.ref.data != nullptr) {
+        final prop = event.ref.data.cast<generated.mpv_event_property>().ref;
+        if (prop.format == generated.mpv_format.MPV_FORMAT_STRING) {
+          value = prop.data.cast<Pointer<Utf8>>().value.toDartString();
+        }
+      }
+      _getPropertyRequests.remove(event.ref.reply_userdata)?.complete(value);
+      return;
+    }
+    if (event.ref.event_id ==
+        generated.mpv_event_id.MPV_EVENT_SET_PROPERTY_REPLY) {
+      _setPropertyRequests
+          .remove(event.ref.reply_userdata)
+          ?.complete(event.ref.error);
+      return;
+    }
+    _handling++;
+    try {
+      await _handleEvent(event);
+    } finally {
+      _handling--;
+    }
+  }
+
+  Future<void> _handleEvent(Pointer<generated.mpv_event> event) async {
     if (event.ref.event_id ==
         generated.mpv_event_id.MPV_EVENT_PROPERTY_CHANGE) {
       // Following properties are unrelated to the playback lifecycle. Thus, these can be accessed before initialization is complete.
@@ -1506,16 +1613,6 @@ class NativePlayer extends PlatformPlayer {
             audioDevicesController.add(audioDevices);
           }
         }
-      }
-    }
-    if (event.ref.event_id ==
-        generated.mpv_event_id.MPV_EVENT_SET_PROPERTY_REPLY) {
-      final completer = _setPropertyRequests.remove(event.ref.reply_userdata);
-      if (completer == null) {
-        print(
-            'Warning: Received MPV_EVENT_SET_PROPERTY_REPLY with unregistered ID ${event.ref.reply_userdata}');
-      } else {
-        completer.complete(event.ref.error);
       }
     }
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_COMMAND_REPLY) {
@@ -2027,7 +2124,7 @@ class NativePlayer extends PlatformPlayer {
       if (prop.ref.name.cast<Utf8>().toDartString() == 'eof-reached' &&
           prop.ref.format == generated.mpv_format.MPV_FORMAT_FLAG) {
         final value = prop.ref.data.cast<Bool>().value;
-        if (value) {
+        if (value && !_betweenRenderers) {
           if (isPlayingStateChangeAllowed) {
             state = state.copyWith(
               playing: false,
@@ -2604,6 +2701,7 @@ class NativePlayer extends PlatformPlayer {
 
   int _asyncRequestNumber = 0;
   final Map<int, Completer<int>> _setPropertyRequests = {};
+  final Map<int, Completer<String>> _getPropertyRequests = {};
   final Map<int, Completer<int>> _commandRequests = {};
 
   Future<void> _setProperty(String name, int format, Pointer<Void> data) async {

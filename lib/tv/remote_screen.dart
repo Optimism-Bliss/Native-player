@@ -5,6 +5,7 @@ import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../util/format.dart';
+import '../util/snack.dart';
 import 'protocol.dart';
 import 'sender.dart';
 import 'tv_input.dart';
@@ -51,7 +52,7 @@ class _TvRemoteScreenState extends State<TvRemoteScreen> {
       _reconnect();
       if (st != null && mounted) s.state.value = st;
     } on TvError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) showSnack(context, e.message);
     }
   }
 

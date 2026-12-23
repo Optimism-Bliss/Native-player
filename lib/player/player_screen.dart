@@ -25,22 +25,32 @@ import 'pip.dart';
 import 'tv_playback_prefs.dart';
 import 'player_settings.dart';
 import 'player_settings_screen.dart';
+import 'page_link.dart';
 import 'playback_controller.dart';
+import 'player_host.dart';
 import 'widgets/debug_overlay.dart';
 import 'widgets/progress_bar.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/track_sheets.dart';
 
-/// Full-screen player. Layout and interactions follow Fladder's DesktopControls:
-/// gradient top bar with the title, a bottom panel with progress, info chips,
-/// track buttons and a large tonal play button; mouse hover reveals controls,
-/// touch uses tap / double-tap-to-seek.
+/// How a player opens over the current screen.
+Route<void> playerRoute(Widget Function() player) => PageRouteBuilder<void>(
+  opaque: true,
+  transitionDuration: const Duration(milliseconds: 220),
+  pageBuilder: (_, _, _) => player(),
+  transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
+);
+
 /// Lets something outside the screen (the TV receiver) drive the open player.
 class PlayerRemote {
   PlaybackController? controller;
   Future<void> Function()? close;
 }
 
+/// Full-screen player. Layout and interactions follow Fladder's DesktopControls:
+/// gradient top bar with the title, a bottom panel with progress, info chips,
+/// track buttons and a large tonal play button; mouse hover reveals controls,
+/// touch uses tap / double-tap-to-seek.
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
@@ -135,17 +145,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!mounted) return;
       _applyFit();
       unawaited(_restoreLevels());
+      Pip.follow(c.player);
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
-        // phones: Home while playing shrinks the film into a small window
-        final w = c.player.state.width ?? 16, h = c.player.state.height ?? 9;
-        Pip.arm(playing && PlayerSettings.autoPip, width: w, height: h);
+        _armPip(playing);
       });
+      if (c.player.state.playing) _armPip(true); // started before anyone listened
       Pip.onDismissed = () {
         if (mounted) c.player.pause();
       };
+      Pip.onSkip = c.seekRelative;
+      if (Platform.isIOS) _lifecycle = AppLifecycleListener(onStateChange: _onIosLifecycle);
       Pip.active.addListener(_onPip);
     }, onError: (_) {});
+  }
+
+  /// Phones: Home while playing shrinks the film into a small window.
+  void _armPip(bool playing) {
+    final w = c.player.state.width ?? 16, h = c.player.state.height ?? 9;
+    Pip.arm(playing && PlayerSettings.autoPip, width: w, height: h);
+  }
+
+  AppLifecycleListener? _lifecycle;
+
+  /// iOS: leaving the app pauses the film (as [Video] does elsewhere), unless it goes on in the small window. iOS
+  /// opens that window while the app leaves; a moment later it is known for sure.
+  Future<void> _onIosLifecycle(AppLifecycleState state) async {
+    if (state != AppLifecycleState.paused && state != AppLifecycleState.detached) return;
+    if (!c.player.state.playing || Pip.active.value) return;
+    if (Pip.available && PlayerSettings.autoPip) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted || Pip.active.value || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+    }
+    await c.player.pause();
   }
 
   StreamSubscription<bool>? _playingSub;
@@ -203,13 +235,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(PlayerSettings.saveLast());
     }
     Pip.active.removeListener(_onPip);
-    Pip.onDismissed = null;
-    Pip.arm(false);
+    _lifecycle?.dispose();
+    unawaited(Pip.release());
     _hideTimer?.cancel();
     _seekFlashTimer?.cancel();
     _focus.dispose();
     _levelTimer?.cancel();
-    _paramsSub?.cancel();
     _level.dispose();
     // Brightness was only changed for this screen: hand it back to the system.
     if (_brightnessChanged) DeviceControls.setBrightness(null).catchError((_) {});
@@ -764,6 +795,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (Pip.active.value) {
       _hideTimer?.cancel();
       setState(() => _overlay = false);
+      if (c.initialized) c.raiseSubtitles(false);
+      // Android lays the screen out again in the window's shape; on iOS the app does not draw meanwhile, and the window
+      // has the film's shape: no black bars for subtitles to sit in
+      if (Platform.isIOS) unawaited(c.setPictureMode(null));
     } else {
       setState(() {});
     }
@@ -800,26 +835,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  StreamSubscription<VideoParams>? _paramsSub;
-
-  /// In "fill" mode the frame is wider/taller than the screen; tell the
-  /// controller how much of it is cut off below so subtitles stay visible.
-  void _syncFrameCrop() {
-    if (!mounted || !c.initialized) return;
-    final screen = MediaQuery.sizeOf(context);
-    final v = c.player.state.videoParams;
-    final w = (v.dw ?? v.w ?? 0).toDouble();
-    final h = (v.dh ?? v.h ?? 0).toDouble();
-    var hidden = 0.0;
-    if (_fit == VideoFit.cover && w > 0 && h > 0 && screen.width > 0 && screen.height > 0) {
-      final videoAspect = (v.aspect != null && v.aspect! > 0) ? v.aspect! : w / h;
-      final screenAspect = screen.width / screen.height;
-      // Video narrower than the screen: width fills, top and bottom are cut.
-      if (videoAspect < screenAspect) hidden = (1 - videoAspect / screenAspect) / 2;
-    }
-    c.setFrameCrop(hidden);
-  }
-
   /// "Tự do" (touch screens): pinch to zoom 1–5×, drag with one finger to move the picture.
   double _freeScale = 1, _freeScaleStart = 1;
   Offset _freeOffset = Offset.zero;
@@ -838,8 +853,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _buildPlayer(BuildContext context) {
-    _paramsSub ??= c.player.stream.videoParams.listen((_) => _syncFrameCrop());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncFrameCrop());
     return MouseRegion(
       cursor: _overlay ? SystemMouseCursors.basic : SystemMouseCursors.none,
       onHover: _touch ? null : (_) => _showOverlay(),
@@ -852,17 +865,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
           else if (_videoVisible)
             LayoutBuilder(
               builder: (context, box) {
-                // "Vừa màn hình": mpv draws the black bars itself (output widened to the screen's shape),
-                // so subtitles can be moved down below the picture. Other modes: output = picture.
+                // mpv's output has the screen's shape in every mode and mpv fits / crops / stretches inside it:
+                // switching modes never resizes the output. The BoxFit below then has nothing left to do, except
+                // before a resize is done.
                 final aspect = box.maxHeight > 0 ? box.maxWidth / box.maxHeight : null;
-                final pad = _fit == VideoFit.contain ? aspect : null;
-                WidgetsBinding.instance.addPostFrameCallback((_) => c.setLetterbox(pad));
+                final fit = _fit;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill),
+                );
                 return _freeform(
                   Video(
                     controller: c.video!,
                     controls: NoVideoControls,
                     fill: Colors.black,
                     fit: _fit.boxFit,
+                    pauseUponEnteringBackgroundMode: !Platform.isIOS, // see _onIosLifecycle
                     // libass renders every subtitle format inside mpv (styled ASS included).
                     subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
                   ),
@@ -1254,7 +1271,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     ];
     // phone / tablet: hold the phone upright for vertical videos (short dramas); landscape stays the default
-    final rotateBtn = isDesktop || isTvDevice
+    // (iPadOS does not let an app turn the screen: the tablet is simply turned by hand)
+    final iPad = Platform.isIOS && MediaQuery.sizeOf(context).shortestSide >= 600;
+    final rotateBtn = isDesktop || isTvDevice || iPad
         ? null
         : ValueListenableBuilder<bool>(
             valueListenable: FullscreenHelper.portrait,

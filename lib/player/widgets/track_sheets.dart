@@ -6,8 +6,9 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../bridge.dart';
 import '../../util/format.dart';
-import '../media3_player.dart';
 import '../playback_controller.dart';
+import '../player_host.dart';
+import '../real_tracks.dart';
 import 'subtitle_style_sheet.dart';
 
 String audioTrackLabel(AudioTrack t) {
@@ -48,7 +49,7 @@ Future<void> showAudioSheet(BuildContext context, Player player, ValueListenable
       valueListenable: active,
       builder: (context, act, _) {
         final selected = act.audio;
-        final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+        final tracks = player.state.tracks.realAudio;
         return _SheetList(
           title: 'Âm thanh',
           icon: IconsaxPlusLinear.audio_square,
@@ -151,9 +152,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
       builder: (context, _) {
         final selected = c.active.value.subtitle;
         final serverOn = c.serverSubtitleId.value != null && selected == c.serverSubtitleTrackId;
-        final embedded = player.state.tracks.subtitle
-            .where((t) => t.id != 'auto' && t.id != 'no' && !c.isServerTrack(t.id))
-            .toList();
+        final embedded = player.state.tracks.realSubtitles.where((t) => !c.isServerTrack(t.id)).toList();
         final search = c.search.value;
         final server = [
           ...c.localSubtitles.value,
@@ -237,8 +236,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               selected: selected == 'no',
               onTap: () {
                 Navigator.pop(context);
-                player.setSubtitleTrack(SubtitleTrack.no());
-                c.clearServerSubtitle(off: true);
+                c.subtitlesOff();
                 c.rememberSubtitleOff();
               },
             ),
@@ -248,14 +246,10 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                   label: subtitleTrackLabel(t),
                   selected: t.id == selected,
                   badge: t.uri ? 'Link' : 'Trong file',
-                  onTap: () async {
+                  onTap: () {
                     Navigator.pop(context);
                     c.rememberEmbeddedSubtitle(t);
-                    await player.setSubtitleTrack(t);
-                    await c.clearServerSubtitle(off: false);
-                    // mpv only shows embedded events demuxed after the switch;
-                    // an in-place seek brings back the line that is on screen now.
-                    if (!t.uri) await player.seek(player.state.position);
+                    c.selectEmbeddedSubtitle(t);
                   },
                 ),
             for (final s in server)
@@ -581,24 +575,10 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 }
 
 Future<void> showPlaybackInfo(BuildContext context, Player player, ActiveTracks active) async {
-  final native = player.platform is NativePlayer ? player.platform as NativePlayer : null;
-  final media3 = player.platform is Media3Player ? player.platform as Media3Player : null;
-  Future<String> prop(String name) async {
-    try {
-      if (media3 != null) return await media3.getProperty(name);
-      return await native?.getProperty(name) ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  final hwdec = await prop('hwdec-current');
-  final vo = await prop('current-vo');
-  final container = await prop('file-format');
-  final drops = await prop('frame-drop-count');
-  final decoderDrops = await prop('decoder-frame-drop-count');
-  final fps = double.tryParse(await prop('estimated-vf-fps'));
-  final cache = double.tryParse(await prop('demuxer-cache-duration'));
+  final [hwdec, vo, container, drops, decoderDrops, rate, cached] = await player.props([
+    'hwdec-current', 'current-vo', 'file-format', 'frame-drop-count', 'decoder-frame-drop-count', 'estimated-vf-fps', 'demuxer-cache-duration', //
+  ]);
+  final fps = double.tryParse(rate), cache = double.tryParse(cached);
   if (!context.mounted) return;
   final v = player.state.videoParams;
   final tracks = player.state.tracks;
@@ -746,18 +726,18 @@ class _TranslateRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([c.translateTarget, c.translation, c.serverSubtitleId]),
+      listenable: Listenable.merge([c.translator.target, c.translator.state, c.serverSubtitleId]),
       builder: (context, _) {
-        final target = c.translateTarget.value;
+        final target = c.translator.target.value;
         if (target == null) return const SizedBox.shrink();
-        final st = c.translation.value;
+        final st = c.translator.state.value;
         final lang = languageName(target);
         final src = c.translatableSubtitle;
         String subtitle;
         Widget? trailing;
         if (st != null && st.error.isNotEmpty && st.done == 0) {
           subtitle = 'Lỗi: ${st.error}';
-          trailing = TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'));
+          trailing = TextButton(onPressed: c.translate, child: const Text('Thử lại'));
         } else if (st != null) {
           final pct = st.total > 0 ? (st.done * 100 / st.total).floor() : 0;
           subtitle = st.running && st.error.isNotEmpty
@@ -771,13 +751,13 @@ class _TranslateRow extends StatelessWidget {
                       : 'Đã dịch ${st.done}/${st.total} câu';
           // error (rate limit, bad key…): always offer a manual retry, even while the server keeps waiting
           trailing = st.error.isNotEmpty
-              ? TextButton(onPressed: c.retryTranslation, child: const Text('Thử lại'))
+              ? TextButton(onPressed: c.translate, child: const Text('Thử lại'))
               : st.running
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : null;
         } else if (src != null) {
           subtitle = 'Dịch "${src.label}" sang $lang khi đang xem';
-          trailing = FilledButton.tonal(onPressed: c.startTranslation, child: const Text('Dịch'));
+          trailing = FilledButton.tonal(onPressed: c.translate, child: const Text('Dịch'));
         } else {
           subtitle = 'Chọn một phụ đề của máy chủ hoặc trên máy trước (phụ đề nhúng trong file chưa dịch được)';
         }
@@ -807,28 +787,28 @@ class _SyncRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([c.sync, c.serverSubtitleId]),
+      listenable: Listenable.merge([c.timing.state, c.serverSubtitleId]),
       builder: (context, _) {
         final src = c.syncableSubtitle;
-        final st = c.sync.value;
+        final st = c.timing.state.value;
         if (src == null && st == null) return const SizedBox.shrink();
         String subtitle;
         Widget? trailing;
         if (st == null) {
           subtitle = 'Phụ đề nhanh / chậm so với lời thoại? Máy chủ so với phụ đề đi kèm bản phim hoặc nghe âm thanh để chỉnh';
-          trailing = FilledButton.tonal(onPressed: c.startSync, child: const Text('Khớp'));
+          trailing = FilledButton.tonal(onPressed: c.fixTiming, child: const Text('Khớp'));
         } else if (st.state == 'running') {
           subtitle = st.step.isNotEmpty ? st.step : 'Đang khớp…';
           trailing = const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
         } else if (st.state == 'error') {
           subtitle = 'Lỗi: ${st.error}';
-          trailing = TextButton(onPressed: c.startSync, child: const Text('Thử lại'));
+          trailing = TextButton(onPressed: c.fixTiming, child: const Text('Thử lại'));
         } else {
           final fps = (st.scale - 1).abs() > 1e-6 ? ' · tốc độ ×${st.scale.toStringAsFixed(4)}' : '';
           final how = st.method == 'audio' ? 'theo âm thanh phim' : st.note;
           subtitle = 'Đã chỉnh ${_offset(st.offset)}$fps ($how)${st.confident ? '' : ' — chưa chắc chắn'}';
           // reference result looks off: check against the audio instead
-          trailing = TextButton(onPressed: () => c.startSync(audio: true), child: const Text('Theo âm thanh'));
+          trailing = TextButton(onPressed: () => c.fixTiming(audio: true), child: const Text('Theo âm thanh'));
         }
         return ListTile(
           dense: true,

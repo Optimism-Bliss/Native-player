@@ -35,8 +35,9 @@ class AndroidVideoController extends PlatformVideoController {
 
   NativePlayer get platform => player.platform as NativePlayer;
 
+  /// `direct`: mpv has to be off the old surface before Android destroys it.
   Future<void> setProperty(String key, String value) async {
-    await platform.setProperty(key, value, waitForInitialization: false);
+    await platform.setProperty(key, value, waitForInitialization: false, direct: true);
   }
 
   Future<void> setProperties(Map<String, String> properties) async {
@@ -130,11 +131,16 @@ class AndroidVideoController extends PlatformVideoController {
   int _videoHeight = 0;
 
   /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars).
-  Future<void> _applySurfaceSize() async {
+  ///
+  /// [inPlace]: same video, other screen shape (rotation, PiP, split screen). mpv resizes the buffers of the surface it
+  /// already has: a redraw, instead of a new surface + vo, which makes mpv reopen the decoder and seek.
+  Future<void> _applySurfaceSize({bool inPlace = false}) async {
     if (_videoWidth == 0 || _videoHeight == 0) return;
-    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect);
+    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096);
     final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
     if (isSame) return;
+    // the first surface is a 1 × 1 placeholder: replace it
+    final keepSurface = inPlace && (wid.value ?? 0) != 0 && (rect.value?.width ?? 0) > 1;
     final handle = await player.handle;
     await _channel.invokeMethod(
       'VideoOutputManager.SetSurfaceSize',
@@ -142,16 +148,21 @@ class AndroidVideoController extends PlatformVideoController {
         'handle': handle.toString(),
         'width': width.toString(),
         'height': height.toString(),
+        'keepSurface': keepSurface.toString(),
       },
     );
+    if (keepSurface) await setProperty('android-surface-size', '${width}x$height');
     rect.value = Rect.fromLTWH(0.0, 0.0, width.toDouble(), height.toDouble());
+    // Paused: the one redraw may still go to a buffer of the old size, so ask for the still frame again.
+    if (keepSurface && !player.state.playing) await player.seek(player.state.position);
   }
 
   @override
   Future<void> setPadAspect(double? aspect) async {
     if (aspect == padAspect) return;
     padAspect = aspect;
-    await lock.synchronized(_applySurfaceSize);
+    if (!await padTurn()) return;
+    await lock.synchronized(() => _applySurfaceSize(inPlace: true));
   }
 
   /// {@macro android_video_controller}

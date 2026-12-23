@@ -1,3 +1,17 @@
+**Có gì mới trong 2.6.0**
+- **Đổi tỉ lệ khung hình không còn giật (Android):** chuyển giữa Vừa màn hình, Lấp đầy, Kéo giãn, Tự do là đổi ngay, phim không khựng.
+- **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.
+- **Lấp đầy:** phụ đề dài không còn bị cắt ở hai mép màn hình.
+- **Đang dừng phim mà xoay dọc / ngang (Android):** hình hiện lại ngay, không còn màn hình đen.
+- **iPhone / iPad – hình trong hình (PiP):** đang xem mà về Màn hình chính hoặc mở app khác thì phim thu thành cửa sổ nhỏ, xem tiếp được, có nút dừng và tua; mở lại app là về trình phát. Cần iOS 15 trở lên. Tính năng mới, chưa thử trên iPhone thật: nếu cửa sổ nhỏ bị đen thì tắt ở Cài đặt trình phát → Hình trong hình.
+- **iPhone / iPad – phim đã tải:** cập nhật app xong phim đã tải vẫn còn trong danh sách; đang tải mà rời app thì quay lại sẽ tải tiếp, không báo lỗi.
+- **iPhone / iPad – vuốt mép màn hình** để chỉnh độ sáng (bên trái) và âm lượng (bên phải) như trên Android.
+- **Mở lại phim đang xem dở khi mạng chậm:** phim không còn phát lại từ đầu.
+- **Phim HDR mở nhanh** không còn bị nhận nhầm là phim thường; các nút trong trình phát bấm nhạy hơn.
+- **Phát trên TV:** bản dịch phụ đề và giờ đã khớp trên điện thoại được chuyển sang TV.
+
+Cần máy chủ bản 2.5.26 trở lên — hãy cập nhật máy chủ trước khi cập nhật app.
+
 **Có gì mới trong 2.5.3**
 - **Xem dọc trên điện thoại:** trong trình phát có nút **Xem dọc / Xem ngang** — tiện cho phim ngắn, clip quay dọc. Mở phim vẫn mặc định xem ngang như trước. Màn hình hẹp xếp các nút thành 2 hàng cho dễ bấm.
 - **Chỉnh độ trễ phụ đề nhanh hơn:** thanh kéo ±10 giây, hoặc bấm vào con số để gõ đúng số giây.

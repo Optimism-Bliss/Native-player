@@ -8,8 +8,9 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'pip.dart';
-import 'playback_controller.dart';
+import 'player_host.dart';
 import 'hdr/renderer.dart';
+import 'mpv_library.dart';
 import 'player_settings.dart';
 import 'subtitle_style.dart';
 import 'tv_playback_prefs.dart';
@@ -218,7 +219,10 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             if (Pip.available)
               _switch(
                 'Hình trong hình (PiP)',
-                'Đang xem mà bấm Home thì phim thu thành cửa sổ nhỏ',
+                Platform.isIOS
+                    ? 'Đang xem mà về Màn hình chính thì phim thu thành cửa sổ nhỏ. Không thấy cửa sổ thì bật mục tự động '
+                          'bắt đầu trong Cài đặt iOS → Cài đặt chung → Hình trong hình'
+                    : 'Đang xem mà bấm Home thì phim thu thành cửa sổ nhỏ',
                 PlayerSettings.autoPip,
                 (v) => _set(() => PlayerSettings.autoPip = v),
                 icon: IconsaxPlusLinear.screenmirroring,
@@ -281,11 +285,14 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               icon: IconsaxPlusLinear.element_3,
             ),
           ],
-          if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) ...[
+          if (Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.hasNext) ...[
             _header('Hình ảnh (mpv)'),
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
-              Platform.isAndroid
+              Platform.isIOS
+                  ? 'GPU Next (thử nghiệm): libmpv mới vẽ bằng Metal — phim HDR lên màn hình đúng HDR, xem được Dolby Vision '
+                        'profile 5. Tự động / GPU cũ: như các bản trước. Áp dụng khi mở lại app.'
+                  : Platform.isAndroid
                   ? 'Tự động: phim thường dùng GPU cũ (nhẹ); phim HDR / Dolby Vision tự chuyển sang GPU Next (libplacebo, '
                         'ánh xạ tông và chuyển đổi Dolby Vision đúng chuẩn). Áp dụng khi mở lại app. Không áp dụng cho Media3.'
                   : 'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '

@@ -117,6 +117,7 @@ class NativeVideoController extends PlatformVideoController {
   Future<void> setPadAspect(double? aspect) async {
     if (aspect == padAspect) return;
     padAspect = aspect;
+    if (!await padTurn()) return;
     await lock.synchronized(() async {
       final vw = videoParamsWidth, vh = videoParamsHeight;
       if (vw == null || vh == null || (width != null && height != null)) return;
@@ -126,6 +127,12 @@ class NativeVideoController extends PlatformVideoController {
         'VideoOutputManager.SetSize',
         {'handle': handle.toString(), 'width': w.toString(), 'height': h.toString()},
       );
+      // The new size is only used when mpv draws next. Paused, nothing would: nudge a picture option and back, which
+      // redraws the still frame without a seek.
+      if (!player.state.playing) {
+        await setProperty('video-pan-y', '0.00001');
+        await setProperty('video-pan-y', '0');
+      }
     });
   }
 

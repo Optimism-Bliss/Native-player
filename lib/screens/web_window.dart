@@ -9,6 +9,7 @@ import 'package:webview_all/webview_all.dart' show WebViewJavaScriptCall, WebVie
 
 import '../bridge.dart';
 import '../player/player_settings.dart';
+import '../settings.dart' show appEntry;
 import '../util/log.dart';
 import '../util/tv_mode.dart';
 
@@ -88,7 +89,7 @@ class WebWindow {
   Future<void> open() async {
     final w = _w;
     if (w != null) {
-      await w.launch(server.toString());
+      await w.launch(appEntry(server).toString());
       return;
     }
     if (!await WebviewWindow.isWebviewAvailable()) {
@@ -122,7 +123,7 @@ class WebWindow {
       }),
     );
     appLog('web window: load $origin');
-    await created.launch(server.toString());
+    await created.launch(appEntry(server).toString());
   }
 
   bool _allow(String url) {
@@ -176,7 +177,7 @@ class WebWindow {
 
   Future<void> reload() async => _w?.reload();
   Future<void> back() async => _w?.back();
-  Future<void> home() async => _w?.launch(server.toString());
+  Future<void> home() async => _w?.launch(appEntry(server).toString());
 
   /// A page of the server, e.g. `logout`.
   Future<void> go(String path) async => _w?.launch(server.resolve(path).toString());
