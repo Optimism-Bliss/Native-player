@@ -3,7 +3,7 @@
 - **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.
 - **Lấp đầy:** phụ đề dài không còn bị cắt ở hai mép màn hình.
 - **Đang dừng phim mà xoay dọc / ngang (Android):** hình hiện lại ngay, không còn màn hình đen.
-- **iPhone / iPad – hình trong hình (PiP):** đang xem mà về Màn hình chính hoặc mở app khác thì phim thu thành cửa sổ nhỏ, xem tiếp được, có nút dừng và tua; mở lại app là về trình phát. Cần iOS 15 trở lên. Tắt được ở Cài đặt trình phát → Hình trong hình.
+- **iPhone / iPad – hình trong hình (PiP):** đang xem mà về Màn hình chính hoặc mở app khác thì phim thu thành cửa sổ nhỏ, xem tiếp được, có nút dừng và tua; mở lại app là về trình phát. Cần iOS 15 trở lên. Tính năng mới, chưa thử trên iPhone thật: nếu cửa sổ nhỏ bị đen thì tắt ở Cài đặt trình phát → Hình trong hình.
 - **iPhone / iPad – phim đã tải:** cập nhật app xong phim đã tải vẫn còn trong danh sách; đang tải mà rời app thì quay lại sẽ tải tiếp, không báo lỗi.
 - **iPhone / iPad – vuốt mép màn hình** để chỉnh độ sáng (bên trái) và âm lượng (bên phải) như trên Android.
 - **Mở lại phim đang xem dở khi mạng chậm:** phim không còn phát lại từ đầu.
