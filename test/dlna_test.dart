@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:torbox_strm_player/cast/dlna/avtransport.dart';
 import 'package:torbox_strm_player/cast/dlna/device.dart';
 import 'package:torbox_strm_player/cast/dlna/ssdp.dart';
-import 'package:torbox_strm_player/cast/dlna/subtitle_srt.dart';
+import 'package:torbox_strm_player/player/subtitle_cues.dart';
 import 'package:xml/xml.dart';
 
 // trimmed from a Samsung Tizen TV description (embedded-device layout, relative URLs, no URLBase)

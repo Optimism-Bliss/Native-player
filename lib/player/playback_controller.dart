@@ -17,12 +17,13 @@ import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
 import 'page_link.dart';
 import 'audio_tuning.dart';
-import 'watch_guard.dart';
 import 'play_error.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
 import 'resume_point.dart';
 import 'series_tracks.dart';
+import 'sound_focus.dart';
+import 'watch_guard.dart';
 import 'watch_sync.dart';
 import 'tv_playback_prefs.dart';
 import '../util/log.dart';
@@ -81,6 +82,7 @@ class PlaybackController {
   /// HDR10 / Dolby Vision decision for the file now playing (lib/player/hdr); null until the file is open.
   final ValueNotifier<HdrPlan?> hdrPlan = ValueNotifier(null);
   late final HdrSession _hdr;
+  SoundFocus? _sound;
 
   final List<StreamSubscription<Object?>> _subs = [];
 
@@ -284,6 +286,7 @@ class PlaybackController {
     });
     unawaited(WatchSync.flush());
 
+    if (SoundFocus.needed && !isMedia3) _sound = SoundFocus(player);
     _initialized = true;
     unawaited(_open(start: request.start));
   }
@@ -1020,6 +1023,7 @@ class PlaybackController {
     if (src == null) {
       return _say('Chọn một phụ đề của máy chủ hoặc trên máy để khớp (phụ đề trong file thường đã khớp)');
     }
+    if (!player.canMoveSubtitle) return _say(cannotMove);
     await timing.start(src, audio: audio);
   }
 
@@ -1046,14 +1050,10 @@ class PlaybackController {
   }
 
   /// t' = scale·t + offset → mpv: sub-speed = scale, sub-delay = offset.
-  Future<void> _correctTiming(double scale, Duration offset) async {
-    final n = player.platform;
-    if (n is! NativePlayer) return;
-    await n.setProperties({
-      'sub-speed': scale.toStringAsFixed(6),
-      'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
-    });
-  }
+  Future<void> _correctTiming(double scale, Duration offset) => player.setProps({
+    'sub-speed': scale.toStringAsFixed(6),
+    'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
+  });
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
   /// the same with its subtitle position calculator). Styled ASS keeps its own
@@ -1113,14 +1113,13 @@ class PlaybackController {
 
   Future<void> _applySubtitlePosition() async {
     if (_disposed) return;
-    final native = player.platform;
-    if (native is! NativePlayer) return;
     // sub-pos: 100 = bottom edge of mpv's frame. By default the line sits at the bottom of the picture
     // (above the controls while they are shown); moving it down goes into the black bar below the
     // picture ("Vừa màn hình") down to the bottom of the screen.
-    final base = _pictureBottom;
+    // Media3's subtitles are placed on the whole screen, whatever the shape of the picture.
+    final base = isMedia3 ? 100.0 : _pictureBottom;
     final pos = ((_subtitlesRaised ? base - 22 : base) - subOffset.value).clamp(0, 100).round();
-    await native.setProperties({
+    await player.setProps({
       'sub-pos': '$pos',
       // Second (bilingual) line sits just above the main one; an older libmpv has no such option and puts it at the top.
       'secondary-sub-pos': '${(pos - 9 * SubtitleStyle.current.scale).clamp(0, 100).round()}',
@@ -1209,9 +1208,11 @@ class PlaybackController {
     return false;
   }
 
+  static const cannotMove = 'Media3 chỉ dời được phụ đề SRT / VTT của máy chủ hoặc trên máy; phụ đề khác cần mpv (Cài đặt trình phát)';
+
   /// Subtitle timing, ±100 ms per press.
   Future<void> subtitleDelay(double seconds) async {
-    if (isMedia3) return _say('Trình phát Media3 chưa chỉnh được lệch phụ đề (đổi sang mpv trong Cài đặt)');
+    if (!player.canMoveSubtitle) return _say(cannotMove);
     await _mpv(['add', 'sub-delay', seconds.toStringAsFixed(2)]);
     final d = double.tryParse(await prop('sub-delay')) ?? 0;
     _say('Lệch phụ đề: ${d >= 0 ? '+' : ''}${(d * 1000).round()} ms');
@@ -1330,6 +1331,7 @@ class PlaybackController {
       for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer]) {
         t?.cancel();
       }
+      _sound?.close();
       translator.dispose();
       timing.dispose();
       for (final s in _subs) {

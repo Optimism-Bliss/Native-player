@@ -11,7 +11,7 @@ import 'dart:math';
 
 import '../../util/log.dart';
 import 'avtransport.dart';
-import 'subtitle_srt.dart';
+import '../../player/subtitle_cues.dart';
 
 class DlnaRelay {
   DlnaRelay._(this._server, this.host);

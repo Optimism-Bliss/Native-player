@@ -17,17 +17,24 @@ class SystemDownloads(private val ctx: Context) {
 
     private fun dir(): File = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "TorBoxSTRM").apply { mkdirs() }
 
+    /// A file name holds 255 bytes, which is 85 Chinese or Japanese characters; " (2).mkv" has to fit in too.
+    private fun cut(name: String): String {
+        var out = name
+        while (out.toByteArray().size > 200) out = out.dropLast(if (out.last().isLowSurrogate()) 2 else 1)
+        return out.trimEnd()
+    }
+
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
                 "enqueue" -> {
                     val url = call.argument<String>("url") ?: return result.error("arg", "thiếu url", null)
                     val raw = call.argument<String>("fileName") ?: "video.mkv"
-                    val name = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "video.mkv" }.take(150)
+                    val name = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "video.mkv" }
                     val title = call.argument<String>("title") ?: name
-                    val base = name.substringBeforeLast('.', name)
+                    val base = cut(name.substringBeforeLast('.', name))
                     val ext = name.substringAfterLast('.', "mkv")
-                    var f = File(dir(), name)
+                    var f = File(dir(), "$base.$ext")
                     var i = 2
                     while (f.exists()) {
                         f = File(dir(), "$base ($i).$ext")
