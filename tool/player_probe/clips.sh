@@ -12,4 +12,5 @@ gen() {
     -sc_threshold 0 -bf 3 -c:a aac -b:a 48k -c:s srt -metadata:s:s:0 language=vie -shortest "$1/media/$5"
 }
 gen "$1" 1280 720 240 wide.mkv & gen "$1" 1920 800 60 scope.mkv & wait
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=3840x2160:r=60:d=70" -f lavfi -i "sine=440:d=70:r=48000" -vf "drawbox=0:0:iw:ih:red:36,format=yuv420p" -c:v libx264 -preset ultrafast -b:v 25M -g 120 -c:a aac "$1/media/uhd60.mp4"
 ls -l "$1/media"

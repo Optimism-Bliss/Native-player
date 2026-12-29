@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -16,7 +17,6 @@ import 'package:window_manager/window_manager.dart';
 import 'package:torbox_strm_player/bridge.dart';
 import 'package:torbox_strm_player/player/hdr/renderer.dart';
 import 'package:torbox_strm_player/player/pip.dart';
-import 'package:torbox_strm_player/player/playback_controller.dart';
 import 'package:torbox_strm_player/player/player_host.dart';
 import 'package:torbox_strm_player/player/player_screen.dart';
 import 'package:torbox_strm_player/player/player_settings.dart';
@@ -66,6 +66,34 @@ bool press(String tooltip) {
   b?.onPressed?.call();
   return b != null;
 }
+
+/// Two real fingers on the picture, [factor] further apart at the end, both moved by [move].
+Future<void> pinch(double factor, {Offset move = Offset.zero}) async {
+  final view = WidgetsBinding.instance.platformDispatcher.views.first;
+  final mid = (view.physicalSize / view.devicePixelRatio).center(Offset.zero);
+  final start = factor >= 1 ? 60.0 : 180.0;
+  Offset at(int side, double t) => mid + Offset(side * start * (1 + (factor - 1) * t), 0) + move * t;
+  final last = [at(-1, 0), at(1, 0)];
+  void send(PointerEvent e) => GestureBinding.instance.handlePointerEvent(e);
+  _pointer += 2;
+  for (var i = 0; i < 2; i++) {
+    send(PointerDownEvent(pointer: _pointer + i, position: last[i], viewId: view.viewId));
+  }
+  for (var step = 1; step <= 30; step++) {
+    await wait(16);
+    for (var i = 0; i < 2; i++) {
+      final p = at(i * 2 - 1, step / 30);
+      send(PointerMoveEvent(pointer: _pointer + i, position: p, delta: p - last[i], viewId: view.viewId));
+      last[i] = p;
+    }
+  }
+  for (var i = 0; i < 2; i++) {
+    send(PointerUpEvent(pointer: _pointer + i, position: last[i], viewId: view.viewId));
+  }
+  await wait(1200);
+}
+
+int _pointer = 900;
 
 late NativePlayer mpv;
 late Player player;
@@ -177,6 +205,26 @@ Future<void> run() async {
       await measure('fit $m', () => fit(m));
       if (i == 0) await shot('play_${const {'Lấp đầy': 'cover', 'Kéo giãn': 'fill', 'Tự do': 'free', 'Vừa màn hình': 'fit'}[m]}');
     }
+  }
+  if (Platform.isAndroid) {
+    Future<void> z(String n) async => log('$n zoom=${await prop('video-zoom')} pan=${await prop('video-pan-x')},${await prop('video-pan-y')} panscan=${await prop('panscan')} ${await prop('osd-dimensions')}');
+    await pinch(1.8);
+    await z('pinch 1.8');
+    await shot('pinch_180');
+    await pinch(1, move: const Offset(-120, 0));
+    await pinch(1.1, move: const Offset(-150, 60));
+    await z('pinch moved');
+    await shot('pinch_moved');
+    await pinch(0.3);
+    await z('pinch back');
+    await shot('pinch_back');
+    await fit('Lấp đầy');
+    await wait(400);
+    await pinch(1.5);
+    await z('from cover');
+    await shot('pinch_from_cover');
+    await pinch(0.3);
+    await z('back again');
   }
   // fast switching: 12 changes in a row
   await measure('fast x12', () async {
@@ -298,6 +346,21 @@ Future<void> run() async {
       await log('open $i: pos=${player.state.position} vo=${await prop('current-vo')} rss=${ProcessInfo.currentRss >> 20} MB');
     }
     await shot('reopened');
+  }
+
+  if (Platform.isAndroid) {
+    nav.currentState!.pop();
+    await wait(900);
+    await openPlayer(['uhd60.mp4'], start: const Duration(seconds: 5));
+    await log('4K60: vo=${await prop('current-vo')} hwdec=${await prop('hwdec-current')} osd=${await prop('osd-width')}x${await prop('osd-height')} dscale=${await prop('dscale')} cscale=${await prop('cscale')}');
+    await measure('4K60', () async {}, ms: 8000);
+    await log('4K60 fps=${await prop('estimated-vf-fps')} drops=${await prop('frame-drop-count')}/${await prop('decoder-frame-drop-count')}');
+    await shot('uhd60');
+    nav.currentState!.pop();
+    await wait(900);
+    await openPlayer(['wide.mkv', 'scope.mkv'], start: const Duration(seconds: 15));
+    await log('after 4K: hwdec=${await prop('hwdec-current')} dscale=${await prop('dscale')} cscale="${await prop('cscale')}"');
+    await shot('after_uhd');
   }
 
   // next episode with another shape
