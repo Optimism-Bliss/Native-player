@@ -251,7 +251,8 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             if (Platform.isAndroid && !tv)
               _switch(
                 'Tương thích giải mã',
-                'Chép từng khung hình, nặng máy với phim 4K. Chỉ bật khi phim không lên hình hoặc sai màu. Áp dụng từ phim tiếp theo.',
+                'Nên để bật. Tắt (thử nghiệm): hình đi thẳng từ chip giải mã sang GPU, phim 4K có thể mượt hơn, nhưng có phim '
+                    'sai màu hoặc không lên hình. Áp dụng từ phim tiếp theo.',
                 TvPlaybackPrefs.compat,
                 (v) async {
                   await TvPlaybackPrefs.setCompat(v);

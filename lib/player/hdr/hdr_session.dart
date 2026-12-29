@@ -55,7 +55,8 @@ class HdrSession {
   /// Reads the container before the player opens it. Null when another file took over meanwhile.
   Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
     _alive = alive;
-    _iosTenBit = _iosSoftware = _large = _guessedColours = false;
+    _iosTenBit = _iosSoftware = _large = _copy = false;
+    _key = key;
     _decoderLost = 0;
     PlayerHost.onDecoderLost = _onDecoderLost;
     await MpvLibrary.opening();
@@ -70,6 +71,11 @@ class HdrSession {
     if (!alive()) return null;
     dovi = found.dovi;
     _caps = found.caps;
+    if (Platform.isAndroid && !isTvDevice && TvPlaybackPrefs.zeroCopy) {
+      final video = HdrService.video(key);
+      _copy = !(video?.plainSdr ?? false) || dovi != null || _wrongColours.contains(key);
+      appLog('hdr: ${video ?? 'không đọc được mô tả hình'} → ${_copy ? 'chép khung hình' : 'hình đi thẳng ra GPU'}');
+    }
     return current.value = found.plan;
   }
 
@@ -138,11 +144,15 @@ class HdrSession {
   bool _large = false;
   Set<String> _renderKeys = const {};
 
-  /// Android takes every film of 4K size without colour tags for BT.2020, and zero-copy frames are turned into RGB that
-  /// way before mpv sees them. An SDR film said to be BT.2020 is therefore copied: mpv then goes by the film itself.
-  /// Not on TV boxes, which are too slow to copy 4K.
-  bool _guessedColours = false;
-  static bool guessedColours(Transfer transfer, String? primaries) => transfer == Transfer.sdr && primaries == 'bt.2020';
+  /// Phones and tablets: this film is copied through memory, because its header does not prove that the decoder may
+  /// draw it straight ([VideoConfig.plainSdr]). Decided before the film is opened and never changed while it plays:
+  /// some devices hang when a decoder that drew straight is replaced by one that copies.
+  bool _copy = false;
+
+  /// Films whose colours turned out to be guessed by Android although the header looked fine: copied the next time.
+  static final Set<String> _wrongColours = {};
+  String _key = '';
+
   static bool isLarge(int width, int height) => width * height >= 3200 * 1300;
 
   Future<void> _setLightRender(Map<String, String> want) async {
@@ -242,7 +252,7 @@ class HdrSession {
     PlayerHost.onGpuNextFailed = null;
     if (PlayerHost.onDecoderLost == _onDecoderLost) PlayerHost.onDecoderLost = null;
     await _setLightRender(const {});
-    _large = _guessedColours = false;
+    _large = _copy = false;
     final n = _host.player.platform;
     if (_hwdecOverride != null && n is NativePlayer) await _setDecoder(n, null);
   }
@@ -266,7 +276,7 @@ class HdrSession {
     } else {
       want = plan.forceSoftwareDecode
           ? 'no'
-          : ((plan.forceCopyDecode || _guessedColours) && TvPlaybackPrefs.zeroCopy)
+          : ((plan.forceCopyDecode || _copy) && TvPlaybackPrefs.zeroCopy)
           ? 'mediacodec-copy'
           : null;
     }
@@ -286,8 +296,8 @@ class HdrSession {
           ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
           : want == 'no'
           ? 'gpu-next cần RPU từ ffmpeg'
-          : _guessedColours
-          ? 'phim không ghi hệ màu, Android đoán BT.2020'
+          : _copy
+          ? 'xem dòng mô tả hình ở trên'
           : 'zero-copy không ánh xạ tông được';
       appLog('hdr: hwdec=$want cho ${plan.source} ($why)');
     }
@@ -381,7 +391,9 @@ class HdrSession {
     if (Platform.isAndroid && !isTvDevice) {
       final s = _host.player.state;
       _large = isLarge(s.width ?? 0, s.height ?? 0);
-      _guessedColours = TvPlaybackPrefs.zeroCopy && !_host.isMedia3 && guessedColours(transfer, primaries);
+      if (TvPlaybackPrefs.zeroCopy && !_copy && primaries == 'bt.2020' && _wrongColours.add(_key)) {
+        appLog('hdr: Android coi phim là BT.2020 dù đầu file không nói vậy: lần mở sau sẽ chép khung hình');
+      }
     }
     final plan = _planWith(VideoSignal(transfer: transfer, primaries: primaries));
     if (!alive()) return;
