@@ -13,7 +13,7 @@
 - **Android:** hệ thống thu hồi bộ giải mã giữa chừng thì app xin lại, không còn giải mã bằng CPU tới hết phim.
 - **iPhone / iPad:** tắt "Hình trong hình" thì rời app phim không còn tự thu nhỏ.
 
-Phần iPhone / iPad chưa thử trên máy thật.
+Độ mượt phim 4K trên Android và toàn bộ phần iPhone / iPad chưa thử trên máy thật. Phim 4K HDR vẫn phải chép khung hình để giữ đúng màu nên đỡ ít hơn.
 
 **Có gì mới trong 2.6.1**
 - **Vuốt ngang để tua** (điện thoại, máy tính bảng): hiện mốc giờ trong lúc vuốt, thả tay mới nhảy.
