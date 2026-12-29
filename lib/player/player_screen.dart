@@ -33,8 +33,9 @@ import 'widgets/progress_bar.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/track_sheets.dart';
 
-/// How a player opens over the current screen.
-Route<void> playerRoute(Widget Function() player) => PageRouteBuilder<void>(
+/// How a player opens over the current screen. It comes back with a session when the film went on to a DLNA TV: the
+/// remote for it ([DlnaRemoteScreen]) takes the player's place, over whatever the player was opened from.
+Route<DlnaSession> playerRoute(Widget Function() player) => PageRouteBuilder<DlnaSession>(
   opaque: true,
   transitionDuration: const Duration(milliseconds: 220),
   pageBuilder: (_, _, _) => player(),
@@ -68,6 +69,13 @@ class PlayerScreen extends StatefulWidget {
   final ProgressCallback onProgress;
   final ValueChanged<String> onClosed;
 
+  /// Closes the player on screen, whoever opened it: there is only one film at a time.
+  static Future<void> closeOpen() async {
+    for (final p in _PlayerScreenState._open.reversed.toList()) {
+      await p._close();
+    }
+  }
+
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -81,6 +89,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late final Future<void> _ready = c.init();
   final FocusNode _focus = FocusNode();
   final FocusNode _playFocus = FocusNode(debugLabel: 'play');
+
+  static final List<_PlayerScreenState> _open = [];
 
   bool _overlay = true;
   Timer? _hideTimer;
@@ -135,6 +145,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    _open.add(this);
     FullscreenHelper.enterPlayer();
     _restartHideTimer();
     widget.remote
@@ -149,6 +160,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
         _armPip(playing);
+      });
+      // the window takes the film's shape, known only once the file is open
+      _shapeSub = c.player.stream.height.listen((h) {
+        if (h != null) _armPip(c.player.state.playing);
       });
       if (c.player.state.playing) _armPip(true); // started before anyone listened
       Pip.onDismissed = () {
@@ -181,6 +196,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<int?>? _shapeSub;
   StreamSubscription<double>? _volumeSub, _rateSub;
   Timer? _saveLevels;
 
@@ -219,17 +235,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
-  @override
-  void dispose() {
-    if (widget.remote?.controller == c) {
-      widget.remote!
+  bool _left = false;
+
+  /// Hands back everything the next player may want. Done when leaving, not when this screen is gone: its closing
+  /// animation takes a moment, and what this player still did then would hit the next one.
+  void _leave() {
+    if (_left) return;
+    _left = true;
+    final remote = widget.remote;
+    if (remote?.controller == c) {
+      remote!
         ..controller = null
         ..close = null;
     }
-    _playFocus.dispose();
-    _playingSub?.cancel();
-    _volumeSub?.cancel();
-    _rateSub?.cancel();
+    _hideTimer?.cancel();
+    _seekFlashTimer?.cancel();
+    _levelTimer?.cancel();
+    for (final s in [_playingSub, _shapeSub, _volumeSub, _rateSub]) {
+      s?.cancel();
+    }
     if (_saveLevels?.isActive ?? false) {
       _saveLevels!.cancel();
       unawaited(PlayerSettings.saveLast());
@@ -237,20 +261,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Pip.active.removeListener(_onPip);
     _lifecycle?.dispose();
     unawaited(Pip.release());
-    _hideTimer?.cancel();
-    _seekFlashTimer?.cancel();
-    _focus.dispose();
-    _levelTimer?.cancel();
-    _level.dispose();
     // Brightness was only changed for this screen: hand it back to the system.
     if (_brightnessChanged) DeviceControls.setBrightness(null).catchError((_) {});
-    if (!_closing) FullscreenHelper.exitPlayer();
     // Final progress is reported inside c.dispose(); then tell the page.
-    _ready.then((_) async {
-      final key = c.current.key;
-      await c.dispose();
-      widget.onClosed(key);
-    }, onError: (Object e) => debugPrint('player init failed: $e'));
+    final key = c.current.key, onClosed = widget.onClosed;
+    unawaited(c.dispose().whenComplete(() => onClosed(key)));
+  }
+
+  @override
+  void dispose() {
+    _open.remove(this);
+    _leave();
+    if (!_closing) FullscreenHelper.exitPlayer();
+    _playFocus.dispose();
+    _focus.dispose();
+    _level.dispose();
     super.dispose();
   }
 
@@ -274,9 +299,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (c.initialized) c.raiseSubtitles(show);
   }
 
-  /// Leave the player right away; libmpv is torn down in [dispose] after the
-  /// route is gone, so no widget is still listening to the controller.
-  Future<void> _close() async {
+  /// Leaves the player, with whatever is open over it (a sheet, a dialog). [cast]: the film goes on on that TV.
+  Future<void> _close([DlnaSession? cast]) async {
     if (_closing) return;
     _closing = true;
     appLog('player: close (fullscreen ${FullscreenHelper.isFullscreen.value})');
@@ -287,7 +311,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (_) {}
       // Windows web window mode: the app window goes away anyway, so hide it
       // first; leaving fullscreen then happens on a hidden window.
-      if (FullscreenHelper.escapeClosesPlayer) {
+      if (FullscreenHelper.escapeClosesPlayer && cast == null) {
         try {
           await windowManager.hide();
         } catch (e) {
@@ -296,7 +320,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     await FullscreenHelper.exitPlayer();
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    _leave();
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop(cast);
   }
 
   /// Takes the video texture out of the tree and waits until a frame without
@@ -513,7 +543,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _pickAlternative() async {
     _restartHideTimer();
     unawaited(c.requestAlternatives());
-    final picked = await showModalBottomSheet<AltOption>(
+    final picked = await showModalBottomSheet<(String, AltOption)>(
       context: context,
       isScrollControlled: true,
       builder: (context) => SafeArea(
@@ -529,12 +559,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                       child: Text(t, style: text.titleSmall),
                     );
-                Widget tile(AltOption o) => ListTile(
+                Widget tile(String key, AltOption o) => ListTile(
                       dense: true,
                       leading: Icon(o.library ? IconsaxPlusLinear.folder_2 : (o.cached ? IconsaxPlusLinear.flash_1 : IconsaxPlusLinear.cloud), size: 20),
                       title: Text(o.label, maxLines: 2, overflow: TextOverflow.ellipsis),
                       subtitle: o.library ? null : Text(o.cached ? 'Đã cache — mở ngay' : 'Chưa cache — có thể phải chờ'),
-                      onTap: () => Navigator.pop(context, o),
+                      onTap: () => Navigator.pop(context, (key, o)),
                     );
                 return ListView(
                   shrinkWrap: true,
@@ -547,9 +577,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
                     else ...[
                       if (alts.library.isNotEmpty) head('Bản trong thư viện'),
-                      ...alts.library.map(tile),
+                      for (final o in alts.library) tile(alts.key, o),
                       if (alts.streams.isNotEmpty) head('Nguồn khác (addon)'),
-                      ...alts.streams.map(tile),
+                      for (final o in alts.streams) tile(alts.key, o),
                       if (alts.library.isEmpty && alts.streams.isEmpty)
                         Padding(
                           padding: const EdgeInsets.all(16),
@@ -569,7 +599,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     );
-    if (picked != null && mounted) await c.pickAlternative(picked);
+    if (picked != null && mounted) await c.pickAlternative(picked.$2, key: picked.$1);
   }
 
   Future<void> _pickFit() async {
@@ -711,7 +741,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (isTvDevice && !_overlay) {
         _showOverlay();
       } else if (FullscreenHelper.isFullscreen.value && isDesktop && !FullscreenHelper.escapeClosesPlayer) {
-        FullscreenHelper.set(false);
+        _toggleFullscreen();
       } else {
         _close();
       }
@@ -971,52 +1001,54 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _centerStatus() {
+    final p = c.player;
     return IgnorePointer(
       ignoring: _touch,
       child: StreamBuilder<bool>(
-        stream: c.player.stream.buffering,
-        initialData: c.player.state.buffering,
+        stream: p.stream.buffering,
+        initialData: p.state.buffering,
         builder: (context, buffering) => StreamBuilder<bool>(
-          stream: c.player.stream.playing,
-          initialData: c.player.state.playing,
-          builder: (context, playing) {
-            final isBuffering = buffering.data ?? false;
-            final isPlaying = playing.data ?? false;
-            return Center(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (isBuffering)
-                    ValueListenableBuilder<bool>(
-                      valueListenable: c.recovering,
-                      builder: (context, recovering, _) => Column(
+          stream: p.stream.playing,
+          initialData: p.state.playing,
+          builder: (context, playing) => ListenableBuilder(
+            listenable: Listenable.merge([c.opening, c.recovering]),
+            builder: (context, _) {
+              final isPlaying = playing.data ?? false;
+              // on pause nothing is being waited for, unless the film is not there yet
+              final waiting = c.opening.value || (isPlaying && (buffering.data ?? false));
+              return Center(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (waiting)
+                      Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const SizedBox(width: 64, height: 64, child: CircularProgressIndicator(strokeWidth: 5)),
-                          if (recovering) ...[
+                          if (c.recovering.value) ...[
                             const SizedBox(height: 16),
                             Text('Đang lấy lại link phát…', style: Theme.of(context).textTheme.titleMedium),
                           ],
                         ],
                       ),
-                    ),
-                  if (!_touch)
-                    AnimatedScale(
-                      scale: isPlaying || isBuffering ? 0 : 1,
-                      curve: Curves.easeInOutCubicEmphasized,
-                      duration: const Duration(milliseconds: 250),
-                      child: IconButton.outlined(
-                        onPressed: c.player.play,
-                        isSelected: true,
-                        iconSize: 65,
-                        tooltip: 'Tiếp tục phát',
-                        icon: const Icon(IconsaxPlusBold.play),
+                    if (!_touch)
+                      AnimatedScale(
+                        scale: isPlaying || waiting ? 0 : 1,
+                        curve: Curves.easeInOutCubicEmphasized,
+                        duration: const Duration(milliseconds: 250),
+                        child: IconButton.outlined(
+                          onPressed: p.play,
+                          isSelected: true,
+                          iconSize: 65,
+                          tooltip: 'Tiếp tục phát',
+                          icon: const Icon(IconsaxPlusBold.play),
+                        ),
                       ),
-                    ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1105,14 +1137,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Hands the film (same position) to a DLNA TV, closes the player and opens the TV remote.
   Future<void> _castDlna() async {
     _hideTimer?.cancel();
-    final nav = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     // still playing on a TV: back to its remote
     final running = DlnaSession.active;
     if (running != null && !running.closed) {
       if (running.media.key == c.current.key) {
         await c.player.pause();
-        await nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: running)));
+        if (mounted) await DlnaRemoteScreen.open(context, running);
         return;
       }
       // another film: the TV takes this one instead
@@ -1123,33 +1154,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     final tv = await pickDlnaRenderer(context);
     if (tv == null || !mounted) {
-      if (wasPlaying) await c.player.play();
+      if (wasPlaying && mounted) await c.player.play();
       _restartHideTimer();
       return;
     }
-    await _castTo(tv, wasPlaying, nav, messenger);
+    await _castTo(tv, wasPlaying, messenger);
   }
 
   /// Opens the current version on [tv]. When the TV cannot play it (4K, HEVC 10-bit, HDR / Dolby Vision on an older
   /// or Full HD set), offers the other versions of the same film / episode, most TV-friendly first; the one picked
   /// is switched to here and sent to the same TV.
-  Future<void> _castTo(DlnaRenderer tv, bool wasPlaying, NavigatorState nav, ScaffoldMessengerState? messenger, {bool offerAlt = true}) async {
+  Future<void> _castTo(DlnaRenderer tv, bool wasPlaying, ScaffoldMessengerState? messenger, {bool offerAlt = true}) async {
     final session = DlnaSession(tv, c.dlnaMedia());
-    unawaited(showDialog<void>(
+    final nav = Navigator.of(context, rootNavigator: true);
+    final waiting = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        content: Row(children: [
-          const CircularProgressIndicator(),
-          const SizedBox(width: 20),
-          Expanded(child: Text('Đang mở trên ${tv.name}…')),
-        ]),
+      builder: (_) => PopScope(
+        canPop: false, // the TV is being asked: there is nothing to go back to yet
+        child: AlertDialog(
+          content: Row(children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 20),
+            Expanded(child: Text('Đang mở trên ${tv.name}…')),
+          ]),
+        ),
       ),
-    ));
+    );
+    unawaited(nav.push(waiting));
+    void done() {
+      if (waiting.isActive) nav.removeRoute(waiting);
+    }
+
     try {
       await session.start();
     } on Object catch (e) {
-      nav.pop();
+      done();
       await session.close(stopTv: false);
       if (!mounted) return;
       final alt = offerAlt && c.page != null ? await _pickTvVersion(tv) : null;
@@ -1159,7 +1199,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
       final before = c.dlnaMedia().url;
-      await c.pickAlternative(alt);
+      await c.pickAlternative(alt.$2, key: alt.$1);
       final until = DateTime.now().add(const Duration(seconds: 45));
       while (mounted && c.dlnaMedia().url == before && DateTime.now().isBefore(until)) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -1170,17 +1210,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
       await c.player.pause();
-      return _castTo(tv, wasPlaying, nav, messenger, offerAlt: false);
+      if (mounted) await _castTo(tv, wasPlaying, messenger, offerAlt: false);
+      return;
     }
-    nav.pop();
-    await _close();
-    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: session))));
+    done();
+    if (!mounted || _closing) {
+      // left while the TV was being asked: the film was closed, there too
+      await session.close();
+      return;
+    }
+    await _close(session);
   }
 
   /// Other versions of this film / episode for a TV that refused the current one, most TV-friendly first.
-  Future<AltOption?> _pickTvVersion(DlnaRenderer tv) async {
+  Future<(String, AltOption)?> _pickTvVersion(DlnaRenderer tv) async {
     unawaited(c.requestAlternatives());
-    return showModalBottomSheet<AltOption>(
+    return showModalBottomSheet<(String, AltOption)>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -1201,12 +1246,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       'Chọn bản khác (trên cùng là bản dễ phát nhất: 1080p / 720p, H.264):',
                     ),
                   ),
-                  if (loading)
+                  if (loading || alts == null)
                     const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
                   else if (list.isEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                      child: Text(alts?.message.isNotEmpty == true ? alts!.message : 'Không có bản khác của phim / tập này.'),
+                      child: Text(alts.message.isNotEmpty ? alts.message : 'Không có bản khác của phim / tập này.'),
                     )
                   else
                     for (final (i, o) in list.indexed)
@@ -1217,7 +1262,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           if (i == 0 && tvScore(o.label) > 0) 'Hợp TV nhất',
                           o.library ? 'Trong kho' : 'Nguồn ngoài',
                         ].join(' · ')),
-                        onTap: () => Navigator.pop(context, o),
+                        onTap: () => Navigator.pop(context, (alts.key, o)),
                       ),
                 ],
               );

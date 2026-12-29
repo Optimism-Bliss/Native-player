@@ -16,6 +16,7 @@ import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
 import 'page_link.dart';
+import 'play_error.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
 import 'resume_point.dart';
@@ -31,7 +32,7 @@ import '../util/format.dart';
 /// the TorBox library model or Jellyfin. The UI listens to [player] streams
 /// and to the notifiers below.
 class PlaybackController {
-  PlaybackController({required this.request, required this.onProgress, this.page});
+  PlaybackController({required this.request, required this.onProgress, this.page}) : index = ValueNotifier(request.index);
 
   final PlayRequest request;
   final ProgressCallback onProgress;
@@ -56,18 +57,23 @@ class PlaybackController {
   final ValueNotifier<String?> notice = ValueNotifier(null);
 
   late final PlayerHost _host;
+  bool _hosted = false;
   Player get player => _host.player;
   VideoController? get video => _host.video;
   bool get isMedia3 => _host.isMedia3;
   ValueListenable<ActiveTracks> get active => _host.active;
 
   /// Index of the item currently playing in [request.queue].
-  final ValueNotifier<int> index = ValueNotifier(0);
+  final ValueNotifier<int> index;
 
   /// User-facing error. Playback is stopped while this is non-null.
   final ValueNotifier<String?> error = ValueNotifier(null);
 
-  /// True while the stable link is being reopened (expired CDN link, network change).
+  /// True from asking for a file until its first picture: the player itself has nothing to show for it while the
+  /// file's header is read (HDR) and the link is opened.
+  final ValueNotifier<bool> opening = ValueNotifier(false);
+
+  /// True while the stable link is being reopened (expired CDN link, network change), until the picture is back.
   final ValueNotifier<bool> recovering = ValueNotifier(false);
 
   /// HDR10 / Dolby Vision decision for the file now playing (lib/player/hdr); null until the file is open.
@@ -89,12 +95,42 @@ class PlaybackController {
   Timer? _stallTimer;
   final _point = ResumePoint();
   Duration _lastDuration = Duration.zero;
-  int _retries = 0;
   int _openGeneration = 0;
   bool _disposed = false;
+
+  /// Automatic reopenings since the film last played well for a minute ([_recover]).
+  int _reopens = 0;
+
+  /// A reopening is on its way: what the player says meanwhile is about the link that broke.
+  bool _reopening = false;
+
+  /// The current file is in the player's hands: what it says about a length is not about the file before.
+  bool _given = false;
+
+  /// Link given to the player last, and whether it ever showed a picture.
+  Uri? _openedUrl;
+  bool _hadPicture = false;
+  DateTime? _pictureAt;
+
+  /// Where the file ended long before its length said ([_onCompleted]).
+  Duration? _cutAt;
+
+  /// An external subtitle is being fetched: its link failing is not the film's.
+  int _addingSubtitle = 0;
+
+  /// Teardown of the last session. The player is shared: the next session waits for it, so the old one can neither
+  /// stop the new film nor put its own settings back over it.
+  static Future<void> _previous = Future.value();
+  static final Set<PlaybackController> _live = {};
   bool _initialized = false;
 
   bool get initialized => _initialized;
+
+  @visibleForTesting
+  static void resetForTest() {
+    _previous = Future.value();
+    _live.clear();
+  }
 
   QueueItem get current => request.queue[index.value];
 
@@ -149,9 +185,22 @@ class PlaybackController {
   bool _seriesSubDone = false;
   String get _group => request.group ?? '';
 
+  /// Takes the shared player and starts the film. Completes when the player is there; opening the film goes on after
+  /// that, so a slow link holds up neither the controls nor leaving.
   Future<void> init() async {
+    await _previous.timeout(const Duration(seconds: 8), onTimeout: () => appLog('player: the last session is slow to end'));
+    if (_disposed) return;
     _series = await SeriesTrackChoice.load(_group);
-    _host = await PlayerHost.get();
+    if (_disposed) return;
+    final host = await PlayerHost.get();
+    if (_disposed) {
+      // closed while the player was being created: the shared one just stays idle
+      if (host.isMedia3) await host.player.dispose();
+      return;
+    }
+    _host = host;
+    _hosted = true;
+    _live.add(this);
     _hdr = HdrSession(_host, hdrPlan);
     final native = player.platform;
     if (native is NativePlayer) {
@@ -169,6 +218,7 @@ class PlaybackController {
     // Controls are visible when the player opens.
     await raiseSubtitles(true);
     await SubtitleStyle.current.apply(player);
+    if (_disposed) return;
 
     _subs
       // picture size known / changed: the bottom of the picture inside mpv's frame moves (letterbox)
@@ -179,6 +229,8 @@ class PlaybackController {
         player.stream.position.listen((p) {
           // a jump (seek / chapter): report once it settles, not on every step
           final jump = _point.update(p);
+          if (opening.value && _point.running) opening.value = false;
+          if (_reopens > 0 && _playsWell) _reopens = 0;
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -187,9 +239,12 @@ class PlaybackController {
       )
       ..add(
         player.stream.duration.listen((d) {
-          if (d > Duration.zero) _lastDuration = d;
-          if (d > Duration.zero && !_loadedLogged) {
+          if (d <= Duration.zero || !_given) return; // of the file before
+          _lastDuration = d;
+          if (!_loadedLogged) {
             _loadedLogged = true;
+            // opened on pause: the first picture is all there is to wait for
+            if (!player.state.playing) opening.value = recovering.value = false;
             _scaleResume(d);
             appLog('play: file opened after $_t');
             if (!_fileLoaded.isCompleted) _fileLoaded.complete(true);
@@ -200,7 +255,11 @@ class PlaybackController {
       ..add(
         player.stream.playing.listen((playing) {
           _sync?.setPlaying(playing && !player.state.buffering);
-          if (!playing) reportProgress(force: true);
+          if (!playing) {
+            reportProgress(force: true);
+          } else if (player.state.buffering) {
+            _watchStall();
+          }
         }),
       )
       ..add(player.stream.duration.listen(_checkPlaceholder))
@@ -208,7 +267,8 @@ class PlaybackController {
       ..add(player.stream.error.listen(_onError))
       ..add(
         player.stream.completed.listen((done) {
-          if (done && error.value == null) _onCompleted();
+          // while the next file is being prepared this is still about the previous one
+          if (done && error.value == null && _point.opened) _onCompleted();
         }),
       );
     final link = page;
@@ -219,22 +279,28 @@ class PlaybackController {
     });
     unawaited(WatchSync.flush());
 
-    index.value = request.index;
     _initialized = true;
-    await _open(start: request.start);
+    unawaited(_open(start: request.start));
+  }
+
+  /// A minute of picture without the link breaking again: an earlier interruption is over.
+  bool get _playsWell {
+    final since = _pictureAt;
+    return since != null && player.state.playing && DateTime.now().difference(since) > const Duration(minutes: 1);
   }
 
   /// Nguồn addon trả video báo lỗi ngắn (StremThru "No Matching File", ~30 giây) khi gói không có đúng tập: coi là lỗi
   /// để màn lỗi hiện nút Đổi bản / nguồn. Chỉ áp cho bản phát từ addon (link không phải /s/ của server).
   void _checkPlaceholder(Duration d) {
     if (_disposed || d <= Duration.zero || d >= const Duration(seconds: 60)) return;
-    final key = current.key;
-    // bản phát từ addon: không phải link /s/ của server (file trong thư viện) — kể cả bản đổi sang trong trình phát
-    final url = _urlOverride[key] ?? current.url;
-    if (url.path.contains('/s/')) return;
+    // bản phát từ addon: không phải link /s/ của server (file trong thư viện) — kể cả bản đổi sang trong trình phát —
+    // và không phải file đã tải về máy
+    final url = _currentUrl;
+    if (!(url.isScheme('http') || url.isScheme('https')) || url.path.contains('/s/')) return;
     appLog('play: addon video only ${d.inSeconds}s — treated as "no matching file"');
-    unawaited(player.pause());
-    error.value = 'Nguồn này không có đúng file phim (addon chỉ trả video báo lỗi ${d.inSeconds} giây). Bấm "Đổi bản / nguồn" để chọn bản khác.';
+    // nothing of the film was seen: the place to go on from is still the one asked for
+    _point.opening(_startedAt);
+    _stopWith('Nguồn này không có đúng file phim (addon chỉ trả video báo lỗi ${d.inSeconds} giây). Bấm "Đổi bản / nguồn" để chọn bản khác.');
   }
 
   /// Another version / source picked in the player for a file (key → url); the file keeps its key, so progress and
@@ -261,8 +327,10 @@ class PlaybackController {
 
   String? _pendingAltLabel;
 
-  /// Plays another version / source in place of the current file, from about the same position.
-  Future<void> pickAlternative(AltOption o) async {
+  /// Plays another version / source in place of the current file, from about the same position. [key] is the file the
+  /// list was asked for: the next episode may have started while it was open.
+  Future<void> pickAlternative(AltOption o, {required String key}) async {
+    if (key != current.key) return _say('Đã sang tập khác — mở lại "Đổi bản / nguồn"');
     if (o.library && o.url != null) return _switchTo(o.url!, o.label);
     final link = page;
     if (link == null || o.token == null) return;
@@ -272,21 +340,40 @@ class PlaybackController {
   }
 
   Future<void> _switchTo(Uri url, String label) async {
-    // sau lỗi phát, player có thể đã về 0: dùng vị trí cuối cùng còn biết
+    // sau lỗi phát, player có thể đã về 0 hoặc đang ở clip báo lỗi của addon: dùng vị trí cuối cùng còn biết
     final now = player.state.position;
-    final pos = now > Duration.zero ? now : _point.at;
+    final pos = error.value == null && now > Duration.zero ? now : _point.at;
     _urlOverride[current.key] = url;
     appLog('play: switch source -> $label at ${pos.inSeconds}s');
     _say('Chuyển sang: $label');
     await _open(start: pos > const Duration(seconds: 3) ? pos - const Duration(seconds: 2) : Duration.zero);
   }
 
-  Future<void> _open({Duration start = Duration.zero}) async {
+  Uri get _currentUrl => _urlOverride[current.key] ?? current.url;
+
+  /// Position the current file was asked to start at.
+  Duration _startedAt = Duration.zero;
+
+  /// Opens the current file. [again]: the link broke and is opened once more ([_recover]); everything else is the
+  /// viewer's doing and starts with a clean slate.
+  Future<void> _open({Duration start = Duration.zero, bool play = true, bool again = false}) async {
+    if (_disposed) return;
     final generation = ++_openGeneration;
+    bool stale() => _disposed || generation != _openGeneration;
     final item = current;
+    if (!again) {
+      _reopens = 0;
+      _reopening = false;
+      recovering.value = false;
+    }
     error.value = null;
-    _point.opening(start);
-    _lastDuration = Duration.zero;
+    opening.value = true;
+    _startedAt = start;
+    _given = false;
+    _point.opening(start, again: again);
+    if (!again) _lastDuration = Duration.zero;
+    _pictureAt = null;
+    _stallTimer?.cancel();
     // một phiên phát cho mỗi file (mở lại sau lỗi vẫn là phiên cũ)
     if (_syncKey != item.key) {
       _syncKey = item.key;
@@ -325,45 +412,95 @@ class PlaybackController {
     if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
     _fileLoaded = Completer<bool>();
     appLog('play: open "${item.title}"${start > Duration.zero ? ' at ${start.inSeconds}s' : ''}');
-    final url = _urlOverride[item.key] ?? item.url;
+    final url = _currentUrl;
     _seriesSubDone = false;
-    // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
-    final plan = await _hdr.prepare(
-      key: '${item.key}|${_urlOverride[item.key] ?? ''}',
-      url: url,
-      alive: () => !_disposed && generation == _openGeneration,
-    );
-    if (plan == null) return; // another file took over
-    if (plan.blocked) {
-      appLog('hdr: không phát: ${plan.fallbackReason}');
-      unawaited(player.stop());
-      error.value = '${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.';
+    try {
+      if (url != _openedUrl) {
+        _openedUrl = url;
+        _hadPicture = false;
+        _cutAt = null;
+        await _leavePreviousFile();
+        if (stale()) return;
+      }
+      // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
+      final plan = await _hdr.prepare(
+        key: '${item.key}|${_urlOverride[item.key] ?? ''}',
+        url: url,
+        alive: () => !stale(),
+      );
+      if (plan == null) return; // another file took over
+      if (plan.blocked) {
+        appLog('hdr: không phát: ${plan.fallbackReason}');
+        _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
+        return;
+      }
+      await _hdr.apply(plan);
+      if (stale()) return;
+      _given = true;
+      await player.open(
+        Media(
+          url.toString(),
+          start: start > Duration.zero ? start : null,
+          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
+        ),
+        play: play,
+      );
+    } catch (e) {
+      appLog('play: open: $e');
+      if (!stale()) _stopWith('Không phát được: $e');
       return;
     }
-    await _hdr.apply(plan);
-    await player.open(
-      Media(
-        url.toString(),
-        start: start > Duration.zero ? start : null,
-        extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
-      ),
-    );
-    if (generation == _openGeneration) _point.opened();
+    if (stale()) return;
+    _reopening = false;
+    _takeUp();
     unawaited(_applySeries(generation));
     unawaited(_hdr.whenTracksRead());
     // Reopened after an error with a device subtitle on: load it again.
     final local = localSubtitles.value.where((l) => l.id == reopenLocal).firstOrNull;
     if (local != null) unawaited(selectLocalSubtitle(local));
     final sub = item.subtitle;
-    if (sub == null) return;
-    // External subtitles can only be added once the file is loaded.
+    if (sub != null) unawaited(_addFileSubtitle(sub, generation));
+  }
+
+  /// The player has the file: what it says counts from here on. It may have said that the film is on already.
+  void _takeUp() {
+    _point.taken();
+    if (_loadedLogged && !player.state.buffering) {
+      _onBuffering(false);
+    } else {
+      _watchStall();
+    }
+  }
+
+  /// Another file (or another version of it) is next. The one on screen stops right away: it must not play on, or even
+  /// run to its end, while the next one is being looked at. libmpv also carries the track numbers picked for one file
+  /// over to the next, where the same number is another language.
+  Future<void> _leavePreviousFile() async {
+    await player.stop();
+    if (_disposed) return;
+    await player.setAudioTrack(AudioTrack.auto());
+    await player.setSubtitleTrack(SubtitleTrack.auto());
+    final native = player.platform;
+    if (native is NativePlayer) await native.setProperty('secondary-sid', 'no');
+    if (!_disposed) secondarySubtitle.value = 'no';
+  }
+
+  /// Subtitle that came with the play request; it can only be added once the file is loaded.
+  Future<void> _addFileSubtitle(SubtitleRef sub, int generation) async {
     try {
-      await player.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 45));
+      if (!await _fileLoaded.future.timeout(const Duration(seconds: 45))) return;
     } on TimeoutException {
       return;
     }
     if (_disposed || generation != _openGeneration) return;
-    await player.setSubtitleTrack(SubtitleTrack.uri(sub.url.toString(), title: sub.label, language: sub.language));
+    _addingSubtitle++;
+    try {
+      await player.setSubtitleTrack(SubtitleTrack.uri(sub.url.toString(), title: sub.label, language: sub.language));
+    } catch (e) {
+      appLog('subs: "${sub.label}": $e');
+    }
+    // its error lines come a moment after
+    Timer(const Duration(seconds: 2), () => _addingSubtitle--);
   }
 
   /// Time since the current file was opened, for the log (where does startup time go).
@@ -408,8 +545,12 @@ class PlaybackController {
     // thời gian xem thực không tính lúc chờ dữ liệu
     _sync?.setPlaying(!buffering && player.state.playing);
     _stallTimer?.cancel();
-    if (!buffering && !_playingLogged && player.state.duration > Duration.zero) {
+    if (!buffering && !_playingLogged && _point.opened && player.state.duration > Duration.zero) {
       _playingLogged = true;
+      _hadPicture = true;
+      _pictureAt = DateTime.now();
+      opening.value = false;
+      recovering.value = false;
       _point.pictureUp();
       appLog('play: picture after $_t');
       unawaited(_logStream());
@@ -425,77 +566,109 @@ class PlaybackController {
         unawaited(_netStats().then((n) => appLog('play: waited for data $ms ms (lần $_waits) · $n')));
       }
     }
-    if (!buffering) {
-      if (recovering.value) recovering.value = false;
-      return;
-    }
-    // A CDN link that expires mid-stream usually shows up as an endless stall
-    // rather than an error. Reopen the stable link at the same position.
+    if (_stalled) _watchStall();
+  }
+
+  /// Nothing comes in although something has to: the file is not open yet (whatever the player calls that), or the film
+  /// waits for data. On pause an open file needs nothing more.
+  bool get _stalled => !_loadedLogged || (player.state.buffering && player.state.playing);
+
+  /// A CDN link that expires mid-stream usually shows up as an endless stall rather than an error. Reopens the stable
+  /// link at the same position.
+  void _watchStall() {
+    _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 30), () {
-      if (player.state.buffering && error.value == null) _recover('stall');
+      if (_disposed || error.value != null || !_stalled) return;
+      _recover(PlayError.of('stall: timed out'), 'stall', play: player.state.playing, healed: () => _loadedLogged && !player.state.buffering);
     });
   }
 
   void _onError(String message) {
-    debugPrint('mpv error: $message');
-    if (message.startsWith('DOLBY_VISION_UNSUPPORTED')) {
-      // Media3Host.kt backstop: the file's profile has no usable decoder / base layer here
-      recovering.value = false;
-      error.value =
-          'Dolby Vision không hiển thị đúng màu trên thiết bị này (${message.substring(message.indexOf(':') + 1).trim()}). '
-          'Bấm "Đổi bản / nguồn" để chọn bản HDR10 hoặc SDR.';
-      return;
-    }
-    final lower = message.toLowerCase();
-    final fatal =
-        lower.contains('failed to open') ||
-        lower.contains('loading failed') ||
-        lower.contains('http error') ||
-        lower.contains('403') ||
-        lower.contains('404') ||
-        lower.contains('410') ||
-        lower.contains('timed out') ||
-        lower.contains('network');
-    if (!fatal) return;
-    if (_retries < 2) {
-      _recover(message);
-    } else {
-      _fail(message);
+    if (_disposed || error.value != null) return;
+    final e = PlayError.of(message);
+    switch (e.kind) {
+      case PlayErrorKind.none:
+        return;
+      case PlayErrorKind.notice:
+        _say(e.text);
+      case PlayErrorKind.link:
+        if (_reopening || _addingSubtitle > 0) return;
+        _recover(e, message, play: player.state.playing);
+      case PlayErrorKind.file:
+        if (_reopening) return;
+        appLog('play: $message');
+        _stopWith(e.text);
     }
   }
 
-  Future<void> _recover(String reason) async {
-    if (_disposed) return;
-    _retries++;
-    recovering.value = true;
-    debugPrint('reopening ${current.key} at ${_point.at} ($reason)');
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
-    if (_disposed) return;
-    await _open(start: _point.at);
-  }
-
-  void _fail(String message) {
-    recovering.value = false;
-    final lower = message.toLowerCase();
-    if (lower.contains('404')) {
-      error.value = 'File không còn trên TorBox (404).';
-    } else if (lower.contains('403') || lower.contains('410')) {
-      error.value = 'Link phát đã hết hạn hoặc bị từ chối.';
-    } else if (lower.contains('unrecognized file format') || lower.contains('no video or audio')) {
-      error.value = 'Định dạng file này không phát được trên thiết bị.';
-    } else if (lower.contains('failed to open') || lower.contains('network') || lower.contains('timed out')) {
-      error.value = 'Không mở được link phát. Kiểm tra mạng hoặc thử lại sau ít phút.';
-    } else {
-      error.value = 'Không phát được: $message';
+  /// Opens the stable link again where the film was, a little later each time: it gets a fresh CDN link, and a network
+  /// that is changing over has time to come back. Gives up with [e] when that does not help: soon for a link that
+  /// never showed a picture, later for a film that was playing. [healed]: whether it went on by itself after all.
+  Future<void> _recover(PlayError e, String reason, {required bool play, bool Function()? healed}) async {
+    if (_disposed || _reopening) return;
+    if (_reopens >= (_hadPicture ? 5 : 2)) {
+      appLog('play: gave up after $_reopens reopenings ($reason)');
+      return _stopWith(e.text);
     }
+    final wait = Duration(milliseconds: (1500 << _reopens).clamp(1500, 15000));
+    _reopens++;
+    _reopening = true;
+    _point.hold();
+    _stallTimer?.cancel();
+    _sync?.setPlaying(false);
+    opening.value = recovering.value = true;
+    final generation = _openGeneration;
+    appLog('play: reopening at ${_point.at.inSeconds}s in ${wait.inMilliseconds} ms, $_reopens ($reason)');
+    // play / pause pressed meanwhile is for the film that comes back
+    var playing = player.state.playing, wanted = play;
+    final presses = player.stream.playing.listen((p) {
+      if (p != playing) wanted = playing = p;
+    });
+    await Future<void>.delayed(wait);
+    unawaited(presses.cancel());
+    if (_disposed || generation != _openGeneration) return;
+    if (healed?.call() ?? false) {
+      appLog('play: the link went on by itself');
+      _reopening = opening.value = recovering.value = false;
+      return _takeUp();
+    }
+    await _open(start: _point.at, play: wanted, again: true);
   }
 
-  Future<void> retry() async {
-    _retries = 0;
-    await _open(start: _point.at);
+  /// Playback cannot go on: the player is stopped (it must not come back to life behind the message).
+  void _stopWith(String message) {
+    _reopening = false;
+    _point.hold();
+    _stallTimer?.cancel();
+    _sync?.setPlaying(false);
+    opening.value = recovering.value = false;
+    error.value = message;
+    _openedUrl = null;
+    unawaited(player.stop());
   }
 
-  void _onCompleted() {
+  Future<void> retry() => _open(start: _point.at);
+
+  /// The film ended with this much left to play: a connection cut half-way looks like the end of the file.
+  Duration? get _leftUnplayed {
+    final left = _lastDuration - _point.at;
+    return left > const Duration(seconds: 30) && left > _lastDuration * 0.02 ? left : null;
+  }
+
+  Future<void> _onCompleted() async {
+    if (_leftUnplayed != null) {
+      final generation = _openGeneration;
+      // after a seek to the very end, the position of the last picture comes a moment later
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (_disposed || generation != _openGeneration || error.value != null) return;
+      final left = _leftUnplayed, before = _cutAt;
+      // Going on from there opens the link again. When the file really ends there (its stated length is wrong), it
+      // ends at the same place once more, and then that is the end.
+      if (left != null && (before == null || (_point.at - before).abs() > const Duration(seconds: 10))) {
+        _cutAt = _point.at;
+        return _recover(PlayError.of('network'), 'ended ${left.inSeconds}s early', play: true);
+      }
+    }
     reportProgress(force: true, state: 'ended');
     if (hasNext && PlayerSettings.autoNext) next();
   }
@@ -503,7 +676,6 @@ class PlaybackController {
   Future<void> playAt(int i) async {
     if (i < 0 || i >= request.queue.length || i == index.value) return;
     reportProgress(force: true, state: 'stopped');
-    _retries = 0;
     index.value = i;
     await _open();
   }
@@ -583,9 +755,8 @@ class PlaybackController {
       (_series ?? const SeriesTrackChoice()).copyWith(subtitle: true, sub: 'server', subLang: s.language, serverLabel: s.label));
 
   void _saveSeries(SeriesTrackChoice c) {
-    if (_group.isEmpty) return;
-    _series = c;
-    unawaited(SeriesTrackChoice.save(_group, c));
+    _series = c; // for the rest of this queue, even when the page did not say which show it belongs to
+    if (_group.isNotEmpty) unawaited(SeriesTrackChoice.save(_group, c));
   }
 
   /// After the file is loaded: the audio / embedded subtitle remembered for this show.
@@ -641,12 +812,10 @@ class PlaybackController {
   /// embedded subtitle in the same language (mpv's `slang` runs on load).
   Future<void> _maybeUsePreferred(ServerSubtitle prefer) async {
     final generation = _openGeneration;
-    if (player.state.duration <= Duration.zero) {
-      try {
-        await player.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 45));
-      } on TimeoutException {
-        return;
-      }
+    try {
+      if (!await _fileLoaded.future.timeout(const Duration(seconds: 45))) return;
+    } on TimeoutException {
+      return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
     if (_disposed || generation != _openGeneration || serverSubtitleId.value != null) return;
@@ -1040,10 +1209,24 @@ class PlaybackController {
     if (sync != null) {
       final st = state ?? (player.state.playing ? 'playing' : 'paused');
       final addon = item.url.path.startsWith('/x/');
-      unawaited(
-        sync.report(key: item.key, mid: item.mid, spec: item.spec, pos: pos, dur: dur, state: st, source: addon ? 'addon' : 'torbox'),
+      _reported = sync.report(
+        key: item.key, mid: item.mid, spec: item.spec, pos: pos, dur: dur, state: st, source: addon ? 'addon' : 'torbox', //
       );
     }
+  }
+
+  /// The last report on its way to the server (it never fails: what cannot be sent is kept for later).
+  Future<void> _reported = Future.value();
+
+  /// Before the app ends: the place is saved and the player stopped; neither is waited for long.
+  static Future<void> saveAndStop() async {
+    final open = _live.toList();
+    final done = [for (final c in open) c.dispose()]; // reports the last position at once
+    await Future.wait([
+      ...done,
+      for (final c in open) c._reported,
+    ]).timeout(const Duration(seconds: 3), onTimeout: () => const []);
+    await PlayerHost.stopForQuit();
   }
 
   bool _scaled = false;
@@ -1056,7 +1239,8 @@ class PlaybackController {
     final target = scaleResume(request.start, request.startDur, d);
     if ((target - request.start).inMilliseconds.abs() > 3000) {
       appLog('resume: source length ${d.inSeconds}s vs ${request.startDur.inSeconds}s -> ${target.inSeconds}s');
-      unawaited(player.seek(target));
+      // asked to start past the end of a shorter source, mpv has already stopped there
+      unawaited(player.seek(target).then((_) => _disposed ? null : player.play()));
     }
   }
 
@@ -1088,42 +1272,56 @@ class PlaybackController {
     if (wasPlaying && !_disposed) await player.play();
   }
 
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void>? _teardown;
+
+  /// Ends the session: everything it still waits for is dropped at once, the last position is reported, then the
+  /// player is stopped. May be called at any time, also while [init] is running. The screen may still be on its way
+  /// out: it keeps what it shows.
+  Future<void> dispose() {
+    final done = _teardown;
+    if (done != null) return done;
+    final before = _previous, mine = _end();
+    return _teardown = _previous = before.then((_) => mine);
+  }
+
+  Future<void> _end() async {
+    _live.remove(this);
+    try {
+      if (_initialized) reportProgress(force: true, state: 'stopped');
+      _disposed = true;
+      _openGeneration++;
+      if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer]) {
+        t?.cancel();
+      }
+      translator.dispose();
+      timing.dispose();
+      for (final s in _subs) {
+        unawaited(s.cancel());
+      }
+      if (_hosted) await _releasePlayer();
+    } catch (e, st) {
+      appLog('player: teardown: $e\n$st');
+    }
+  }
+
+  Future<void> _releasePlayer() async {
+    // Stop only: the libmpv instance is reused by the next session.
+    if (isMedia3) {
+      await player.dispose();
+    } else {
+      await player.stop();
+      await player.setAudioTrack(AudioTrack.auto());
+      await player.setSubtitleTrack(SubtitleTrack.auto());
+      final n = player.platform;
+      if (n is NativePlayer) await n.setProperty('secondary-sid', 'no');
+    }
+    await _hdr.restore();
     if (_frameRateChanged) {
       _frameRateChanged = false;
       final hz = await TvPlaybackPrefs.requestFrameRate(0);
       final n = player.platform;
       if (hz != null && n is NativePlayer) await n.setProperty('display-fps-override', hz.toStringAsFixed(3));
     }
-    reportProgress(force: true, state: 'stopped');
-    _seekReport?.cancel();
-    translator.dispose();
-    timing.dispose();
-    _disposed = true;
-    _progressTimer?.cancel();
-    _stallTimer?.cancel();
-    _noticeTimer?.cancel();
-    for (final s in _subs) {
-      await s.cancel();
-    }
-    // Stop only: the libmpv instance is reused by the next session.
-    if (isMedia3) {
-      await player.dispose();
-    } else {
-      await player.stop();
-      await player.setSubtitleTrack(SubtitleTrack.auto());
-    }
-    await _hdr.restore();
-    index.dispose();
-    error.dispose();
-    recovering.dispose();
-    hdrPlan.dispose();
-    serverSubtitles.dispose();
-    localSubtitles.dispose();
-    search.dispose();
-    serverSubtitleId.dispose();
-    chapterCount.dispose();
-    notice.dispose();
   }
 }

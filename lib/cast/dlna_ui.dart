@@ -107,6 +107,10 @@ class _PickerState extends State<_Picker> {
 class DlnaRemoteScreen extends StatefulWidget {
   const DlnaRemoteScreen({super.key, required this.session});
   final DlnaSession session;
+
+  static Future<void> open(BuildContext context, DlnaSession session) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DlnaRemoteScreen(session: session)));
+
   @override
   State<DlnaRemoteScreen> createState() => _DlnaRemoteScreenState();
 }
@@ -184,7 +188,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
         ),
       ),
     );
-    if (picked == null || picked.$1?.id == cur?.id) return;
+    if (picked == null || picked.$1?.id == cur?.id || !mounted) return;
     setState(() => _busy = true);
     await _run(() => s.setSubtitle(picked.$1));
     if (mounted) setState(() => _busy = false);
@@ -198,7 +202,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
     final s = widget.session;
     if (_stop || s.status.value.error != null) {
       unawaited(s.close());
-    } else {
+    } else if (!s.closed) {
       DlnaSession.active = s;
     }
     super.dispose();
@@ -214,19 +218,22 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
         builder: (context, st, _) {
           final dur = st.duration.inMilliseconds.toDouble();
           final pos = _drag ?? st.position.inMilliseconds.toDouble().clamp(0, dur <= 0 ? 0 : dur);
+          final over = s.closed; // the TV is done with the film: nothing left to control
           return ListView(
             padding: const EdgeInsets.all(20),
             children: [
               Text(s.media.title, style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              Text(switch (st.state) {
+              Text(over ? 'TV đã dừng phát phim này' : switch (st.state) {
                 'PLAYING' => 'Đang phát trên TV',
                 'PAUSED_PLAYBACK' => 'Tạm dừng',
                 'TRANSITIONING' || '' => 'Đang mở trên TV…',
                 'STOPPED' || 'NO_MEDIA_PRESENT' => 'Đã dừng',
                 _ => st.state,
               }),
-              if (st.path == DlnaPath.relay)
+              if (over)
+                const SizedBox.shrink()
+              else if (st.path == DlnaPath.relay)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
@@ -248,7 +255,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
               Slider(
                 value: dur <= 0 ? 0 : pos.toDouble(),
                 max: dur <= 0 ? 1 : dur,
-                onChanged: dur <= 0 ? null : (v) => setState(() => _drag = v),
+                onChanged: dur <= 0 || over ? null : (v) => setState(() => _drag = v),
                 onChangeEnd: (v) async {
                   setState(() => _drag = null);
                   await _run(() => s.seekTo(Duration(milliseconds: v.round())));
@@ -264,24 +271,24 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                 children: [
                   IconButton.filledTonal(
                     iconSize: 32,
-                    onPressed: () => _run(() => s.seekTo(st.position - const Duration(seconds: 10))),
+                    onPressed: over ? null : () => _run(() => s.seekTo(st.position - const Duration(seconds: 10))),
                     icon: const Icon(IconsaxPlusLinear.backward_10_seconds),
                   ),
                   const SizedBox(width: 16),
                   IconButton.filled(
                     iconSize: 48,
-                    onPressed: () => _run(s.togglePause),
+                    onPressed: over ? null : () => _run(s.togglePause),
                     icon: Icon(st.playing ? IconsaxPlusBold.pause : IconsaxPlusBold.play),
                   ),
                   const SizedBox(width: 16),
                   IconButton.filledTonal(
                     iconSize: 32,
-                    onPressed: () => _run(() => s.seekTo(st.position + const Duration(seconds: 10))),
+                    onPressed: over ? null : () => _run(() => s.seekTo(st.position + const Duration(seconds: 10))),
                     icon: const Icon(IconsaxPlusLinear.forward_10_seconds),
                   ),
                 ],
               ),
-              if (s.hasVolume) ...[
+              if (s.hasVolume && !over) ...[
                 const SizedBox(height: 20),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -316,7 +323,7 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
               ValueListenableBuilder<DlnaSubtitle?>(
                 valueListenable: s.subtitle,
                 builder: (context, sub, _) => OutlinedButton.icon(
-                  onPressed: _busy ? null : _pickSubtitle,
+                  onPressed: _busy || over ? null : _pickSubtitle,
                   icon: _busy
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(IconsaxPlusLinear.subtitle),
@@ -329,16 +336,17 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                   _stop = true;
                   Navigator.pop(context);
                 },
-                icon: const Icon(IconsaxPlusLinear.stop),
-                label: const Text('Dừng phát trên TV'),
+                icon: Icon(over ? IconsaxPlusLinear.close_circle : IconsaxPlusLinear.stop),
+                label: Text(over ? 'Đóng' : 'Dừng phát trên TV'),
               ),
               const SizedBox(height: 8),
-              Text(
-                st.path == DlnaPath.relay
-                    ? 'Bấm ← để thoát: TV vẫn phát. Điện thoại có thể tắt màn hình hoặc dùng app khác, chỉ đừng vuốt tắt hẳn TorBox STRM.'
-                    : 'Bấm ← để thoát: TV vẫn phát, điện thoại tự do (tắt app cũng được; khi đó không lưu được tiến độ Xem tiếp).',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              if (!over)
+                Text(
+                  st.path == DlnaPath.relay
+                      ? 'Bấm ← để thoát: TV vẫn phát. Điện thoại có thể tắt màn hình hoặc dùng app khác, chỉ đừng vuốt tắt hẳn TorBox STRM.'
+                      : 'Bấm ← để thoát: TV vẫn phát, điện thoại tự do (tắt app cũng được; khi đó không lưu được tiến độ Xem tiếp).',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
             ],
           );
         },

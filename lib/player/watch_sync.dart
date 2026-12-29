@@ -160,8 +160,8 @@ class WatchSync {
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = _load(prefs);
-      final id = '${body['key'] ?? body['spec'] ?? body['mid']}|${body['sid']}';
-      list.removeWhere((x) => '${x['b']['key'] ?? x['b']['spec'] ?? x['b']['mid']}|${x['b']['sid']}' == id);
+      final id = _viewing(body);
+      list.removeWhere((x) => _viewing(x['b'] as Map) == id);
       list.add({'t': t.toJson(), 'b': body});
       while (list.length > 50) {
         list.removeAt(0);
@@ -171,6 +171,9 @@ class WatchSync {
       appLog('watch queue: $e');
     }
   }
+
+  /// Item + session of a report: only the last one of each is worth keeping.
+  static String _viewing(Map<Object?, Object?> body) => '${body['key'] ?? body['spec'] ?? body['mid']}|${body['sid']}';
 
   static List<Map<String, dynamic>> _load(SharedPreferences prefs) {
     try {
@@ -190,15 +193,19 @@ class WatchSync {
       final prefs = await SharedPreferences.getInstance();
       final list = _load(prefs);
       if (list.isEmpty) return;
-      final left = <Map<String, dynamic>>[];
+      String name(Map<String, dynamic> x) => '${_viewing(x['b'] as Map)}|${(x['b'] as Map)['at']}';
+      final sent = <String>{};
       for (final x in list) {
         final t = x['t'] as Map;
         final target = WatchTarget(url: Uri.parse('${t['url']}'), token: '${t['token']}');
         final ok = await _post(target, Map<String, Object?>.from(x['b'] as Map));
-        if (ok == null) left.add(x);
+        if (ok != null) sent.add(name(x));
       }
+      if (sent.isEmpty) return;
+      // more may have been queued while these went out
+      final left = _load(prefs)..removeWhere((x) => sent.contains(name(x)));
       await prefs.setString(_queueKey, jsonEncode(left));
-      if (left.length < list.length) appLog('watch queue: sent ${list.length - left.length}, waiting ${left.length}');
+      appLog('watch queue: sent ${sent.length}, waiting ${left.length}');
     } catch (e) {
       appLog('watch flush: $e');
     } finally {

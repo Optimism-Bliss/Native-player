@@ -124,7 +124,7 @@ class AvTransport {
       ..contentLength = bytes.length;
     req.add(bytes);
     final res = await req.close().timeout(wait);
-    final text = await res.transform(utf8.decoder).join();
+    final text = await res.transform(const Utf8Decoder(allowMalformed: true)).join().timeout(wait);
     final out = <String, String>{};
     try {
       final doc = XmlDocument.parse(text);

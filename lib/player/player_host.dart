@@ -46,12 +46,22 @@ class PlayerHost {
 
   /// Media3 (TV setting): a fresh player per session, released when it ends. libmpv: one shared
   /// instance for the app's lifetime (see above).
-  static Future<PlayerHost> get() {
-    if (TvPlaybackPrefs.nativePlayer) return _createMedia3();
-    return _instance ??= _create();
+  static Future<PlayerHost> get() async {
+    if (TvPlaybackPrefs.nativePlayer) return createMedia3();
+    final host = _instance ??= _create();
+    try {
+      return await host;
+    } catch (_) {
+      if (identical(_instance, host)) _instance = null; // the next film tries again
+      rethrow;
+    }
   }
 
-  static Future<PlayerHost> _createMedia3() async {
+  @visibleForTesting
+  static set shared(PlayerHost? host) => _instance = host == null ? null : Future.value(host);
+
+  @visibleForTesting
+  static Future<PlayerHost> createMedia3() async {
     final platform = Media3Player(
       options: {
         'matchFrameRate': TvPlaybackPrefs.matchFrameRate,

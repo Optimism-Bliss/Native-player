@@ -95,12 +95,33 @@ class DlnaSession {
   Timer? _poll;
   WatchSync? _sync;
   bool _closed = false;
-  bool _seeked = false;
-  late Duration _resume = media.start;
+
+  /// Where the film is to go on from, until the TV has got there. What the TV says before that is the start of the
+  /// film: it must not take the place of the position kept for "Xem tiếp".
+  late Duration? _goTo = _worthSeeking(media.start);
+  DateTime? _sought;
+
+  static Duration? _worthSeeking(Duration d) => d > const Duration(seconds: 5) ? d : null;
 
   /// Subtitle showing on the TV now (null = none).
   final subtitle = ValueNotifier<DlnaSubtitle?>(null);
   int _failures = 0;
+
+  /// When the TV was first seen stopped after it had played.
+  DateTime? _stopped;
+  bool _played = false;
+  bool _asking = false;
+  String? _toldState;
+  DateTime? _told;
+
+  /// A TV that stays stopped this long is done with the film (it ended, or somebody closed it with the TV's own
+  /// remote); less than that happens while it opens a link.
+  @visibleForTesting
+  static Duration over = const Duration(seconds: 20);
+  static const _reportEvery = Duration(seconds: 15);
+
+  @visibleForTesting
+  static Duration pollEvery = const Duration(seconds: 2);
 
   /// Tries the server's link directly; when the TV does not start it within [wait] (HTTPS, redirect, headers),
   /// plays it through the phone instead.
@@ -229,47 +250,89 @@ class DlnaSession {
   }
 
   void _run() {
+    if (_closed) return;
     _poll?.cancel();
-    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _tick());
+    _poll = Timer.periodic(pollEvery, (_) => _tick());
     unawaited(_tick());
   }
 
   Future<void> _tick() async {
-    if (_closed) return;
+    if (_closed || _asking) return;
+    _asking = true;
     try {
       final st = await av.state();
       final p = await av.position();
+      if (_closed) return;
       _failures = 0;
-      final pos = p.position ?? status.value.position;
-      final dur = p.duration ?? status.value.duration;
-      status.value = status.value.copy(state: st, position: pos, duration: dur, clearError: true);
-      // resume point: seek once the TV plays (most reject Seek before)
-      if (!_seeked && st == 'PLAYING' && _resume > const Duration(seconds: 5)) {
-        _seeked = true;
-        try {
-          await av.seek(_resume);
-        } on Object catch (e) {
-          appLog('dlna: tua tới ${_resume.inSeconds}s lỗi: $e');
+      final now = DateTime.now();
+      final playing = st == 'PLAYING';
+      final was = status.value;
+      final dur = (p.duration ?? Duration.zero) > Duration.zero ? p.duration! : was.duration;
+      // a TV that stopped, or opens a link, says 0:00
+      var pos = playing || st == 'PAUSED_PLAYBACK' ? p.position ?? was.position : was.position;
+      final goTo = _goTo;
+      if (goTo != null) {
+        final sought = _sought;
+        if (sought == null) {
+          // most TVs refuse to seek before they play
+          if (playing) {
+            _sought = now;
+            try {
+              await av.seek(goTo);
+            } on Object catch (e) {
+              appLog('dlna: tua tới ${goTo.inSeconds}s lỗi: $e');
+            }
+          }
+          pos = goTo;
+        } else if ((pos - goTo).abs() < const Duration(seconds: 30) || now.difference(sought) > const Duration(seconds: 15)) {
+          _goTo = null; // there, or it does not want to
+        } else {
+          pos = goTo;
         }
-      } else if (st == 'PLAYING') {
-        _seeked = true;
       }
-      _sync?.setPlaying(st == 'PLAYING');
-      if (dur > Duration.zero && pos > Duration.zero) {
-        unawaited(_sync?.report(
-          key: media.key,
-          mid: media.mid,
-          spec: media.spec,
-          pos: pos,
-          dur: dur,
-          state: st == 'PLAYING' ? 'playing' : (st == 'PAUSED_PLAYBACK' ? 'paused' : 'stopped'),
-          mode: 'dlna',
-        ));
+      if (_closed) return;
+      status.value = was.copy(state: st, position: pos, duration: dur, clearError: true);
+      _sync?.setPlaying(playing);
+      _report(playing ? 'playing' : (st == 'PAUSED_PLAYBACK' ? 'paused' : 'stopped'));
+      if (playing) _played = true;
+      if (_played && (st == 'STOPPED' || st == 'NO_MEDIA_PRESENT')) {
+        if (now.difference(_stopped ??= now) >= over) {
+          appLog('dlna: ${renderer.name} đã dừng phát');
+          unawaited(close(stopTv: false));
+        }
+      } else {
+        _stopped = null;
       }
     } on Object catch (e) {
+      if (_closed) return;
       if (++_failures == 5) status.value = status.value.copy(error: 'Mất kết nối với ${renderer.name}');
       appLog('dlna: hỏi trạng thái lỗi: $e');
+    } finally {
+      _asking = false;
     }
+  }
+
+  /// Tells the server when something changed, else every [_reportEvery].
+  void _report(String state) {
+    final s = status.value, now = DateTime.now();
+    if (_sync == null || s.duration <= Duration.zero || s.position <= Duration.zero) return;
+    if (state == _toldState && _told != null && now.difference(_told!) < _reportEvery) return;
+    _toldState = state;
+    _told = now;
+    unawaited(_send(state));
+  }
+
+  Future<void> _send(String state) async {
+    final s = status.value;
+    await _sync?.report(
+      key: media.key,
+      mid: media.mid,
+      spec: media.spec,
+      pos: s.position,
+      dur: s.duration,
+      state: state,
+      mode: 'dlna',
+    );
   }
 
   /// Shows another subtitle (or none): TVs only read the subtitle when a link is opened, so the film is reopened on
@@ -280,10 +343,10 @@ class DlnaSession {
       text = sub.text ?? await media.fetch?.call(sub);
       if (text == null) throw DlnaError('Không tải được phụ đề "${sub.label}"');
     }
-    final pos = status.value.position;
     _poll?.cancel();
-    _resume = pos;
-    _seeked = false;
+    _goTo = _worthSeeking(status.value.position);
+    _sought = null;
+    _stopped = null;
     final ok = await _tryPath(DlnaPath.relay, const Duration(seconds: 15), subText: text);
     _run();
     if (!ok) throw DlnaError('${renderer.name} không mở lại được phim với phụ đề mới');
@@ -306,7 +369,12 @@ class DlnaSession {
   }
 
   Future<void> seekTo(Duration d) async {
-    await av.seek(d < Duration.zero ? Duration.zero : d);
+    final to = d < Duration.zero ? Duration.zero : d;
+    await av.seek(to);
+    // the TV takes a moment to get there, and says the old place meanwhile
+    _goTo = to;
+    _sought = DateTime.now();
+    status.value = status.value.copy(position: to);
     await _tick();
   }
 
@@ -315,10 +383,10 @@ class DlnaSession {
     _closed = true;
     if (active == this) active = null;
     _poll?.cancel();
+    _sync?.setPlaying(false);
     final s = status.value;
-    if (_sync != null && s.duration > Duration.zero) {
-      await _sync!.report(key: media.key, mid: media.mid, spec: media.spec, pos: s.position, dur: s.duration, state: 'stopped', mode: 'dlna');
-    }
+    final told = s.duration > Duration.zero && s.position > Duration.zero ? _send('stopped') : Future<void>.value();
+    status.value = s.copy(state: 'STOPPED');
     if (stopTv) {
       try {
         await av.stop();
@@ -328,6 +396,7 @@ class DlnaSession {
     }
     av.close();
     await _relay?.close();
+    await told;
     await _castService(false);
   }
 

@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:torbox_strm_player/bridge.dart';
 import 'package:torbox_strm_player/player/watch_sync.dart';
 
@@ -52,5 +56,68 @@ void main() {
     }, server);
     expect(bad.queue[0].spec, isNull);
     expect(bad.watch, isNull);
+  });
+
+  group('reports', () {
+    late HttpServer http;
+    late WatchTarget target;
+    final got = <Map<String, dynamic>>[];
+    var up = true;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      got.clear();
+      up = true;
+      http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      http.listen((req) async {
+        final body = jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+        if (up) got.add(body);
+        req.response.statusCode = up ? 200 : 503;
+        await req.response.close();
+      });
+      target = WatchTarget(url: Uri.parse('http://127.0.0.1:${http.port}/api/watch/report'), token: 't');
+    });
+    tearDown(() => http.close(force: true));
+
+    Future<bool> report(WatchSync s, String key, int pos) => s.report(
+      key: key,
+      pos: Duration(seconds: pos),
+      dur: const Duration(minutes: 90),
+      state: 'playing',
+    );
+    final a = 'a' * 32, b = 'b' * 32, c = 'c' * 32;
+
+    test('without the server only the last report of each viewing waits, then goes out oldest first', () async {
+      final s = WatchSync(target, client: 'android');
+      up = false;
+      s.begin(a);
+      expect(await report(s, a, 10), isFalse);
+      expect(await report(s, a, 20), isFalse);
+      s.begin(b);
+      expect(await report(s, b, 5), isFalse);
+      up = true;
+      await WatchSync.flush();
+      expect([for (final r in got) (r['key'], r['pos'])], [(a, 20.0), (b, 5.0)]);
+      got.clear();
+      await WatchSync.flush();
+      expect(got, isEmpty, reason: 'sent once');
+    });
+
+    test('a report kept while others are being sent is not lost', () async {
+      final s = WatchSync(target, client: 'android');
+      up = false;
+      s.begin(a);
+      await report(s, a, 10);
+      s.begin(b);
+      await report(s, b, 10);
+      // the server comes back for the kept ones, a new report still fails to reach it
+      up = true;
+      final gone = WatchTarget(url: Uri.parse('http://127.0.0.1:1/api/watch/report'), token: 't');
+      final other = WatchSync(gone, client: 'android')..begin(c);
+      await Future.wait([WatchSync.flush(), report(other, c, 33)]);
+      expect(got.length, 2);
+      final left = (await SharedPreferences.getInstance()).getString('watch_report_queue')!;
+      expect([for (final x in jsonDecode(left) as List) ((x as Map)['b'] as Map)['key']], [c]);
+    });
   });
 }
