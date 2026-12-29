@@ -533,6 +533,9 @@ class PlaybackController {
   /// Rows about HDR for the diagnostics overlay.
   Future<List<(String, String)>> hdrRows() => _hdr.rows();
 
+  /// The film is shown with brightness / contrast / saturation of its own.
+  Future<void> useColours(bool on) => _hdr.colours(on);
+
   /// Download speed now, the file's average bitrate and seconds buffered: tells a slow
   /// link (speed below bitrate, cache at 0) from a slow decoder.
   Future<String> _netStats() async {

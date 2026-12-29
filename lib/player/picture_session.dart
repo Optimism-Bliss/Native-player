@@ -7,7 +7,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../util/fullscreen.dart';
 import '../util/log.dart';
+import 'mpv_library.dart';
 import 'picture_tuning.dart';
+import 'pip.dart';
 import 'playback_controller.dart';
 import 'player_settings.dart';
 
@@ -25,6 +27,9 @@ class PictureSession {
   Size _box = Size.zero;
 
   static bool get canSharpen => isDesktop;
+
+  /// iOS: a film with colours of its own does not go into the small window.
+  static bool get coloursCostPip => Pip.available && MpvLibrary.direct;
   Sharpen get sharpen => canSharpen ? tuning.sharpen ?? PlayerSettings.sharpen : Sharpen.off;
 
   String get _show {
@@ -72,6 +77,7 @@ class PictureSession {
       await n.setProperties({'brightness': '${t.brightness}', 'contrast': '${t.contrast}', 'saturation': '${t.saturation}'});
     }
     _colour = colour;
+    await c.useColours(!_closed && t.hasColour);
     if (!canSharpen) return;
 
     final mode = _closed ? Sharpen.off : sharpen;

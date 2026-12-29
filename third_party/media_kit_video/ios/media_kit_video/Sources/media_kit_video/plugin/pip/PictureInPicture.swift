@@ -5,8 +5,11 @@ import Flutter
 import UIKit
 
 /// TorBox STRM: Picture in Picture on iPhone / iPad (iOS 15+). iOS draws the small window itself from an
-/// AVSampleBufferDisplayLayer; every picture mpv draws goes there too (VideoOutput.setOnFrame). While the window is
-/// up mpv draws with the CPU (VideoOutput.setSoftware), because the app is in the background then.
+/// AVSampleBufferDisplayLayer.
+/// - vo=avfoundation: the film is shown from such a layer all the time (PictureSurface), the window takes it over and
+///   the chip goes on decoding.
+/// - media-kit's libmpv: every picture mpv draws goes to a layer behind the app, too (VideoOutput.setOnFrame). While
+///   the window is up mpv draws with the CPU (VideoOutput.setSoftware), because the app is in the background then.
 ///
 /// Dart side: lib/player/pip.dart, same channel as Android's MainActivity.kt. The way pictures reach the layer
 /// follows media-kit's pull request #1410, the switch to CPU drawing #1462 (both MIT).
@@ -14,15 +17,17 @@ import UIKit
 final class PictureInPicture: NSObject {
   private let channel: FlutterMethodChannel
   private let outputs: VideoOutputManager
+  private let layers: LayerVideoOutputs
 
   /// Made when the first film plays, given up when the player closes.
   private var session: Session?
   /// Player whose output still draws small CPU pictures; the GPU may only come back on the screen.
   private var small: Int64?
 
-  init(messenger: FlutterBinaryMessenger, outputs: VideoOutputManager) {
+  init(messenger: FlutterBinaryMessenger, outputs: VideoOutputManager, layers: LayerVideoOutputs) {
     channel = FlutterMethodChannel(name: "torboxstrm/pip", binaryMessenger: messenger)
     self.outputs = outputs
+    self.layers = layers
     super.init()
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { return result(nil) }
@@ -58,12 +63,19 @@ final class PictureInPicture: NSObject {
 
   /// [on]: leaving the app now shrinks the film into the small window.
   private func arm(_ handle: Int64, on: Bool) -> Bool {
-    if session?.handle != handle {
-      guard on, let output = outputs.output(handle) else { return false }
-      drop()
-      guard let made = Session(handle: handle, owner: self) else { return false }
-      session = made
-      output.setOnFrame { [feed = made.feed] in feed.show($0) }
+    let surface = layers.surface(handle)
+    // the next film may be drawn by mpv instead
+    if let old = session, old.handle != handle || old.surface !== surface { drop() }
+    if session == nil {
+      guard on else { return false }
+      if let surface {
+        session = Session(handle: handle, owner: self, surface: surface)
+      } else {
+        guard let output = outputs.output(handle), let feed = Feed(), let made = Session(handle: handle, owner: self, feed: feed)
+        else { return false }
+        session = made
+        output.setOnFrame { feed.show($0) }
+      }
     }
     session?.arm(on)
     return on
@@ -85,8 +97,10 @@ final class PictureInPicture: NSObject {
   // MARK: from the session
 
   fileprivate func willStart(_ s: Session) {
-    small = s.handle
-    outputs.output(s.handle)?.setSoftware(true)
+    if s.surface == nil {
+      small = s.handle
+      outputs.output(s.handle)?.setSoftware(true)
+    }
     channel.invokeMethod("pip", arguments: ["on": true, "dismissed": false])
   }
 
@@ -119,9 +133,15 @@ private final class Feed {
   let live = Flag()
   private var last = 0.0
 
-  init(layer: AVSampleBufferDisplayLayer, clock: CMTimebase) {
-    self.layer = layer
+  init?() {
+    var made: CMTimebase?
+    CMTimebaseCreateWithSourceClock(
+      allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &made)
+    guard let clock = made else { return nil }
     self.clock = clock
+    layer = AVSampleBufferDisplayLayer()
+    layer.videoGravity = .resizeAspect
+    layer.controlTimebase = clock
   }
 
   func show(_ picture: CVPixelBuffer) {
@@ -155,9 +175,14 @@ private final class Feed {
 @available(iOS 15.0, *)
 private final class Session: NSObject {
   let handle: Int64
-  let feed: Feed
+  /// Exactly one of the two.
+  let surface: PictureSurface?
+  private let feed: Feed?
+  private let layer: AVSampleBufferDisplayLayer
+  private let clock: CMTimebase
   private weak var owner: PictureInPicture?
-  private let view: UIView
+  /// Holds the layer of [feed].
+  private var view: UIView?
   private var controller: AVPictureInPictureController!
 
   private var playing = true
@@ -166,28 +191,40 @@ private final class Session: NSObject {
   /// From the moment iOS says the window opens until it is gone.
   private(set) var shown = false
 
-  init?(handle: Int64, owner: PictureInPicture) {
-    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows }.joined()
-    var made: CMTimebase?
-    CMTimebaseCreateWithSourceClock(
-      allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &made)
-    guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first, let clock = made else { return nil }
+  init(handle: Int64, owner: PictureInPicture, surface: PictureSurface) {
     self.handle = handle
     self.owner = owner
+    self.surface = surface
+    feed = nil
+    layer = surface.picture
+    clock = surface.clock
+    super.init()
+    open()
+  }
 
-    // iOS opens the window by itself only for a layer that is in the app's window: behind Flutter's view, which covers it
-    view = UIView(frame: window.bounds)
-    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    view.isUserInteractionEnabled = false
-    let layer = AVSampleBufferDisplayLayer()
-    layer.videoGravity = .resizeAspect
-    layer.frame = view.bounds
-    layer.controlTimebase = clock
-    view.layer.addSublayer(layer)
-    window.insertSubview(view, at: 0)
-    feed = Feed(layer: layer, clock: clock)
+  init?(handle: Int64, owner: PictureInPicture, feed: Feed) {
+    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows }.joined()
+    guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first else { return nil }
+    self.handle = handle
+    self.owner = owner
+    self.feed = feed
+    surface = nil
+    layer = feed.layer
+    clock = feed.clock
     super.init()
 
+    // iOS opens the window by itself only for a layer that is in the app's window: behind Flutter's view, which covers it
+    let view = UIView(frame: window.bounds)
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.isUserInteractionEnabled = false
+    layer.frame = view.bounds
+    view.layer.addSublayer(layer)
+    window.insertSubview(view, at: 0)
+    self.view = view
+    open()
+  }
+
+  private func open() {
     // the small window needs an app that plays films; mpv asks for the same when it opens the sound
     let audio = AVAudioSession.sharedInstance()
     do {
@@ -199,6 +236,12 @@ private final class Session: NSObject {
     controller = AVPictureInPictureController(
       contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
     controller.delegate = self
+  }
+
+  private func setShown(_ on: Bool) {
+    shown = on
+    feed?.live.on = on
+    surface?.setSmall(on)
   }
 
   func arm(_ on: Bool) {
@@ -219,19 +262,20 @@ private final class Session: NSObject {
 
   func close() {
     arm(false)
-    feed.live.on = false
-    shown = false
+    setShown(false)
     controller.delegate = nil
     if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
-    view.removeFromSuperview()
-    feed.layer.flushAndRemoveImage()
+    // the layer of a surface stays on the screen: iOS must not open the window for it any more
+    controller.contentSource = nil
+    view?.removeFromSuperview()
+    feed?.layer.flushAndRemoveImage()
   }
 
   /// What the window shows: play / pause button, progress, skip buttons.
   func update(playing: Bool, position: Double, duration: Double, rate: Double) {
-    let jumped = abs(CMTimebaseGetTime(feed.clock).seconds - position) > 1
-    if jumped { CMTimebaseSetTime(feed.clock, time: CMTime(seconds: position, preferredTimescale: 600)) }
-    CMTimebaseSetRate(feed.clock, rate: playing ? rate : 0)
+    let jumped = abs(CMTimebaseGetTime(clock).seconds - position) > 1
+    if jumped { CMTimebaseSetTime(clock, time: CMTime(seconds: position, preferredTimescale: 600)) }
+    CMTimebaseSetRate(clock, rate: playing ? rate : 0)
     let changed = jumped || playing != self.playing || duration != self.duration
     self.playing = playing
     self.duration = duration
@@ -244,8 +288,7 @@ extension Session: AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
     NSLog("PictureInPicture: opens")
     restoring = false
-    shown = true
-    feed.live.on = true
+    setShown(true)
     owner?.willStart(self)
   }
 
@@ -271,8 +314,7 @@ extension Session: AVPictureInPictureControllerDelegate {
   }
 
   private func ended() {
-    shown = false
-    feed.live.on = false
+    setShown(false)
     owner?.ended(dismissed: !restoring && UIApplication.shared.applicationState == .background)
   }
 }

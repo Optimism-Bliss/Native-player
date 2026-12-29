@@ -57,6 +57,10 @@ class PlayerSettings {
   /// GPU Next đã không khởi tạo được trên máy này (giữ giữa các lần mở app): Tự động dùng GPU cũ, có ghi log.
   static bool gpuNextFailed = false;
 
+  /// iOS: times in a row the app died while the new libmpv opened its first film ([MpvLibrary.opening]).
+  static int nextDied = 0;
+  static Future<void> saveNextDied() async => (await SharedPreferences.getInstance()).setInt('ps_next_died', nextDied);
+
   /// Android phones: ask for a screen refresh rate that fits the film (24 fps → 120 Hz) while playing.
   static bool phoneFrameRate = true;
 
@@ -124,6 +128,7 @@ class PlayerSettings {
     multiView = p.getBool('ps_multi_view') ?? false;
     renderer = VideoRenderer.parse(p.getString('ps_renderer'));
     gpuNextFailed = p.getBool('ps_gpu_next_failed') ?? false;
+    nextDied = p.getInt('ps_next_died') ?? 0;
     phoneFrameRate = p.getBool('ps_phone_fps') ?? true;
     dlnaCast = p.getBool('ps_dlna') ?? false;
     rememberBrightness = p.getBool('ps_rem_brightness') ?? true;

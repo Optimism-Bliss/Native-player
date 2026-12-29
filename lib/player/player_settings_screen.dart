@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:iconsax_plus/iconsax_plus.dart';
@@ -331,8 +332,9 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
               Platform.isIOS
-                  ? 'GPU Next (thử nghiệm): libmpv mới vẽ bằng Metal — phim HDR lên màn hình đúng HDR, xem được Dolby Vision '
-                        'profile 5. Tự động / GPU cũ: như các bản trước. Áp dụng khi mở lại app.'
+                  ? 'Tự động: chip giải mã rồi iOS hiện thẳng lên màn hình và cửa sổ nhỏ (PiP), HDR giữ nguyên; phim Dolby '
+                        'Vision profile 5 tự chuyển sang GPU Next. GPU Next: mpv vẽ mọi phim bằng Metal, không có cửa sổ nhỏ. '
+                        'GPU cũ: như các bản trước, dùng khi hai cách kia lỗi. Áp dụng khi mở lại app.'
                   : Platform.isAndroid
                   ? 'Tự động: phim thường dùng GPU cũ (nhẹ); phim HDR / Dolby Vision tự chuyển sang GPU Next (libplacebo, '
                         'ánh xạ tông và chuyển đổi Dolby Vision đúng chuẩn). Áp dụng khi mở lại app. Không áp dụng cho Media3.'
@@ -342,7 +344,11 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               PlayerSettings.renderer,
               (v) => _set(() {
                 PlayerSettings.renderer = v;
-                if (v == VideoRenderer.gpuNext) PlayerSettings.gpuNextFailed = false;
+                if (v == VideoRenderer.gpuNext || Platform.isIOS) PlayerSettings.gpuNextFailed = false;
+                if (Platform.isIOS) {
+                  PlayerSettings.nextDied = 0;
+                  unawaited(PlayerSettings.saveNextDied());
+                }
               }),
               icon: IconsaxPlusLinear.video_square,
             ),

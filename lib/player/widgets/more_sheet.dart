@@ -189,6 +189,11 @@ class _MoreSheetState extends State<_MoreSheet> {
           child: Text('Hoạt hình: chỉ tác dụng với phim SDR từ Full HD trở xuống. Bị giật thì chọn mức nhẹ hơn.', style: Theme.of(context).textTheme.bodySmall),
         ),
       ],
+      if (PictureSession.coloursCostPip)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text('Phim đã chỉnh màu không thu vào cửa sổ nhỏ khi rời app.', style: Theme.of(context).textTheme.bodySmall),
+        ),
       slider('Độ sáng', t.brightness, (v) => t.withColour(brightness: v)),
       slider('Tương phản', t.contrast, (v) => t.withColour(contrast: v)),
       slider('Độ đậm màu', t.saturation, (v) => t.withColour(saturation: v)),

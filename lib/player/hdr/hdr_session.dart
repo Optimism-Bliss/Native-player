@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart' show LayerVideoController;
 // ignore: implementation_imports
 import 'package:media_kit_video/src/video_controller/android_video_controller/real.dart' show AndroidVideoController;
 
 import '../../util/log.dart';
 import '../media3_player.dart';
 import '../mpv_library.dart';
+import '../pip.dart';
 import '../player_host.dart';
 import '../player_settings.dart';
 import '../tv_playback_prefs.dart';
@@ -53,6 +55,7 @@ class HdrSession {
   Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
     _alive = alive;
     _iosTenBit = _iosSoftware = false;
+    await MpvLibrary.opening();
     final found = await HdrService.preflight(
       key: key,
       url: url,
@@ -93,10 +96,23 @@ class HdrSession {
   /// Vision played as its HDR base layer) when the setting is "Tự động", for libplacebo's tone mapping. SDR files keep
   /// the legacy renderer. Not when gpu-next already failed to start on this device.
   bool _needsGpuNext(HdrPlan plan) {
+    // iOS shows everything else itself, HDR10 / HLG included
+    if (MpvLibrary.direct) return plan.pipeline == Pipeline.dolbyVisionConvert || _coloured;
     if (!Platform.isAndroid || !PlayerHost.gpuNextAvailable) return false;
     if (plan.forceSoftwareDecode) return true;
     final hdr = plan.baseLayer == BaseLayer.hdr10 || plan.baseLayer == BaseLayer.hlg;
     return hdr && PlayerSettings.renderer == VideoRenderer.auto;
+  }
+
+  bool _coloured = false;
+
+  /// iOS: brightness, contrast and saturation are the work of mpv's renderer. Such a film is drawn by it, without the
+  /// small window (Picture in Picture).
+  Future<void> colours(bool on) async {
+    if (!MpvLibrary.direct || on == _coloured) return;
+    _coloured = on;
+    final plan = current.value;
+    if (plan != null) await apply(plan);
   }
 
   /// Render options changed for the current file, with the values they had before (restored afterwards).
@@ -134,6 +150,13 @@ class HdrSession {
   Future<void> _setVoOverride(String? vo) async {
     if (vo == _voOverride) return;
     final c = await _host.video?.platform.future;
+    if (c is LayerVideoController) {
+      await c.setVoOverride(vo);
+      _voOverride = vo;
+      unawaited(Pip.refresh());
+      appLog('player: vo=${c.vo} cho file này');
+      return;
+    }
     if (c is! AndroidVideoController) return;
     if (vo == 'gpu-next') {
       PlayerHost.perFileGpuNextStarting = true;
@@ -163,6 +186,7 @@ class HdrSession {
   /// The libmpv instance is shared: back to the app's renderer and decoding mode for the next session.
   Future<void> restore() {
     _closed = true;
+    unawaited(MpvLibrary.closed());
     return _serial(_restore);
   }
 
@@ -276,6 +300,7 @@ class HdrSession {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       if (!alive()) return;
     }
+    unawaited(MpvLibrary.worked());
     if (await _iosUnhideTenBit()) return;
     final p = _host.player.platform;
     final Transfer transfer;

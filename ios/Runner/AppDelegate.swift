@@ -17,6 +17,7 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TorBoxStrmLinks") {
       AppLinks.attach(messenger: registrar.messenger())
       ScreenHdr.attach(messenger: registrar.messenger())
+      SoundFocus.attach(messenger: registrar.messenger())
     }
   }
 }
@@ -145,5 +146,69 @@ enum ScreenHdr {
         "hevcHdr10": true,
       ])
     }
+  }
+}
+
+/// A call, another app's sound and headphones pulled out while a film plays (lib/player/sound_focus.dart, same events
+/// as SoundFocus.kt).
+enum SoundFocus {
+  private static var channel: FlutterMethodChannel?
+  /// A film is playing, or paused by a call.
+  private static var taken = false
+
+  static func attach(messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "torboxstrm/sound", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      switch call.method {
+      case "take":
+        taken = true
+        result(take())
+      case "give":
+        // the session stays active: a film paused in the small window has to go on from there
+        taken = false
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    channel = ch
+    let center = NotificationCenter.default
+    center.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main, using: interrupted)
+    center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main, using: routeChanged)
+  }
+
+  /// False: a call is going on.
+  private static func take() -> Bool {
+    let session = AVAudioSession.sharedInstance()
+    do {
+      if session.category != .playback { try session.setCategory(.playback, mode: .moviePlayback) }
+      try session.setActive(true)
+      return true
+    } catch let error as NSError {
+      NSLog("SoundFocus: \(error)")
+      return error.code != AVAudioSession.ErrorCode.insufficientPriority.rawValue
+        && error.code != AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue
+    }
+  }
+
+  private static func interrupted(_ n: Notification) {
+    guard taken, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: raw)
+    else { return }
+    if type == .began {
+      channel?.invokeMethod("interrupted", arguments: nil)
+      return
+    }
+    let options = AVAudioSession.InterruptionOptions(
+      rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+    if options.contains(.shouldResume) { channel?.invokeMethod("back", arguments: nil) }
+  }
+
+  private static func routeChanged(_ n: Notification) {
+    guard taken, let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+      AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+    else { return }
+    channel?.invokeMethod("noisy", arguments: nil)
   }
 }

@@ -6,7 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../util/log.dart';
 
-/// Sound shared with the other apps of a phone or tablet while mpv plays (SoundFocus.kt, SoundFocus.swift): a call or
+/// Sound shared with the other apps of a phone or tablet while mpv plays (SoundFocus.kt, AppDelegate.swift): a call or
 /// another player pauses the film, headphones pulled out too, and after a call it goes on. mpv itself knows none of
 /// this; Media3 does it alone.
 class SoundFocus {
