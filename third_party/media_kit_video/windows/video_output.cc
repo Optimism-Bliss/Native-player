@@ -206,7 +206,7 @@ VideoOutput::~VideoOutput() {
   thread_pool_ref_->Post([]() {}).wait();
   auto promise = std::promise<void>();
   // Also without a texture (0, a failed |Resize|): Flutter's raster thread may
-  // not be done yet with the one before.
+  // not be done yet with the one before. |texture_| lives until after this.
   registrar_->texture_registrar()->UnregisterTexture(texture_id_, [&]() {
     thread_pool_ref_->Post([&]() {
       std::cout << "media_kit: VideoOutput: Free Texture: " << texture_id_
@@ -216,11 +216,7 @@ VideoOutput::~VideoOutput() {
       {
         std::lock_guard<std::mutex> lock(textures_mutex_);
         texture_id_ = 0;
-        texture_variants_.clear();
-        // H/W
-        textures_.clear();
-        // S/W
-        pixel_buffer_textures_.clear();
+        texture_.reset();
       }
       // Free (call destructor) |ANGLESurfaceManager| through the thread
       // pool. This will ensure synchronized EGL or ANGLE usage & won't
@@ -349,19 +345,17 @@ void VideoOutput::FreeTexture() {
   if (id == 0) {
     return;
   }
+  std::shared_ptr<Texture> texture;
   {
     std::lock_guard<std::mutex> lock(textures_mutex_);
     texture_id_ = 0;
+    texture = std::move(texture_);
+    texture_.reset();
   }
-  // Not under the lock: Flutter may call back from here.
-  registrar_->texture_registrar()->UnregisterTexture(id, [this, id]() {
+  // Not under the lock: Flutter may call back from here. The callback holds the
+  // texture: it is deleted along with it.
+  registrar_->texture_registrar()->UnregisterTexture(id, [texture, id]() {
     std::cout << "media_kit: VideoOutput: Free Texture: " << id << std::endl;
-    std::lock_guard<std::mutex> lock(textures_mutex_);
-    texture_variants_.erase(id);
-    // H/W
-    textures_.erase(id);
-    // S/W
-    pixel_buffer_textures_.erase(id);
   });
 }
 
@@ -371,66 +365,59 @@ void VideoOutput::CreateTexture(int64_t required_width,
   // now. It waits until the new texture is complete, and gets nothing for the
   // old one.
   std::lock_guard<std::mutex> lock(textures_mutex_);
-  // Known only after the texture is registered.
-  auto id = std::make_shared<int64_t>(0);
-  std::unique_ptr<flutter::TextureVariant> texture_variant;
-  // H/W
-  std::unique_ptr<FlutterDesktopGpuSurfaceDescriptor> texture;
-  // S/W
-  std::unique_ptr<FlutterDesktopPixelBuffer> pixel_buffer_texture;
+  auto texture = std::make_shared<Texture>();
+  // The callbacks are part of |texture|, no reference to it (a cycle).
+  const auto* self = texture.get();
   if (surface_manager_ != nullptr) {
     // Destroy internal ID3D11Texture2D & EGLSurface & create new with updated
     // dimensions while preserving previous EGLDisplay & EGLContext.
     surface_manager_->SetSize(static_cast<int32_t>(required_width),
                               static_cast<int32_t>(required_height));
-    texture = std::make_unique<FlutterDesktopGpuSurfaceDescriptor>();
-    texture->struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
-    texture->handle = surface_manager_->handle();
-    texture->width = texture->visible_width = surface_manager_->width();
-    texture->height = texture->visible_height = surface_manager_->height();
-    texture->release_context = nullptr;
-    texture->release_callback = [](void*) {};
-    texture->format = kFlutterDesktopPixelFormatBGRA8888;
-    texture_variant =
+    auto& surface = texture->surface;
+    surface.struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+    surface.handle = surface_manager_->handle();
+    surface.width = surface.visible_width = surface_manager_->width();
+    surface.height = surface.visible_height = surface_manager_->height();
+    surface.release_context = nullptr;
+    surface.release_callback = [](void*) {};
+    surface.format = kFlutterDesktopPixelFormatBGRA8888;
+    texture->variant =
         std::make_unique<flutter::TextureVariant>(flutter::GpuSurfaceTexture(
             kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
-            [this, id](auto, auto) -> const FlutterDesktopGpuSurfaceDescriptor* {
+            [this, self](auto,
+                         auto) -> const FlutterDesktopGpuSurfaceDescriptor* {
               std::lock_guard<std::mutex> lock(textures_mutex_);
-              if (*id == 0 || *id != texture_id_) {
+              if (self != texture_.get()) {
                 return nullptr;
               }
               surface_manager_->Read();
-              return textures_.at(*id).get();
+              return &self->surface;
             }));
   } else {
-    pixel_buffer_texture = std::make_unique<FlutterDesktopPixelBuffer>();
-    pixel_buffer_texture->buffer = pixel_buffer_.get();
-    pixel_buffer_texture->width = static_cast<size_t>(required_width);
-    pixel_buffer_texture->height = static_cast<size_t>(required_height);
-    pixel_buffer_texture->release_context = nullptr;
-    pixel_buffer_texture->release_callback = [](void*) {};
-    texture_variant =
+    auto& pixels = texture->pixels;
+    pixels.buffer = pixel_buffer_.get();
+    pixels.width = static_cast<size_t>(required_width);
+    pixels.height = static_cast<size_t>(required_height);
+    pixels.release_context = nullptr;
+    pixels.release_callback = [](void*) {};
+    texture->variant =
         std::make_unique<flutter::TextureVariant>(flutter::PixelBufferTexture(
-            [this, id](auto, auto) -> const FlutterDesktopPixelBuffer* {
+            [this, self](auto, auto) -> const FlutterDesktopPixelBuffer* {
               std::lock_guard<std::mutex> lock(textures_mutex_);
-              if (*id == 0 || *id != texture_id_) {
+              if (self != texture_.get()) {
                 return nullptr;
               }
-              return pixel_buffer_textures_.at(*id).get();
+              return &self->pixels;
             }));
   }
   // Register new texture.
-  *id = registrar_->texture_registrar()->RegisterTexture(texture_variant.get());
-  std::cout << "media_kit: VideoOutput: Create Texture: " << *id << std::endl;
-  if (texture != nullptr) {
-    textures_.emplace(*id, std::move(texture));
-  } else {
-    pixel_buffer_textures_.emplace(*id, std::move(pixel_buffer_texture));
-  }
-  texture_variants_.emplace(*id, std::move(texture_variant));
+  const auto id =
+      registrar_->texture_registrar()->RegisterTexture(texture->variant.get());
+  std::cout << "media_kit: VideoOutput: Create Texture: " << id << std::endl;
+  texture_ = std::move(texture);
   texture_width_ = required_width;
   texture_height_ = required_height;
-  texture_id_ = *id;
+  texture_id_ = id;
 }
 
 std::pair<int64_t, int64_t> VideoOutput::RequiredSize() {
