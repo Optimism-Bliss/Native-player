@@ -13,4 +13,5 @@ gen() {
 }
 gen "$1" 1280 720 240 wide.mkv & gen "$1" 1920 800 60 scope.mkv & wait
 ffmpeg -v error -y -f lavfi -i "testsrc2=s=3840x2160:r=60:d=70" -f lavfi -i "sine=440:d=70:r=48000" -vf "drawbox=0:0:iw:ih:red:36,format=yuv420p" -c:v libx264 -preset ultrafast -b:v 25M -g 120 -c:a aac "$1/media/uhd60.mp4"
+ffmpeg -v error -y -i "$1/media/uhd60.mp4" -c copy -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0 "$1/media/uhd60tag.mp4"
 ls -l "$1/media"

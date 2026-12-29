@@ -352,13 +352,15 @@ Future<void> run() async {
   if (Platform.isAndroid) {
     nav.currentState!.pop();
     await wait(900);
-    await openPlayer(['uhd60.mp4'], start: const Duration(seconds: 5));
-    await log('4K60: vo=${await prop('current-vo')} hwdec=${await prop('hwdec-current')} osd=${await prop('osd-width')}x${await prop('osd-height')} dscale=${await prop('dscale')} cscale=${await prop('cscale')}');
-    await measure('4K60', () async {}, ms: 8000);
-    await log('4K60 fps=${await prop('estimated-vf-fps')} drops=${await prop('frame-drop-count')}/${await prop('decoder-frame-drop-count')}');
-    await shot('uhd60');
+    for (final (name, clip) in [('uhd60', 'uhd60.mp4'), ('uhd60tag', 'uhd60tag.mp4')]) {
+    await openPlayer([clip], start: const Duration(seconds: 5));
+    await log('$name 4K60: vo=${await prop('current-vo')} hwdec=${await prop('hwdec-current')} osd=${await prop('osd-width')}x${await prop('osd-height')} dscale=${await prop('dscale')} cscale=${await prop('cscale')} prim=${await prop('video-params/primaries')} mat=${await prop('video-params/colormatrix')}');
+    await measure('4K60 $name', () async {}, ms: 8000);
+    await log('$name 4K60 fps=${await prop('estimated-vf-fps')} drops=${await prop('frame-drop-count')}/${await prop('decoder-frame-drop-count')}');
+    await shot(name);
     nav.currentState!.pop();
     await wait(900);
+    }
     await openPlayer(['wide.mkv', 'scope.mkv'], start: const Duration(seconds: 15));
     await log('after 4K: hwdec=${await prop('hwdec-current')} dscale=${await prop('dscale')} cscale="${await prop('cscale')}"');
     await shot('after_uhd');
