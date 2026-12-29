@@ -5,23 +5,26 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../util/format.dart';
 import '../audio_tuning.dart';
+import '../picture_session.dart';
+import '../picture_tuning.dart';
 import '../playback_controller.dart';
 import '../player_settings.dart';
 import '../skip_marks.dart';
 import '../skip_session.dart';
 import '../watch_guard.dart';
 
-/// Sleep timer, opening / ending marks and sound adjustments. [onLock]: touch screens.
-Future<void> showMoreSheet(BuildContext context, PlaybackController c, SkipSession skip, {VoidCallback? onLock}) => showModalBottomSheet<void>(
+/// Sleep timer, opening / ending marks, picture and sound adjustments. [onLock]: touch screens.
+Future<void> showMoreSheet(BuildContext context, PlaybackController c, SkipSession skip, {PictureSession? picture, VoidCallback? onLock}) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
-  builder: (context) => _MoreSheet(c: c, skip: skip, onLock: onLock),
+  builder: (context) => _MoreSheet(c: c, skip: skip, picture: picture, onLock: onLock),
 );
 
 class _MoreSheet extends StatefulWidget {
-  const _MoreSheet({required this.c, required this.skip, this.onLock});
+  const _MoreSheet({required this.c, required this.skip, this.picture, this.onLock});
   final PlaybackController c;
   final SkipSession skip;
+  final PictureSession? picture;
   final VoidCallback? onLock;
 
   @override
@@ -69,6 +72,7 @@ class _MoreSheetState extends State<_MoreSheet> {
             ),
           ..._sleep(),
           if (skip.canMark) ..._marks(),
+          if (widget.picture case final p?) ..._picture(p),
           if (!c.isMedia3) ..._sound(),
         ],
       ),
@@ -144,6 +148,51 @@ class _MoreSheetState extends State<_MoreSheet> {
         ),
         if (known.isNotEmpty) ActionChip(label: const Text('Xoá mốc'), onPressed: () => _mark(const SkipMarks(), 'Đã xoá mốc của bộ này')),
       ]),
+    ];
+  }
+
+  List<Widget> _picture(PictureSession p) {
+    final t = p.tuning;
+    void set(PictureTuning next) {
+      unawaited(p.change(next));
+      setState(() {});
+    }
+
+    Widget slider(String label, int value, PictureTuning Function(int) next) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          SizedBox(width: 96, child: Text(label)),
+          Expanded(
+            child: Slider(
+              value: value.toDouble(),
+              min: -PictureTuning.range.toDouble(),
+              max: PictureTuning.range.toDouble(),
+              divisions: PictureTuning.range,
+              onChanged: (v) => set(next(v.round())),
+            ),
+          ),
+          SizedBox(width: 40, child: Text('${value > 0 ? '+' : ''}$value', textAlign: TextAlign.end)),
+        ],
+      ),
+    );
+
+    return [
+      _head(skip.canMark ? 'Hình ảnh · nhớ riêng cho bộ này' : 'Hình ảnh · nhớ riêng cho phim này'),
+      if (PictureSession.canSharpen) ...[
+        _chips([
+          for (final v in Sharpen.values)
+            ChoiceChip(label: Text(v == Sharpen.off ? 'Không làm nét' : v.label), selected: p.sharpen == v, onSelected: (_) => set(t.withSharpen(v))),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text('Hoạt hình: chỉ tác dụng với phim SDR từ Full HD trở xuống. Bị giật thì chọn mức nhẹ hơn.', style: Theme.of(context).textTheme.bodySmall),
+        ),
+      ],
+      slider('Độ sáng', t.brightness, (v) => t.withColour(brightness: v)),
+      slider('Tương phản', t.contrast, (v) => t.withColour(contrast: v)),
+      slider('Độ đậm màu', t.saturation, (v) => t.withColour(saturation: v)),
+      if (!t.isDefault) _chips([ActionChip(label: const Text('Về mặc định'), onPressed: () => set(const PictureTuning()))]),
     ];
   }
 

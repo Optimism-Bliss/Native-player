@@ -29,6 +29,7 @@ import 'page_link.dart';
 import 'playback_controller.dart';
 import 'player_host.dart';
 import 'widgets/debug_overlay.dart';
+import 'picture_session.dart';
 import 'skip_session.dart';
 import 'watch_guard.dart';
 import 'widgets/more_sheet.dart';
@@ -189,6 +190,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   SkipSession? _skip;
+  PictureSession? _picture;
   final _guard = WatchGuard.instance;
   bool _locked = false;
 
@@ -201,7 +203,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _guardAnswered() => _guard.stopped.value = null;
 
   void _startGuard() {
-    setState(() => _skip = SkipSession(c));
+    setState(() {
+      _skip = SkipSession(c);
+      if (!c.isMedia3) _picture = PictureSession(c);
+    });
     _guard.attach(pause: _guardPause, say: c.say);
     c.index.addListener(_guardAnswered);
     c.error.addListener(_unlockOnError);
@@ -209,6 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _stopGuard() {
     _skip?.dispose();
+    _picture?.dispose();
     _guard.detach(_guardPause);
     if (_skip == null) return;
     c.index.removeListener(_guardAnswered);
@@ -987,9 +993,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 // before a resize is done.
                 final aspect = box.maxHeight > 0 ? box.maxWidth / box.maxHeight : null;
                 final fit = _fit;
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill),
-                );
+                final pixels = box.biggest * MediaQuery.devicePixelRatioOf(context);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill);
+                  _picture?.box(pixels);
+                });
                 return _freeform(
                   Video(
                     controller: c.video!,
@@ -1225,7 +1233,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               final skip = _skip;
               if (skip == null) return;
               _hideTimer?.cancel();
-              await showMoreSheet(context, c, skip, onLock: _touch && !isTvDevice ? _lock : null);
+              await showMoreSheet(context, c, skip, picture: _picture, onLock: _touch && !isTvDevice ? _lock : null);
               if (mounted && _overlay) _restartHideTimer();
             },
             icon: const Icon(IconsaxPlusLinear.more),

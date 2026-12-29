@@ -60,6 +60,10 @@ abstract class PlatformVideoController {
     padAspect = aspect;
   }
 
+  /// TorBox STRM: draw the video output at this size (screen pixels), so that mpv does the scaling to the screen and
+  /// not Flutter. `null`: output = video size, see [padAspect]. Default: not supported (no-op).
+  Future<void> setOutputSize((int, int)? size) async {}
+
   final Stopwatch _padClock = Stopwatch()..start();
   int _padRequest = 0;
   Duration? _padLast;

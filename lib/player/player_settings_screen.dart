@@ -11,6 +11,8 @@ import 'pip.dart';
 import 'player_host.dart';
 import 'hdr/renderer.dart';
 import 'mpv_library.dart';
+import 'picture_session.dart';
+import 'picture_tuning.dart';
 import 'player_settings.dart';
 import 'subtitle_style.dart';
 import 'tv_playback_prefs.dart';
@@ -316,6 +318,16 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
           ],
           if (Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.hasNext) ...[
             _header('Hình ảnh (mpv)'),
+            if (PictureSession.canSharpen)
+              _choices<Sharpen>(
+                'Làm nét hình',
+                'Cho mọi phim chưa chọn riêng (đổi riêng từng bộ: nút ⋯ trong trình phát). Phim thường: phóng hình đúng cỡ màn hình. '
+                    'Hoạt hình: thêm Anime4K cho phim từ Full HD trở xuống, càng mạnh càng cần card đồ hoạ khoẻ.',
+                [for (final v in Sharpen.values) (v, v.label)],
+                PlayerSettings.sharpen,
+                (v) => _set(() => PlayerSettings.sharpen = v),
+                icon: IconsaxPlusLinear.magicpen,
+              ),
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
               Platform.isIOS

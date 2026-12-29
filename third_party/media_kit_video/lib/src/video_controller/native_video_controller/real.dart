@@ -99,7 +99,7 @@ class NativeVideoController extends PlatformVideoController {
         videoParamsHeight = height;
         // a size fixed with setSize() wins
         if (this.width != null && this.height != null) return;
-        final (w, h) = PlatformVideoController.paddedSize(width, height, padAspect);
+        final (w, h) = _outputSize ?? PlatformVideoController.paddedSize(width, height, padAspect);
 
         await _channel.invokeMethod(
           'VideoOutputManager.SetSize',
@@ -117,11 +117,24 @@ class NativeVideoController extends PlatformVideoController {
   Future<void> setPadAspect(double? aspect) async {
     if (aspect == padAspect) return;
     padAspect = aspect;
+    if (_outputSize == null) await _resize();
+  }
+
+  (int, int)? _outputSize;
+
+  @override
+  Future<void> setOutputSize((int, int)? size) async {
+    if (size == _outputSize) return;
+    _outputSize = size;
+    await _resize();
+  }
+
+  Future<void> _resize() async {
     if (!await padTurn()) return;
     await lock.synchronized(() async {
       final vw = videoParamsWidth, vh = videoParamsHeight;
       if (vw == null || vh == null || (width != null && height != null)) return;
-      final (w, h) = PlatformVideoController.paddedSize(vw, vh, padAspect);
+      final (w, h) = _outputSize ?? PlatformVideoController.paddedSize(vw, vh, padAspect);
       final handle = await player.handle;
       await _channel.invokeMethod(
         'VideoOutputManager.SetSize',

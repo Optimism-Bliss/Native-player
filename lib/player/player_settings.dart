@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hdr/renderer.dart';
+import 'picture_tuning.dart';
 
 import '../util/tv_mode.dart';
 
@@ -37,6 +38,9 @@ class PlayerSettings {
   /// "Bạn vẫn đang xem chứ?" before the next episode after so many hours without a touch (0 = never).
   static int askAfterHours = 3;
   static const askChoices = [0, 2, 3, 4];
+
+  /// Desktop: how the picture is enlarged, for shows without a choice of their own.
+  static Sharpen sharpen = Sharpen.off;
 
   /// libmpv: speech made clearer by an equalizer.
   static bool clearVoice = false;
@@ -115,6 +119,7 @@ class PlayerSettings {
     autoSkip = p.getBool('ps_auto_skip') ?? false;
     askAfterHours = p.getInt('ps_ask_hours') ?? 3;
     clearVoice = p.getBool('ps_clear_voice') ?? false;
+    sharpen = Sharpen.parse(p.getString('ps_sharpen'));
     autoPip = p.getBool('ps_auto_pip') ?? true;
     multiView = p.getBool('ps_multi_view') ?? false;
     renderer = VideoRenderer.parse(p.getString('ps_renderer'));
@@ -145,6 +150,7 @@ class PlayerSettings {
     await p.setBool('ps_auto_skip', autoSkip);
     await p.setInt('ps_ask_hours', askAfterHours);
     await p.setBool('ps_clear_voice', clearVoice);
+    await p.setString('ps_sharpen', sharpen.name);
     await p.setBool('ps_auto_pip', autoPip);
     await p.setBool('ps_multi_view', multiView);
     await p.setString('ps_renderer', renderer.name);

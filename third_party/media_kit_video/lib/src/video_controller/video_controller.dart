@@ -167,6 +167,12 @@ class VideoController {
     return instance.setPadAspect(aspect);
   }
 
+  /// TorBox STRM: see [PlatformVideoController.setOutputSize].
+  Future<void> setOutputSize((int, int)? size) async {
+    final instance = await platform.future;
+    return instance.setOutputSize(size);
+  }
+
   /// A [Future] that completes when the first video frame has been rendered.
   Future<void> get waitUntilFirstFrameRendered async {
     final instance = await platform.future;
