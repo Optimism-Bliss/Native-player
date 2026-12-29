@@ -157,6 +157,13 @@ Future<void> run() async {
 
   await open('scope.mkv', start: const Duration(seconds: 15));
   await shot('b_sharp_film');
+  // sharpening follows the window size: a new texture for every step
+  for (var i = 0; i < 150; i++) {
+    await windowManager.setSize(Size(1160.0 - (i % 50) * 8, 760.0 - (i % 50) * 5));
+    await wait(40);
+  }
+  await wait(1500);
+  await shot('b_sharp_dragged');
   await close();
   await const PictureTuning(sharpen: Sharpen.animeLight, saturation: 30).save('wide.mkv');
   await open('wide.mkv', start: const Duration(seconds: 15));
@@ -176,12 +183,12 @@ Future<void> run() async {
   await close();
 
   final before = ProcessInfo.currentRss;
-  for (var i = 0; i < 10; i++) {
-    await open(i.isEven ? 'wide.mkv' : 'scope.mkv', start: Duration(seconds: 5 + i), settle: 700);
-    await close(1200);
+  for (var i = 0; i < 40; i++) {
+    await open(const ['wide.mkv', 'scope.mkv', 'up.mp4', 'ten.mkv'][i % 4], start: Duration(seconds: 5 + i % 9), settle: 300);
+    await close(500);
     await log('open/close $i $mb');
   }
-  await log('growth over 10 films: ${(ProcessInfo.currentRss - before) >> 20} MB');
+  await log('growth over 40 films: ${(ProcessInfo.currentRss - before) >> 20} MB');
   await open('wide.mkv');
   await shot('d_last');
   // the window closes while a film plays, as with the X button
