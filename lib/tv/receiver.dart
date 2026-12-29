@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../bridge.dart';
 import '../connect_code.dart';
+import '../player/watch_guard.dart';
 import '../player/player_screen.dart';
 import '../player/real_tracks.dart';
 import '../player/widgets/track_sheets.dart';
@@ -408,6 +409,7 @@ class TvReceiver {
   }
 
   Future<String?> _command(Map<String, Object?> body) async {
+    WatchGuard.instance.touch();
     final c = remote.controller;
     final action = body['action'];
     // phone as the TV's remote: works on every screen, playing or not

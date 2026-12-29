@@ -29,7 +29,12 @@ import 'page_link.dart';
 import 'playback_controller.dart';
 import 'player_host.dart';
 import 'widgets/debug_overlay.dart';
+import 'skip_session.dart';
+import 'watch_guard.dart';
+import 'widgets/more_sheet.dart';
 import 'widgets/progress_bar.dart';
+import 'widgets/touch_layer.dart';
+import 'widgets/watch_overlays.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/track_sheets.dart';
 
@@ -155,10 +160,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _ready.then((_) {
       if (!mounted) return;
       _applyFit();
+      _startGuard();
       unawaited(_restoreLevels());
       Pip.follow(c.player);
       _playingSub = c.player.stream.playing.listen((playing) {
         if (playing && _overlay) _restartHideTimer();
+        if (playing) _guardAnswered(); // started again, here or from the phone
         _armPip(playing);
       });
       // the window takes the film's shape, known only once the file is open
@@ -179,6 +186,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _armPip(bool playing) {
     final w = c.player.state.width ?? 16, h = c.player.state.height ?? 9;
     Pip.arm(playing && PlayerSettings.autoPip, width: w, height: h);
+  }
+
+  SkipSession? _skip;
+  final _guard = WatchGuard.instance;
+  bool _locked = false;
+
+  /// Speed before a finger was held down ([TouchLayer.onHold]).
+  double? _rateBeforeHold;
+
+  Future<void> _guardPause() => c.player.pause();
+
+  /// Another episode is on, chosen here or on the phone: nothing left to ask.
+  void _guardAnswered() => _guard.stopped.value = null;
+
+  void _startGuard() {
+    setState(() => _skip = SkipSession(c));
+    _guard.attach(pause: _guardPause, say: c.say);
+    c.index.addListener(_guardAnswered);
+    c.error.addListener(_unlockOnError);
+  }
+
+  void _stopGuard() {
+    _skip?.dispose();
+    _guard.detach(_guardPause);
+    if (_skip == null) return;
+    c.index.removeListener(_guardAnswered);
+    c.error.removeListener(_unlockOnError);
+  }
+
+  void _unlockOnError() {
+    if (mounted && _locked && c.error.value != null) setState(() => _locked = false);
+  }
+
+  void _resumeFromGuard(GuardStop stop) {
+    _guard.resume();
+    if (stop == GuardStop.sleepTimer || !c.hasNext) {
+      c.player.play();
+    } else {
+      c.next();
+    }
+  }
+
+  void _lock() {
+    setState(() => _locked = true);
+    _setOverlay(false);
+  }
+
+  Future<void> _onHold(bool on) async {
+    if (on) {
+      _rateBeforeHold = c.player.state.rate;
+      await c.player.setRate(TouchLayer.holdRate);
+    } else if (_rateBeforeHold != null) {
+      final back = _rateBeforeHold!;
+      await c.player.setRate(back);
+      _rateBeforeHold = null;
+    }
   }
 
   AppLifecycleListener? _lifecycle;
@@ -229,7 +292,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       later();
     });
     _rateSub = p.stream.rate.listen((r) {
-      if (!PlayerSettings.rememberRate) return;
+      if (!PlayerSettings.rememberRate || _rateBeforeHold != null) return;
       PlayerSettings.lastRate = r;
       later();
     });
@@ -248,6 +311,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ..controller = null
         ..close = null;
     }
+    _stopGuard();
     _hideTimer?.cancel();
     _seekFlashTimer?.cancel();
     _levelTimer?.cancel();
@@ -288,6 +352,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showOverlay([bool show = true]) {
+    if (_locked && show) return; // keys of a headset or keyboard still work, without bringing the buttons back
     if (_overlay != show) _setOverlay(show);
     if (show) _restartHideTimer();
   }
@@ -683,11 +748,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    _guard.touch();
     final key = event.logicalKey;
     final repeat = event is KeyRepeatEvent;
     void act(VoidCallback f) {
       f();
       _showOverlay();
+    }
+
+    final stop = _guard.stopped.value;
+    if (stop != null && !repeat && (_select.contains(key) || key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.mediaPlayPause)) {
+      _resumeFromGuard(stop);
+      return KeyEventResult.handled;
     }
 
     if (isTvDevice) {
@@ -810,6 +882,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (key == LogicalKeyboardKey.arrowRight) {
       _seek(PlayerSettings.seekBack);
     } else if (!repeat) {
+      // OK takes the button on screen ("Bỏ qua mở đầu"), as the controls are hidden
+      final part = _skip?.current.value;
+      if (part != null && _select.contains(key)) {
+        unawaited(_skip!.skip(part));
+        return KeyEventResult.handled;
+      }
       if (_select.contains(key)) c.player.playOrPause();
       _showOverlay();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -840,6 +918,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_locked) return c.say('Màn hình đang khoá, chạm để hiện nút mở');
         // TV remote: first Back shows the info / controls, a second Back (controls shown) leaves
         if (isTvDevice && !_overlay && c.initialized) {
           _showOverlay();
@@ -883,6 +962,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _buildPlayer(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _guard.touch(),
+      onPointerHover: (_) => _guard.touch(),
+      child: _playerStack(context),
+    );
+  }
+
+  Widget _playerStack(BuildContext context) {
     return MouseRegion(
       cursor: _overlay ? SystemMouseCursors.basic : SystemMouseCursors.none,
       onHover: _touch ? null : (_) => _showOverlay(),
@@ -929,6 +1016,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Column(children: [_topBar(context), const Spacer(), _bottomPanel(context)]),
               ),
             ),
+          if (_skip != null && !_locked && !Pip.active.value) SkipButton(session: _skip!, raised: _overlay),
           _seekIndicator(),
           if (_touch) _levelIndicator(),
           ValueListenableBuilder<String?>(
@@ -952,6 +1040,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
           ),
+          ValueListenableBuilder<GuardStop?>(
+            valueListenable: _guard.stopped,
+            builder: (context, stop, _) => stop == null || Pip.active.value
+                ? const SizedBox.shrink()
+                : GuardPrompt(stop: stop, onResume: () => _resumeFromGuard(stop), onLeave: _close),
+          ),
           ValueListenableBuilder<String?>(
             valueListenable: c.error,
             builder: (context, err, _) => err == null
@@ -965,8 +1059,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _gestureLayer() {
     if (_touch) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      if (_locked) return LockLayer(onUnlock: () => setState(() => _locked = false));
+      return TouchLayer(
+        position: () => c.player.state.position,
+        duration: () => c.player.state.duration,
+        playing: () => c.player.state.playing,
+        swipeSeek: PlayerSettings.swipeSeek && _fit != VideoFit.free,
+        holdSpeed: PlayerSettings.holdSpeed,
+        onSeek: c.player.seek,
+        onHold: _onHold,
         onTap: () => _showOverlay(!_overlay),
         onDoubleTapDown: (d) {
           if (!PlayerSettings.doubleTapSeek) return;
@@ -980,8 +1081,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             c.player.playOrPause();
           }
         },
-        onDoubleTap: () {},
-        // One recognizer for both: Flutter does not combine drag and scale.
+        // One recognizer for both ([TouchLayer]): Flutter does not combine drag and scale.
         // Two fingers pinch (fill/fit), one finger swiping vertically sets
         // brightness (left half) or volume (right half).
         onScaleStart: _onScaleStart,
@@ -1117,6 +1217,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onPressed: _castDlna,
               icon: const Icon(IconsaxPlusLinear.screenmirroring),
             ),
+          if (_touch && !isTvDevice && MediaQuery.sizeOf(context).width >= 600)
+            IconButton(tooltip: 'Khoá màn hình', onPressed: _lock, icon: const Icon(IconsaxPlusLinear.lock_1)),
+          IconButton(
+            tooltip: 'Hẹn giờ tắt, bỏ qua mở đầu, âm thanh',
+            onPressed: () async {
+              final skip = _skip;
+              if (skip == null) return;
+              _hideTimer?.cancel();
+              await showMoreSheet(context, c, skip, onLock: _touch && !isTvDevice ? _lock : null);
+              if (mounted && _overlay) _restartHideTimer();
+            },
+            icon: const Icon(IconsaxPlusLinear.more),
+          ),
           IconButton(
             tooltip: 'Cài đặt trình phát',
             onPressed: () async {

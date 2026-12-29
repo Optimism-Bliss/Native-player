@@ -36,7 +36,8 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 - Điều khiển kiểu Fladder: dải mờ trên/dưới, "Kết thúc lúc …", thẻ thông tin (độ phân giải · codec · HDR10/HLG), thanh tiến độ có phần đã tải, nút ±10/30 giây, tập trước/sau, âm lượng, toàn màn hình.
 - Chọn audio/phụ đề (track nhúng và phụ đề từ server), chỉnh độ trễ và cỡ chữ phụ đề. libass vẽ mọi định dạng phụ đề, kể cả ASS có style. Phụ đề tự đẩy lên khi bảng điều khiển hiện.
 - Desktop: click để phát/dừng, double-click để toàn màn hình. Phím: Space/K, ←/→ ±5 s, J/L −10/+30 s, ↑/↓ âm lượng, M tắt tiếng, F/F11 toàn màn hình, N/P tập sau/trước, Esc thoát.
-- Cảm ứng: chạm để hiện/ẩn điều khiển, chạm đúp trái/phải để tua ±10 s.
+- Cảm ứng: chạm để hiện/ẩn điều khiển, chạm đúp trái/phải để tua ±10 s, vuốt ngang để tua, giữ tay để chạy 2×, khoá màn hình.
+- Nút ⋯: hẹn giờ tắt, đánh dấu mở đầu / kết phim cho cả bộ, rõ lời thoại, chỉnh lệch tiếng. File có tên chương thì nút "Bỏ qua mở đầu" tự hiện.
 - Hộp "Thông tin phát" hiện container, codec, pixel format, màu/HDR, giải mã phần cứng. Dùng nó khi kiểm thử trên thiết bị thật.
 - Phát trên TV: app trên Android TV hiện mã QR; điện thoại quét để kết nối, rồi chọn "Phát trên TV" khi bấm ▶. TV phát thẳng từ server, điện thoại làm điều khiển (tua, đổi tập, âm thanh, phụ đề, gõ chữ). TV chỉ nhận phim từ điện thoại, không duyệt thư viện trên TV. Remote TV: ◀ ▶ tua, OK phát/dừng, Back thoát.
 - Phát lên TV qua **DLNA** (tuỳ chọn, mặc định tắt; bật ở Cài đặt trình phát → Phát lên TV): tìm TV trong mạng nhà, chỉnh âm lượng và phụ đề trên TV. TV không phát được bản đang chọn thì app đề xuất bản khác. Chi tiết: [`docs/dlna.md`](docs/dlna.md).
