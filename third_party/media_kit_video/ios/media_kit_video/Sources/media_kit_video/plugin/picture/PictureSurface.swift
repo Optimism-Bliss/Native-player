@@ -50,9 +50,11 @@ final class PictureSurface: NSObject {
     area.addSublayer(picture)
     root.addSublayer(area)
     root.addSublayer(subtitles)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(mayHaveLost),
-      name: .AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChange, object: picture)
+    if #available(iOS 14.0, *) {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(mayHaveLost),
+        name: .AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChange, object: picture)
+    }
   }
 
   // MARK: app side, main thread
@@ -80,6 +82,7 @@ final class PictureSurface: NSObject {
   /// The picture has to be shown again (the app is back on the screen, or the system dropped it).
   func redraw() { change { lost = true } }
 
+  @available(iOS 14.0, *)
   @objc private func mayHaveLost() {
     if picture.requiresFlushToResumeDecoding { redraw() }
   }
