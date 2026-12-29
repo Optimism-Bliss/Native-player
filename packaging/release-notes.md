@@ -5,6 +5,11 @@
 - Phim Dolby Vision profile 5 và phim đã chỉnh màu trong nút **⋯** không thu vào cửa sổ nhỏ được.
 - Nếu hình bị đen hoặc lạ trên iPhone / iPad: Cài đặt trình phát → Bộ kết xuất video → **GPU cũ**, rồi mở lại app.
 
+**Sửa lỗi**
+- **Windows:** app không còn tự thoát khi chuyển giữa hai phim khác cỡ hình.
+- **Windows, Linux:** chọn bộ kết xuất "GPU cũ" giờ mới có tác dụng; phim HDR / Dolby Vision được xử lý đúng theo bộ kết xuất đang chạy.
+- **iPhone / iPad:** tắt "Hình trong hình" thì rời app phim không còn tự thu nhỏ.
+
 Phần iPhone / iPad chưa thử trên máy thật.
 
 **Có gì mới trong 2.6.1**
