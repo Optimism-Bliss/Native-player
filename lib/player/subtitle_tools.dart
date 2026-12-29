@@ -107,11 +107,11 @@ class SubtitleTranslator {
     _poll = Timer(Duration(seconds: seconds), () => unawaited(_send()));
   }
 
+  /// Nothing more is asked; answers still on their way are dropped.
   void dispose() {
     _poll?.cancel();
     _source = null;
-    target.dispose();
-    state.dispose();
+    _req++;
   }
 }
 
@@ -195,9 +195,10 @@ class SubtitleTiming {
     await correct(1, Duration.zero);
   }
 
+  /// Nothing more is asked; answers still on their way are dropped.
   void dispose() {
     _poll?.cancel();
     _source = null;
-    state.dispose();
+    _req++;
   }
 }

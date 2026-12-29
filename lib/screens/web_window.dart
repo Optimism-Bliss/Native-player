@@ -32,6 +32,12 @@ class WebWindow {
   /// Navigations to other sites (opened in the system browser instead).
   void Function(Uri uri)? onExternal;
 
+  /// The page could not be loaded; the window shows the browser's own error page, address included.
+  void Function(String message)? onLoadError;
+
+  /// A page is there (again).
+  void Function()? onLoaded;
+
   final ValueNotifier<bool> isOpen = ValueNotifier(false);
   Webview? _w;
 
@@ -112,7 +118,29 @@ class WebWindow {
     await created.addScriptToExecuteOnDocumentCreated(_shim());
     created.addJavaScriptMessageHandler('torboxCall', _onMessage);
     await created.setOnUrlRequestCallback(_allow);
-    created.onLoadError.listen((e) => appLog('web window load error ${e.kind.name}: ${e.description}'));
+    // a failure is reported before the end of the loading it belongs to
+    var loading = false, failed = false;
+    created.navigationState.addListener(() {
+      final now = created.navigationState.value.isLoading;
+      if (now == loading) return;
+      loading = now;
+      if (loading) {
+        failed = false;
+      } else if (!failed) {
+        onLoaded?.call();
+      }
+    });
+    created.onLoadError.listen((e) {
+      failed = true;
+      appLog('web window load error ${e.kind.name}: ${e.description}');
+      onLoadError?.call(switch (e.kind) {
+        WebviewLoadErrorKind.hostLookup => 'Không tìm thấy máy chủ. Kiểm tra mạng (hoặc DNS).',
+        WebviewLoadErrorKind.connection => 'Không kết nối được máy chủ. Kiểm tra mạng.',
+        WebviewLoadErrorKind.timeout => 'Máy chủ không trả lời.',
+        WebviewLoadErrorKind.certificate => 'Chứng chỉ bảo mật của máy chủ không hợp lệ hoặc đã hết hạn.',
+        WebviewLoadErrorKind.other => 'Lỗi tải trang.',
+      });
+    });
     unawaited(
       created.onClose.then((_) {
         appLog('web window closed');

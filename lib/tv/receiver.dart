@@ -49,6 +49,7 @@ class TvReceiver {
   HttpServer? _server;
   Timer? _rotate;
   int _failures = 0;
+  DateTime? _lockedUntil;
   List<String> _tokens = [];
   Uri? _origin;
   bool _active = false;
@@ -103,6 +104,20 @@ class TvReceiver {
   void newCode() {
     code.value = randomCode();
     _failures = 0;
+  }
+
+  /// After a few wrong codes none is looked at for a minute, so that the six digits cannot simply be tried out.
+  bool get _locked => _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!);
+
+  bool _isCode(Object? given) {
+    if (_locked) return false;
+    if (given == code.value) return true;
+    if (++_failures >= 5) {
+      newCode();
+      _lockedUntil = DateTime.now().add(const Duration(minutes: 1));
+      appLog('tv: too many wrong codes, pairing paused for a minute');
+    }
+    return false;
   }
 
   PairLink? get pairLink {
@@ -181,7 +196,7 @@ class TvReceiver {
       position: p.position,
       duration: p.duration,
       playing: p.playing,
-      buffering: p.buffering,
+      buffering: p.buffering || c.opening.value,
       index: c.index.value,
       count: c.request.queue.length,
       audio: [
@@ -297,8 +312,13 @@ class TvReceiver {
     final c = req.uri.queryParameters['c'] ?? '';
     res.headers.contentType = ContentType.html;
     res.headers.set('Cache-Control', 'no-store');
-    if (link == null || c != code.value) {
-      res.write(_page('Mã đã hết hạn', '<p>Mã trên TV đã đổi. Quét lại mã QR đang hiện trên TV.</p>'));
+    if (link == null || !_isCode(c)) {
+      res.write(
+        _page(
+          'Mã đã hết hạn',
+          '<p>Mã trên TV đã đổi. ${_locked ? 'Đợi một phút rồi quét' : 'Quét'} lại mã QR đang hiện trên TV.</p>',
+        ),
+      );
       return;
     }
     final app = link.toUri().toString();
@@ -330,11 +350,11 @@ class TvReceiver {
 
   Future<void> _pair(HttpRequest req) async {
     final body = await _body(req);
-    final given = body['code'];
-    if (given is! String || given != code.value) {
-      if (++_failures >= 5) newCode();
+    if (!_isCode(body['code'])) {
       req.response.statusCode = HttpStatus.forbidden;
-      return _json(req.response, {'error': 'Mã không đúng hoặc đã hết hạn'});
+      return _json(req.response, {
+        'error': _locked ? 'Nhập sai mã nhiều lần. Đợi một phút rồi nhập mã mới trên TV.' : 'Mã không đúng hoặc đã hết hạn',
+      });
     }
     newCode(); // single use
     final token = randomToken();
@@ -362,8 +382,11 @@ class TvReceiver {
     final device = body['device'];
     if (device is String && device.isNotEmpty) lastPhone.value = device;
     appLog('tv: play ${request.queue[request.index].title}');
+    // events of films that are over concern nobody any more: a phone that starts reading now must not repeat them
+    _outbox.clear();
+    final seq = _seq;
     unawaited(openPlayer(request));
-    return _json(req.response, {'ok': true});
+    return _json(req.response, {'ok': true, 'seq': seq});
   }
 
   Uri? get origin => _origin;

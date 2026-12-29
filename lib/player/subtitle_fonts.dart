@@ -51,9 +51,10 @@ class SubtitleFonts {
       final dir = Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}sub-fonts');
       await dir.create(recursive: true);
       for (final f in _files) {
-        final out = File('${dir.path}${Platform.pathSeparator}$f');
-        if (await out.exists()) continue;
         final data = await rootBundle.load('assets/fonts/$f');
+        final out = File('${dir.path}${Platform.pathSeparator}$f');
+        // the size tells a copy cut short (app closed, disk full) and an older font from the one to have
+        if (await out.exists() && await out.length() == data.lengthInBytes) continue;
         await out.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
       }
       return dir.path;

@@ -284,6 +284,7 @@ class NativePlayer extends PlatformPlayer {
       for (final command in commands) {
         await _command(command);
       }
+      await _dropSubtitleFiles();
 
       // Reset the remaining attributes.
       state = PlayerState().copyWith(
@@ -1088,6 +1089,22 @@ class NativePlayer extends PlatformPlayer {
     }
   }
 
+  /// TorBox STRM: texts handed to mpv as files ([SubtitleTrack.data]) that are still on disk.
+  final List<File> _subtitleFiles = [];
+
+  Future<void> _dropSubtitleFiles() async {
+    final files = _subtitleFiles.toList();
+    _subtitleFiles.clear();
+    for (final file in files) {
+      try {
+        await file.delete();
+      } on FileSystemException {
+        // still open (Windows): with the next one
+        if (await file.exists()) _subtitleFiles.add(file);
+      }
+    }
+  }
+
   /// Sets the current [SubtitleTrack] for subtitle output.
   ///
   /// * Currently selected [SubtitleTrack] can be accessed using [state.track.subtitle] or [stream.track.subtitle].
@@ -1130,8 +1147,10 @@ class NativePlayer extends PlatformPlayer {
           // Save the subtitle data to a temporary [File].
           final temp = await TempFile.create();
           await temp.write_(track.id);
-          // Delete the temporary [File] upon [dispose].
-          release.add(temp.delete_);
+          // TorBox STRM: this player lives as long as the app, and a running translation sends a new text every few
+          // seconds: files mpv has read go with the next one, not with [dispose].
+          await _dropSubtitleFiles();
+          _subtitleFiles.add(temp);
           uri = temp.uri.toString();
         } else {
           return;
@@ -2230,6 +2249,18 @@ class NativePlayer extends PlatformPlayer {
         }
       }
     }
+    // TorBox STRM: a file that could not be played ends without any other word (log lines vary, and some reasons, such
+    // as an unknown format, never reached [errorController]).
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_END_FILE &&
+        event.ref.data != nullptr) {
+      final end = event.ref.data.cast<generated.mpv_event_end_file>().ref;
+      if (end.reason ==
+              generated.mpv_end_file_reason.MPV_END_FILE_REASON_ERROR &&
+          !errorController.isClosed) {
+        errorController.add(
+            'end-file: ${mpv.mpv_error_string(end.error).cast<Utf8>().toDartString()}');
+      }
+    }
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_LOG_MESSAGE) {
       final eventLogMessage =
           event.ref.data.cast<generated.mpv_event_log_message>().ref;
@@ -2254,7 +2285,8 @@ class NativePlayer extends PlatformPlayer {
             }
           }
           if (prefix == 'ffmpeg') {
-            if (text.startsWith('tcp:')) {
+            // TorBox STRM: the server's answer too ("https: HTTP error 404 Not Found"), it is the reason to show
+            if (text.startsWith('tcp:') || text.contains('HTTP error')) {
               // http:// error of any kind.
               if (!errorController.isClosed) {
                 errorController.add(text);

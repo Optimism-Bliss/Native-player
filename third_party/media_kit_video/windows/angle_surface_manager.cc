@@ -39,7 +39,8 @@ ANGLESurfaceManager::~ANGLESurfaceManager() {
 }
 
 void ANGLESurfaceManager::SetSize(int32_t width, int32_t height) {
-  if (width == width_ && height == height_) {
+  // Without a surface the last attempt has failed: try again.
+  if (width == width_ && height == height_ && surface_ != EGL_NO_SURFACE) {
     return;
   }
   width_ = width;
@@ -133,14 +134,8 @@ void ANGLESurfaceManager::CleanUp(bool release_context) {
     surface_ = EGL_NO_SURFACE;
   }
   // Release D3D 11 texture(s).
-  if (internal_d3d_11_texture_2D_) {
-    internal_d3d_11_texture_2D_->Release();
-    internal_d3d_11_texture_2D_ = nullptr;
-  }
-  if (d3d_11_texture_2D_) {
-    d3d_11_texture_2D_->Release();
-    d3d_11_texture_2D_ = nullptr;
-  }
+  internal_d3d_11_texture_2D_.Reset();
+  d3d_11_texture_2D_.Reset();
 }
 
 bool ANGLESurfaceManager::CreateD3DTexture() {
@@ -220,7 +215,6 @@ bool ANGLESurfaceManager::CreateD3DTexture() {
   // Retrieve the shared |HANDLE| for interop.
   hr = resource->GetSharedHandle(&internal_handle_);
   CHECK_HRESULT("IDXGIResource::GetSharedHandle");
-  internal_d3d_11_texture_2D_->AddRef();
 
   // External.
   hr = d3d_11_device_->CreateTexture2D(&d3d11_texture2D_desc, nullptr,
@@ -231,7 +225,6 @@ bool ANGLESurfaceManager::CreateD3DTexture() {
   // Retrieve the shared |HANDLE| for interop.
   hr = resource->GetSharedHandle(&handle_);
   CHECK_HRESULT("IDXGIResource::GetSharedHandle");
-  d3d_11_texture_2D_->AddRef();
 
   return true;
 }

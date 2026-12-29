@@ -1,4 +1,7 @@
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:torbox_strm_player/bridge.dart';
@@ -136,6 +139,74 @@ void main() {
       expect(homes, 1);
       await expectLater(c.command('key', {'key': 'up'}), throwsA(isA<TvError>()));
       c.close();
+    });
+
+    test('after five wrong codes even the right one has to wait, on the QR page too', () async {
+      final link = rx.pairLink;
+      if (link == null) {
+        markTestSkipped('no LAN address in this environment');
+        return;
+      }
+      for (var i = 0; i < 5; i++) {
+        final wrong = rx.code.value == '111111' ? '222222' : '111111';
+        await expectLater(TvClient.pair(PairLink(host: link.host, port: link.port, code: wrong)), throwsA(isA<TvError>()));
+      }
+      final now = rx.pairLink!;
+      expect(now.code, isNot(link.code), reason: 'the code that was being guessed is gone');
+      await expectLater(
+        TvClient.pair(now),
+        throwsA(isA<TvError>().having((e) => e.message, 'message', contains('Đợi một phút'))),
+      );
+      final http = HttpClient();
+      final res = await (await http.getUrl(rx.qrUrl!)).close();
+      final page = await res.transform(const SystemEncoding().decoder).join();
+      http.close(force: true);
+      expect(page, isNot(contains(now.code)));
+    });
+
+    test('a phone that takes over starts with what happens from then on', () async {
+      final link = rx.pairLink;
+      if (link == null) {
+        markTestSkipped('no LAN address in this environment');
+        return;
+      }
+      final tv = await TvClient.pair(link);
+      Object film(String key) => {
+        'type': 'play',
+        'v': bridgeVersion,
+        'queue': [
+          {'key': key, 'url': 'https://media.example/s/$key.mkv', 'title': 'Phim'},
+        ],
+        'index': 0,
+      };
+      final server = Uri.parse('https://media.example/');
+      final first = TvClient(tv);
+      await first.play(server, film('film-one1'));
+      await rx.toPage({'type': 'progress', 'key': 'film-one1', 'pos': 100.0});
+
+      // another film: what was said about the first one is not sent again
+      final got = <Object?>[];
+      final session = TvSession(client: TvClient(tv), toPage: (e) async => got.add(e['key']));
+      await session.play(server, film('film-two2'));
+      await rx.toPage({'type': 'progress', 'key': 'film-two2', 'pos': 5.0});
+      unawaited(session.start());
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(got, ['film-two2']);
+
+      // the remote opened on a phone that did not start the film
+      final late = <Object?>[];
+      final remote = TvSession(client: TvClient(tv), toPage: (e) async => late.add(e['pos']));
+      unawaited(remote.start());
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+      expect(late, isEmpty);
+      await rx.toPage({'type': 'progress', 'key': 'film-two2', 'pos': 9.0});
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(late, [9.0]);
+      for (final s in [session, remote]) {
+        s.stop();
+        s.client.close();
+      }
+      first.close();
     });
   });
 }

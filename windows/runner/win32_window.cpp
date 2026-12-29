@@ -208,8 +208,19 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
-        SetFocus(child_content_);
+      if (LOWORD(wparam) != WA_INACTIVE) {
+        FocusContent();
+        if (HIWORD(wparam)) {
+          // Still minimized: nothing takes the keyboard until it is restored.
+          PostMessage(hwnd, kFocusContent, 0, 0);
+        }
+      }
+      return 0;
+
+    case kFocusContent:
+      // Another application in front keeps the keyboard.
+      if (GetForegroundWindow() == hwnd) {
+        FocusContent();
       }
       return 0;
 
@@ -219,6 +230,18 @@ Win32Window::MessageHandler(HWND hwnd,
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);
+}
+
+void Win32Window::FocusContent() {
+  // The page is a window of desktop_webview_window put inside this one
+  // (lib/util/win_windows.dart). Told that it became active, it hands the
+  // keyboard on to WebView2.
+  HWND page = FindWindowEx(window_handle_, nullptr, L"WebviewWindow", nullptr);
+  if (page != nullptr && (GetWindowLongPtr(page, GWL_STYLE) & WS_VISIBLE)) {
+    SendMessage(page, WM_ACTIVATE, WA_ACTIVE, 0);
+  } else if (child_content_ != nullptr) {
+    SetFocus(child_content_);
+  }
 }
 
 void Win32Window::Destroy() {

@@ -52,7 +52,10 @@ class _TvHomeState extends State<TvHome> {
     }
   }
 
-  bool _playerOpen = false;
+  /// The film on screen.
+  Route<Object?>? _film;
+  bool get _playerOpen => _film?.isActive ?? false;
+  int _asked = 0;
   Timer? _addressTimer;
   AppLifecycleListener? _lifecycle;
   String _version = '';
@@ -62,14 +65,8 @@ class _TvHomeState extends State<TvHome> {
     super.initState();
     // the TV start screen checks for updates too (the browser screen is not open on a TV most of the time)
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
-    Future<void>.delayed(const Duration(seconds: 3), () {
-      if (mounted && !_playerOpen) checkForUpdate(context, automatic: true);
-    });
-    _lifecycle = AppLifecycleListener(
-      onResume: () {
-        if (mounted && !_playerOpen) checkForUpdate(context, automatic: true);
-      },
-    );
+    Future<void>.delayed(const Duration(seconds: 3), _checkUpdate);
+    _lifecycle = AppLifecycleListener(onResume: _checkUpdate);
     _rx.start().then((_) => mounted ? setState(() {}) : null);
     // Wi-Fi may come up after the app (or change): keep the QR address right.
     _addressTimer = Timer.periodic(const Duration(seconds: 15), (_) => _rx.refreshAddress());
@@ -83,37 +80,49 @@ class _TvHomeState extends State<TvHome> {
     super.dispose();
   }
 
+  /// Quiet check; nothing is shown over a film, also not one that started while the answer was on its way.
+  Future<void> _checkUpdate() async {
+    if (!mounted || _playerOpen) return;
+    await checkForUpdate(
+      context,
+      automatic: true,
+      over: (show) async {
+        if (!_playerOpen) await show();
+      },
+    );
+  }
+
   Future<void> _openPlayer(PlayRequest request) async {
     if (!mounted) return;
-    // a new title replaces whatever plays now
-    if (_playerOpen) {
-      await _rx.remote.close?.call();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+    // a new title replaces whatever plays now; of several asked for in a row the last one is opened
+    final mine = ++_asked;
+    final navigator = Navigator.of(context);
+    final old = _film;
+    if (old != null && old.isActive) {
+      await PlayerScreen.closeOpen();
+      if (old.isActive) navigator.removeRoute(old); // not on screen yet, so nothing closed it
     }
-    if (!mounted) return;
-    _playerOpen = true;
+    if (!mounted || mine != _asked) return;
     final page = PageLink(incoming: _rx.pageIn.stream, send: _rx.toPage, synced: request.watch != null);
+    final film = _film = playerRoute(
+      () => PlayerScreen(
+        request: request,
+        remote: _rx.remote,
+        page: page,
+        // TV gửi thẳng về máy chủ khi có token (không phụ thuộc trang trên điện thoại); trang chỉ cập nhật giao diện
+        onProgress: page.progress,
+        onClosed: (key) {
+          page.closed(key);
+          if (mine == _asked) _rx.playerClosed();
+        },
+      ),
+    );
     try {
-      await Navigator.of(context).push(
-        playerRoute(
-          () => PlayerScreen(
-            request: request,
-            remote: _rx.remote,
-            page: page,
-            // TV gửi thẳng về máy chủ khi có token (không phụ thuộc trang trên điện thoại); trang chỉ cập nhật giao diện
-            onProgress: page.progress,
-            onClosed: (key) {
-              page.closed(key);
-              _rx.playerClosed();
-            },
-          ),
-        ),
-      );
+      await navigator.push(film);
     } catch (e) {
       appLog('tv player: $e');
-    } finally {
-      _playerOpen = false;
     }
+    if (mine == _asked) _rx.playerClosed();
   }
 
   /// Back to a fresh install: server, paired phones, device role and every setting are cleared,
