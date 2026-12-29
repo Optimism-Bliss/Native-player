@@ -55,7 +55,7 @@ class HdrSession {
   /// Reads the container before the player opens it. Null when another file took over meanwhile.
   Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
     _alive = alive;
-    _iosTenBit = _iosSoftware = _large = false;
+    _iosTenBit = _iosSoftware = _large = _guessedColours = false;
     _decoderLost = 0;
     PlayerHost.onDecoderLost = _onDecoderLost;
     await MpvLibrary.opening();
@@ -137,6 +137,12 @@ class HdrSession {
   /// A picture of about 4K on Android, known once it is up.
   bool _large = false;
   Set<String> _renderKeys = const {};
+
+  /// Android takes every film of 4K size without colour tags for BT.2020, and zero-copy frames are turned into RGB that
+  /// way before mpv sees them. An SDR film said to be BT.2020 is therefore copied: mpv then goes by the film itself.
+  /// Not on TV boxes, which are too slow to copy 4K.
+  bool _guessedColours = false;
+  static bool guessedColours(Transfer transfer, String? primaries) => transfer == Transfer.sdr && primaries == 'bt.2020';
   static bool isLarge(int width, int height) => width * height >= 3200 * 1300;
 
   Future<void> _setLightRender(Map<String, String> want) async {
@@ -236,7 +242,7 @@ class HdrSession {
     PlayerHost.onGpuNextFailed = null;
     if (PlayerHost.onDecoderLost == _onDecoderLost) PlayerHost.onDecoderLost = null;
     await _setLightRender(const {});
-    _large = false;
+    _large = _guessedColours = false;
     final n = _host.player.platform;
     if (_hwdecOverride != null && n is NativePlayer) await _setDecoder(n, null);
   }
@@ -260,7 +266,7 @@ class HdrSession {
     } else {
       want = plan.forceSoftwareDecode
           ? 'no'
-          : (plan.forceCopyDecode && TvPlaybackPrefs.zeroCopy)
+          : ((plan.forceCopyDecode || _guessedColours) && TvPlaybackPrefs.zeroCopy)
           ? 'mediacodec-copy'
           : null;
     }
@@ -278,7 +284,11 @@ class HdrSession {
     if (changed && want != null) {
       final why = MpvLibrary.iosLegacy
           ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
-          : (want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được');
+          : want == 'no'
+          ? 'gpu-next cần RPU từ ffmpeg'
+          : _guessedColours
+          ? 'phim không ghi hệ màu, Android đoán BT.2020'
+          : 'zero-copy không ánh xạ tông được';
       appLog('hdr: hwdec=$want cho ${plan.source} ($why)');
     }
   }
@@ -371,6 +381,7 @@ class HdrSession {
     if (Platform.isAndroid && !isTvDevice) {
       final s = _host.player.state;
       _large = isLarge(s.width ?? 0, s.height ?? 0);
+      _guessedColours = TvPlaybackPrefs.zeroCopy && !_host.isMedia3 && guessedColours(transfer, primaries);
     }
     final plan = _planWith(VideoSignal(transfer: transfer, primaries: primaries));
     if (!alive()) return;
