@@ -61,6 +61,9 @@ class CastService : Service() {
         return START_NOT_STICKY
     }
 
+    /// The app was swiped away: nothing is left to keep running for.
+    override fun onTaskRemoved(rootIntent: Intent?) = stopSelf()
+
     override fun onDestroy() {
         wake?.let { if (it.isHeld) it.release() }
         wifi?.let { if (it.isHeld) it.release() }

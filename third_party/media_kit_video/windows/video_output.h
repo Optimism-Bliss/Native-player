@@ -15,8 +15,10 @@
 #include <render.h>
 #include <render_gl.h>
 
+#include <atomic>
 #include <future>
 #include <memory>
+#include <utility>
 
 #include <flutter/method_channel.h>
 #include <flutter/plugin_registrar_windows.h>
@@ -42,26 +44,10 @@ class VideoOutput {
  public:
   int64_t texture_id() const { return texture_id_; }
   int64_t width() const {
-    // H/W
-    if (surface_manager_ != nullptr && texture_id_) {
-      return surface_manager_->width();
-    }
-    // S/W
-    if (pixel_buffer_ != nullptr && texture_id_) {
-      return pixel_buffer_textures_.at(texture_id_)->width;
-    }
-    return width_.value_or(1);
+    return texture_id_ ? texture_width_ : width_.value_or(1);
   }
   int64_t height() const {
-    // H/W
-    if (surface_manager_ != nullptr && texture_id_) {
-      return surface_manager_->height();
-    }
-    // S/W
-    if (pixel_buffer_ != nullptr && texture_id_) {
-      return pixel_buffer_textures_.at(texture_id_)->height;
-    }
-    return height_.value_or(1);
+    return texture_id_ ? texture_height_ : height_.value_or(1);
   }
 
   VideoOutput(int64_t handle,
@@ -83,11 +69,18 @@ class VideoOutput {
 
   void CheckAndResize();
 
+  // Replaces the texture. When that fails |texture_id_| stays 0 and the next
+  // frame tries again (|CheckAndResize|).
   void Resize(int64_t required_width, int64_t required_height);
 
-  int64_t GetVideoWidth();
+  // From here on Flutter gets no picture. What belongs to the texture is deleted
+  // once the raster thread is done with it.
+  void FreeTexture();
 
-  int64_t GetVideoHeight();
+  void CreateTexture(int64_t required_width, int64_t required_height);
+
+  // The size set with |SetSize|, else that of the video (0 x 0 without one).
+  std::pair<int64_t, int64_t> RequiredSize();
 
   std::optional<int64_t> height_ = std::nullopt;
   std::optional<int64_t> width_ = std::nullopt;
@@ -95,13 +88,18 @@ class VideoOutput {
 
   mpv_handle* handle_ = nullptr;
   mpv_render_context* render_context_ = nullptr;
+  // 0 while there is no texture. Changed by the thread pool only, always under
+  // |textures_mutex_|: Flutter's raster thread asks for the current texture at
+  // any moment.
   int64_t texture_id_ = 0;
+  int64_t texture_width_ = 0;
+  int64_t texture_height_ = 0;
   flutter::PluginRegistrarWindows* registrar_ = nullptr;
   ThreadPool* thread_pool_ref_ = nullptr;
   // For preventing any asynchronous operations (primarily texture objects
   // deletion after unregister in |Resize|) access this object after
   // destruction.
-  bool destroyed_ = false;
+  std::atomic<bool> destroyed_ = false;
 
   std::mutex textures_mutex_ = std::mutex();
 

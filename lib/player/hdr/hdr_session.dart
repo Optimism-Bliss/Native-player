@@ -152,8 +152,21 @@ class HdrSession {
     _hwdecOverride = hwdec;
   }
 
+  bool _closed = false;
+  Future<void> _last = Future.value();
+
+  /// One change of renderer / decoder at a time: closing the player while a film is being set up must come after it.
+  Future<void> _serial(Future<void> Function() change) => _last = _last.then((_) => change()).catchError((Object e) {
+    appLog('hdr: $e');
+  });
+
   /// The libmpv instance is shared: back to the app's renderer and decoding mode for the next session.
-  Future<void> restore() async {
+  Future<void> restore() {
+    _closed = true;
+    return _serial(_restore);
+  }
+
+  Future<void> _restore() async {
     await _setVoOverride(null);
     PlayerHost.onGpuNextFailed = null;
     await _setLightRender(false);
@@ -163,9 +176,11 @@ class HdrSession {
 
   /// mpv with zero-copy MediaCodec cannot tone-map (the renderer never sees the PQ frames, so HDR looks
   /// washed out): copy mode for HDR files. [HdrPlan.forceCopyDecode] says when.
-  Future<void> apply(HdrPlan plan) async {
+  Future<void> apply(HdrPlan plan) => _serial(() => _apply(plan));
+
+  Future<void> _apply(HdrPlan plan) async {
     final n = _host.player.platform;
-    if (n is! NativePlayer) return;
+    if (n is! NativePlayer || _closed) return;
     // Desired per-file override (null = the app's base mode). One state, set every time, so a software-decoded
     // file followed by an HDR10 one (copy) or a plain one (base) can never leave the wrong decoder behind.
     final String? want;

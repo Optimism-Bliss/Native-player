@@ -12,6 +12,7 @@ import '../util/fullscreen.dart';
 import 'page_link.dart';
 import 'player_host.dart';
 import '../util/log.dart';
+import 'play_error.dart';
 import 'real_tracks.dart';
 
 /// Một ô: trình phát mpv riêng (giải mã phần cứng), âm lượng riêng.
@@ -56,7 +57,12 @@ class _Tile {
       });
     }
     player.stream.error.listen((e) {
-      if (e.trim().isNotEmpty) error = e;
+      final PlayError(:kind, :text) = PlayError.of(e);
+      if (kind == PlayErrorKind.link || kind == PlayErrorKind.file) error = text;
+    });
+    // it goes on after all: a lost connection that came back
+    player.stream.position.listen((p) {
+      if (p > Duration.zero) error = null;
     });
     await player.open(Media(url.toString()));
   }
@@ -109,6 +115,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
   Timer? _tick;
   StreamSubscription<Object>? _pageSub;
   final Map<String, Completer<Object>> _waiting = {};
+  bool _videoVisible = true;
+  bool _resizing = false;
 
   @override
   void initState() {
@@ -305,6 +313,39 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   _Tile get _cur => _tiles[_sel.clamp(0, _tiles.length - 1)];
 
+  /// Window size changes happen without video textures in the window, as in the player: they have hung graphics drivers.
+  Future<void> _dropVideo() async {
+    setState(() => _videoVisible = false);
+    await WidgetsBinding.instance.endOfFrame.timeout(const Duration(milliseconds: 500), onTimeout: () {});
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (_resizing || FullscreenHelper.escapeClosesPlayer) return;
+    _resizing = true;
+    try {
+      await _dropVideo();
+      await FullscreenHelper.toggle();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    } catch (e) {
+      appLog('multiview: fullscreen: $e');
+    } finally {
+      _resizing = false;
+      if (mounted) setState(() => _videoVisible = true);
+    }
+  }
+
+  Future<void> _close() async {
+    if (_resizing) return;
+    _resizing = true;
+    await _dropVideo();
+    try {
+      await FullscreenHelper.exitPlayer();
+    } catch (e) {
+      appLog('multiview: fullscreen: $e');
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
   void _seek(_Tile t, int secs) {
     final s = t.player.state;
     var p = s.position + Duration(seconds: secs);
@@ -368,12 +409,12 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     } else if (k == LogicalKeyboardKey.keyA) {
       _alts(_cur);
     } else if (k == LogicalKeyboardKey.keyF) {
-      FullscreenHelper.toggle();
+      _toggleFullscreen();
     } else if (k == LogicalKeyboardKey.escape) {
       if (_zoom != null) {
         setState(() => _zoom = null);
       } else {
-        Navigator.of(context).maybePop();
+        _close();
       }
     } else {
       return KeyEventResult.ignored;
@@ -450,13 +491,13 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (t.video != null) Video(controller: t.video!, controls: NoVideoControls, fill: Colors.black),
+              if (t.video != null && _videoVisible) Video(controller: t.video!, controls: NoVideoControls, fill: Colors.black),
               if (t.error != null)
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
-                      'Không phát được: ${t.error}',
+                      t.error!,
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white70),
                     ),

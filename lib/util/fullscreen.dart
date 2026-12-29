@@ -26,8 +26,12 @@ class FullscreenHelper {
       // own Win32 full screen: window_manager kept the title bar of the (maximized) app window
     } else if (isDesktop) {
       await windowManager.setFullScreen(value);
+    } else if (value) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     } else {
-      await SystemChrome.setEnabledSystemUIMode(value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      // Android 9 and older do not know edgeToEdge: without this the bars would stay away after a film
+      if (Platform.isAndroid) await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     isFullscreen.value = value;
   }

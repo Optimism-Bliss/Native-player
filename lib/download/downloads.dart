@@ -121,6 +121,9 @@ class Downloads extends ChangeNotifier {
   Downloads._();
   static final Downloads instance = Downloads._();
 
+  @visibleForTesting
+  Downloads.inDirectory(Directory this._dir);
+
   /// Android: DownloadManager của hệ thống tải (chạy nền, không tạm dừng được — chỉ huỷ)
   static bool get native => Platform.isAndroid;
   static const _ch = MethodChannel('torboxstrm/downloads');
@@ -128,7 +131,7 @@ class Downloads extends ChangeNotifier {
 
   final List<DownloadItem> items = [];
   Directory? _dir;
-  bool _loaded = false;
+  Future<void>? _loading;
   DownloadItem? _active;
   HttpClient? _client;
   bool _stop = false;
@@ -144,9 +147,10 @@ class Downloads extends ChangeNotifier {
 
   File _index(Directory d) => File('${d.path}${Platform.pathSeparator}index.json');
 
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
+  /// Đọc danh sách một lần; ai gọi trong lúc đang đọc cũng chờ đọc xong (thêm phim lúc đó từng ghi đè mất danh sách).
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
     try {
       final d = await _folder();
       final f = _index(d);
@@ -222,7 +226,7 @@ class Downloads extends ChangeNotifier {
   String _fileName(DownloadItem it) {
     final dot = it.path.lastIndexOf('.');
     final ext = dot > 0 ? it.path.substring(dot + 1) : 'mkv';
-    return '${_safe(it.title.isNotEmpty ? it.title : it.fileName)}.$ext';
+    return '${safeName(it.title.isNotEmpty ? it.title : it.fileName)}.$ext';
   }
 
   /// Hỏi DownloadManager tiến độ (1,5 giây một lần khi còn file đang tải).
@@ -296,12 +300,27 @@ class Downloads extends ChangeNotifier {
     }
   }
 
-  Future<void> _save() async {
+  Future<void>? _saving;
+  bool _changed = false;
+
+  /// Mỗi lúc chỉ ghi một lần (các lần ghi dùng chung file tạm); thay đổi trong lúc đang ghi vào lần ghi kế tiếp.
+  Future<void> _save() {
+    _changed = true;
+    return _saving ??= () async {
+      while (_changed) {
+        _changed = false;
+        await _write();
+      }
+      _saving = null;
+    }();
+  }
+
+  Future<void> _write() async {
     try {
       final d = await _folder();
       final f = _index(d);
       final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()));
+      await tmp.writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()), flush: true);
       await tmp.rename(f.path);
     } catch (e) {
       appLog('downloads: save: $e');
@@ -315,9 +334,46 @@ class Downloads extends ChangeNotifier {
     });
   }
 
-  static String _safe(String s) {
-    final t = s.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    return t.length > 120 ? t.substring(0, 120).trim() : (t.isEmpty ? 'video' : t);
+  /// Trước khi thoát app: ghi nốt thay đổi còn chờ (vị trí đang xem của phim đã tải).
+  Future<void> settle() async {
+    if (_saveTimer != null) {
+      _saveTimer!.cancel();
+      _saveTimer = null;
+      unawaited(_save());
+    }
+    await _saving;
+  }
+
+  /// Tên dài nhất giữ lại, tính theo byte UTF-8 (chữ Hán, Nhật 3 byte / chữ): Android, Linux, iOS chỉ cho cả tên 255
+  /// byte, mà sau tên còn " (2)", đuôi file, ".part" hoặc ".vi.srt".
+  static const _nameBytes = 180;
+
+  @visibleForTesting
+  static String safeName(String s) {
+    var t = s.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (utf8.encode(t).length > _nameBytes) {
+      final out = StringBuffer();
+      var n = 0;
+      for (final r in t.runes) {
+        final c = String.fromCharCode(r);
+        n += utf8.encode(c).length;
+        if (n > _nameBytes) break;
+        out.write(c);
+      }
+      t = out.toString().trim();
+    }
+    if (t.isEmpty) return 'video';
+    // Windows giữ các tên này cho thiết bị, có đuôi file cũng không tạo được
+    return RegExp(r'^(con|prn|aux|nul|com\d|lpt\d)$', caseSensitive: false).hasMatch(t) ? '${t}_' : t;
+  }
+
+  /// Đuôi file: của trang gửi, không thì của tên file; chỉ nhận chữ và số.
+  @visibleForTesting
+  static String safeExt(String ext, String fileName) {
+    for (final e in [ext, if (fileName.contains('.')) fileName.split('.').last]) {
+      if (RegExp(r'^[A-Za-z0-9]{1,8}$').hasMatch(e)) return e;
+    }
+    return 'mkv';
   }
 
   DownloadItem? byId(String id) {
@@ -349,8 +405,8 @@ class Downloads extends ChangeNotifier {
       return 'Đang tải tiếp';
     }
     final d = await _folder();
-    final e = ext.isNotEmpty ? ext : (fileName.contains('.') ? fileName.split('.').last : 'mkv');
-    final base = _safe(title.isNotEmpty ? title : fileName);
+    final e = safeExt(ext, fileName);
+    final base = safeName(title.isNotEmpty ? title : fileName);
     var path = '${d.path}${Platform.pathSeparator}$base.$e';
     for (var i = 2; await File(path).exists() || items.any((x) => x.path == path); i++) {
       path = '${d.path}${Platform.pathSeparator}$base ($i).$e';
@@ -401,17 +457,24 @@ class Downloads extends ChangeNotifier {
     }
   }
 
+  /// Kết nối im lặng quá lâu thì coi như đã đứt.
+  static const _silence = Duration(seconds: 60);
+
+  /// Chờ trước mỗi lần tự tải tiếp; hết các lần này mà không tải thêm được gì thì báo lỗi.
+  @visibleForTesting
+  static List<Duration> retryAfter = const [Duration(seconds: 3), Duration(seconds: 15), Duration(seconds: 45)];
+
   /// GET có Range, tự đi theo chuyển hướng (/s → CDN), giữ Range ở mọi bước.
   Future<HttpClientResponse> _open(HttpClient c, Uri url, int from) async {
     var u = url;
     for (var i = 0; i < 8; i++) {
-      final req = await c.getUrl(u);
+      final req = await c.getUrl(u).timeout(_silence);
       req.followRedirects = false;
       if (from > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-');
-      final res = await req.close();
+      final res = await req.close().timeout(_silence);
       if (res.isRedirect || (res.statusCode >= 300 && res.statusCode < 400)) {
         final loc = res.headers.value(HttpHeaders.locationHeader);
-        await res.drain<void>();
+        await res.drain<void>().timeout(_silence);
         if (loc == null) throw const HttpException('chuyển hướng không có địa chỉ');
         u = u.resolve(loc);
         continue;
@@ -421,11 +484,65 @@ class Downloads extends ChangeNotifier {
     throw const HttpException('chuyển hướng quá nhiều lần');
   }
 
+  /// Tải một file tới khi xong, bị dừng, hoặc hết cách. File vài chục GB đứt kết nối giữa chừng là chuyện thường: tự tải
+  /// tiếp, miễn là mỗi lần còn đi thêm được.
   Future<void> _run(DownloadItem it) async {
     it.state = DownloadState.downloading;
     it.error = '';
     _stop = false;
     notifyListeners();
+    for (var tries = 0; ; tries++) {
+      final from = it.received;
+      try {
+        await _fetch(it);
+        if (!_stop) {
+          it.state = DownloadState.done;
+          it.error = '';
+          appLog('downloads: xong ${it.fileName}');
+          break;
+        }
+      } catch (e) {
+        // HttpException kèm cả link CDN (có khoá trong đó): không ghi vào nhật ký
+        appLog('downloads: ${it.fileName}: ${e is HttpException ? e.message : e}');
+        if (!_stop && !_wentAway) {
+          if (it.received > from) tries = 0;
+          if (tries >= retryAfter.length || !_passing(e)) {
+            it.state = DownloadState.error;
+            it.error = switch (e) {
+              TimeoutException() => 'mạng đứng quá lâu — bấm tải tiếp',
+              SocketException() => 'mất kết nối mạng — bấm tải tiếp',
+              HttpException(:final message) => message,
+              _ => '$e',
+            };
+            break;
+          }
+          it.error = 'mất kết nối, đang thử lại…';
+          notifyListeners();
+          await _wait(retryAfter[tries]);
+        }
+      }
+      if (_stop || _wentAway) {
+        it.state = _stop ? DownloadState.paused : DownloadState.queued;
+        it.error = '';
+        break;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Lỗi có thể tự hết: mất mạng, đứt giữa chừng, máy chủ bận. Hết hạn link, hết chỗ trống… thì không.
+  static bool _passing(Object e) =>
+      e is SocketException || e is TimeoutException || e is HandshakeException || (e is HttpException && e is! _Refused);
+
+  /// Chờ, nhưng bấm Tạm dừng / Xoá thì thôi ngay.
+  Future<void> _wait(Duration d) async {
+    final until = DateTime.now().add(d);
+    while (!_stop && !_wentAway && DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> _fetch(DownloadItem it) async {
     final c = _client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     final part = File('${it.path}.part');
     try {
@@ -436,54 +553,41 @@ class Downloads extends ChangeNotifier {
       } else {
         if (res.statusCode == 200 && have > 0) have = 0; // máy chủ không tải tiếp được: tải lại từ đầu
         if (res.statusCode != 200 && res.statusCode != 206) {
-          await res.drain<void>();
-          throw HttpException('máy chủ trả HTTP ${res.statusCode}');
+          await res.drain<void>().timeout(_silence);
+          final busy = res.statusCode >= 500 || res.statusCode == HttpStatus.tooManyRequests;
+          final message = 'máy chủ trả HTTP ${res.statusCode}';
+          throw busy ? HttpException(message) : _Refused(message);
         }
         if (res.contentLength > 0) it.size = have + res.contentLength;
         it.received = have;
-        final sink = part.openWrite(mode: have > 0 ? FileMode.append : FileMode.write);
+        final out = await part.open(mode: have > 0 ? FileMode.append : FileMode.write);
         var last = DateTime.now();
         try {
-          await for (final chunk in res) {
+          await for (final chunk in res.timeout(_silence)) {
             if (_stop) break;
-            sink.add(chunk);
+            await out.writeFrom(chunk); // chờ ổ đĩa ghi kịp: mạng nhanh hơn ổ đĩa cũng không dồn vào RAM
             it.received += chunk.length;
             final now = DateTime.now();
             if (now.difference(last).inMilliseconds > 500) {
               last = now;
+              it.error = '';
               notifyListeners();
               _saveSoon();
             }
           }
         } finally {
-          await sink.flush();
-          await sink.close();
+          await out.close();
         }
-        if (_stop) {
-          it.state = DownloadState.paused;
-          notifyListeners();
-          return;
-        }
+        if (_stop) return;
         if (it.size > 0 && it.received < it.size) throw const HttpException('mất kết nối giữa chừng — bấm tải tiếp');
       }
       await part.rename(it.path);
       if (it.size <= 0) it.size = await File(it.path).length();
       it.received = it.size;
       await _fetchSub(c, it);
-      it.state = DownloadState.done;
-      appLog('downloads: xong ${it.fileName}');
-    } catch (e) {
-      it.state = _stop
-          ? DownloadState.paused
-          : _wentAway
-          ? DownloadState.queued
-          : DownloadState.error;
-      it.error = it.state == DownloadState.error ? e.toString().replaceFirst('HttpException: ', '') : '';
-      appLog('downloads: ${it.fileName}: $e');
     } finally {
       c.close(force: true);
       _client = null;
-      notifyListeners();
     }
   }
 
@@ -514,6 +618,15 @@ class Downloads extends ChangeNotifier {
       notifyListeners();
       unawaited(_save());
     }
+  }
+
+  /// File đã tải không còn trên máy (bị xoá bằng app khác): cho tải lại.
+  void missing(DownloadItem it) {
+    it.state = DownloadState.error;
+    it.error = 'không thấy file trên máy — bấm tải lại';
+    it.received = 0;
+    notifyListeners();
+    unawaited(_save());
   }
 
   void resume(DownloadItem it) {
@@ -571,4 +684,9 @@ class Downloads extends ChangeNotifier {
   }
 
   int get usedBytes => items.fold(0, (a, it) => a + (it.state == DownloadState.done ? it.size : it.received));
+}
+
+/// Máy chủ không cho tải (link hết hạn, không có quyền…): thử lại cũng vậy.
+class _Refused extends HttpException {
+  const _Refused(super.message);
 }

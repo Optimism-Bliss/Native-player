@@ -11,6 +11,8 @@ import 'pip.dart';
 import 'player_host.dart';
 import 'hdr/renderer.dart';
 import 'mpv_library.dart';
+import 'picture_session.dart';
+import 'picture_tuning.dart';
 import 'player_settings.dart';
 import 'subtitle_style.dart';
 import 'tv_playback_prefs.dart';
@@ -102,6 +104,21 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             PlayerSettings.autoNext,
             (v) => _set(() => PlayerSettings.autoNext = v),
             icon: IconsaxPlusLinear.next,
+          ),
+          _switch(
+            'Tự bỏ qua mở đầu / kết phim',
+            'Theo tên chương trong file hoặc mốc đã đánh dấu cho bộ (nút ⋯ trong trình phát). Tắt: chỉ hiện nút để bấm',
+            PlayerSettings.autoSkip,
+            (v) => _set(() => PlayerSettings.autoSkip = v),
+            icon: IconsaxPlusLinear.forward,
+          ),
+          _choices(
+            'Hỏi "Bạn vẫn đang xem chứ?"',
+            'Trước khi tự sang tập kế, nếu đã lâu không chạm vào máy',
+            [for (final h in PlayerSettings.askChoices) (h, h == 0 ? 'Không hỏi' : 'Sau $h giờ')],
+            PlayerSettings.askAfterHours,
+            (v) => _set(() => PlayerSettings.askAfterHours = v),
+            icon: IconsaxPlusLinear.moon,
           ),
           _choices(
             'Tua lùi',
@@ -208,6 +225,20 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               (v) => _set(() => PlayerSettings.swipeGestures = v),
               icon: IconsaxPlusLinear.sun_1,
             ),
+            _switch(
+              'Vuốt ngang để tua',
+              'Thả tay mới nhảy tới chỗ đã chọn',
+              PlayerSettings.swipeSeek,
+              (v) => _set(() => PlayerSettings.swipeSeek = v),
+              icon: IconsaxPlusLinear.forward,
+            ),
+            _switch(
+              'Giữ tay để chạy 2×',
+              'Thả ra thì về tốc độ cũ',
+              PlayerSettings.holdSpeed,
+              (v) => _set(() => PlayerSettings.holdSpeed = v),
+              icon: IconsaxPlusLinear.timer_1,
+            ),
             if (Platform.isAndroid)
               _switch(
                 'Khớp tần số màn hình',
@@ -287,6 +318,16 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
           ],
           if (Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.hasNext) ...[
             _header('Hình ảnh (mpv)'),
+            if (PictureSession.canSharpen)
+              _choices<Sharpen>(
+                'Làm nét hình',
+                'Cho mọi phim chưa chọn riêng (đổi riêng từng bộ: nút ⋯ trong trình phát). Phim thường: phóng hình đúng cỡ màn hình. '
+                    'Hoạt hình: thêm Anime4K cho phim từ Full HD trở xuống, càng mạnh càng cần card đồ hoạ khoẻ.',
+                [for (final v in Sharpen.values) (v, v.label)],
+                PlayerSettings.sharpen,
+                (v) => _set(() => PlayerSettings.sharpen = v),
+                icon: IconsaxPlusLinear.magicpen,
+              ),
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
               Platform.isIOS

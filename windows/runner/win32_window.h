@@ -7,6 +7,10 @@
 #include <memory>
 #include <string>
 
+// Posted to the window by lib/util/win_windows.dart each time the web page is
+// shown or hidden: the keyboard goes to what the window shows now.
+constexpr UINT kFocusContent = WM_APP + 71;
+
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
 // inherited from by classes that wish to specialize with custom
 // rendering and input handling
@@ -89,6 +93,10 @@ class Win32Window {
 
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
+
+  // Gives the keyboard to the web page when it covers the window, else to
+  // Flutter.
+  void FocusContent();
 
   bool quit_on_close_ = false;
 

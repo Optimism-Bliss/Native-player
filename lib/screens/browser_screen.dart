@@ -13,10 +13,12 @@ import 'package:webview_all_android/webview_all_android.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../bridge.dart';
+import '../cast/dlna/session.dart';
+import '../cast/dlna_ui.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
 import '../player/page_link.dart';
-import '../player/player_host.dart';
+import '../player/playback_controller.dart';
 import '../player/multi_view_screen.dart';
 import '../player/player_screen.dart';
 import '../player/player_settings.dart';
@@ -29,6 +31,7 @@ import '../tv/sender.dart';
 import '../tv/tv_input.dart';
 import '../util/app_channel.dart';
 import '../util/fullscreen.dart';
+import '../util/quit.dart';
 import '../util/snack.dart';
 import '../util/tv_mode.dart';
 import '../update/update_ui.dart';
@@ -70,6 +73,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   WebWindow? _window;
   bool get _external => _window != null;
 
+  /// Which of the two kinds of web view is used is known (until then neither is built).
+  bool _decided = !isDesktop;
+
   /// "Play on TV": the paired TV and the playback running on it (phones / desktop only).
   PairedTv? _tv;
   TvSession? _tvSession;
@@ -89,16 +95,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _start();
     // Quiet update check shortly after start and whenever the app comes back
     // to the foreground (GitHub Releases, at most every 30 min).
-    Future<void>.delayed(const Duration(seconds: 3), () {
-      if (mounted) checkForUpdate(context, automatic: true);
-    });
-    _lifecycle = AppLifecycleListener(
-      onResume: () {
-        if (mounted && !_playerOpen) checkForUpdate(context, automatic: true);
-      },
-    );
+    Future<void>.delayed(const Duration(seconds: 3), () => _checkUpdate(automatic: true));
+    _lifecycle = AppLifecycleListener(onResume: () => _checkUpdate(automatic: true));
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
     if (_canCast) _initTv();
+  }
+
+  Future<void> _checkUpdate({bool automatic = false}) async {
+    if (!mounted || (automatic && _playerOpen)) return;
+    await checkForUpdate(
+      context,
+      automatic: automatic,
+      over: (show) async {
+        // a film may have started while the answer was on its way
+        if (!automatic || !_playerOpen) await _overPage(show);
+      },
+      say: _snack,
+    );
   }
 
   // ---------------- Play on TV ----------------
@@ -254,35 +267,81 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (mounted) setState(() => _tv = null);
   }
 
-  /// Where to play: this device or the paired TV.
-  /// Single Windows window: Flutter UI (sheets, dialogs) is drawn under the page, so the page
-  /// steps aside while it is open.
-  Future<T> _overPage<T>(Future<T> Function() show) async {
-    if (!WebWindowNative.embedded) return show();
-    WebWindowNative.hidePage();
+  /// The web window is where it belongs: in the app window, or (when that did not work) a window of its own.
+  bool _placed = false;
+
+  /// The page is loaded again after a failure; until it is there nothing of it is shown.
+  bool _retrying = false;
+
+  /// Sheets, dialogs and screens of the app open over the page now.
+  int _over = 0;
+
+  /// Shows the page or the app, whichever the viewer needs now. One window: what Flutter draws (a sheet, the player,
+  /// an error) lies under the page, so the page steps aside for it. Two windows: the app's own one is hidden while the
+  /// page is used.
+  Future<void> _place() async {
+    if (!_external || !_placed) return;
+    final page = _over == 0 && !_playerOpen && _loadError == null && !_retrying && _window!.isOpen.value;
+    if (WebWindowNative.embedded) {
+      page ? WebWindowNative.showPage() : WebWindowNative.hidePage();
+      return;
+    }
+    if (_playerOpen) return; // full screen above the web window: _raisePlayerWindow
     try {
-      return await show();
-    } finally {
-      if (!_playerOpen && (_window?.isOpen.value ?? false)) WebWindowNative.showPage();
+      await windowManager.setAlwaysOnTop(false);
+      if (page) {
+        WebWindowNative.restore();
+        await windowManager.hide();
+      } else {
+        await windowManager.show();
+        await windowManager.focus();
+      }
+    } catch (e) {
+      appLog('app window: $e');
     }
   }
+
+  /// Runs [show] (a sheet, a dialog, a screen of the app) with the page out of the way.
+  Future<void> _overPage(Future<void> Function() show) async {
+    _over++;
+    try {
+      await _place();
+      if (mounted) await show();
+    } finally {
+      _over--;
+      await _place();
+      final said = _said;
+      _said = null;
+      if (said != null && _pageInFront && DateTime.now().difference(said.$2) < const Duration(seconds: 3)) {
+        _snack(said.$1);
+      }
+    }
+  }
+
+  bool _routing = false;
 
   /// Đã ghép TV: hỏi phát ở đâu — nhưng chỉ khi TV đang cùng mạng. 4G / mạng khác: phát luôn trên máy này.
   Future<void> _routePlay(PlayRequest request, Object raw) async {
-    final paired = _canCast ? _tv : null;
-    if (paired != null && await paired.reachable()) {
-      await _chooseTarget(request, raw);
-      return;
+    _routing = true;
+    try {
+      final paired = _canCast ? _tv : null;
+      if (paired != null && await paired.reachable()) {
+        String? where;
+        await _overPage(() async => where = await _askWhere(request, paired));
+        if (!mounted || where == null) return;
+        if (where == 'tv') return await _castToTv(paired, raw);
+      } else if (paired != null) {
+        appLog('tv: ${paired.name} (${paired.host}) không cùng mạng — phát trên máy này');
+      }
+      if (!_playerOpen && mounted) await _openPlayer(request);
+    } finally {
+      _routing = false;
     }
-    if (paired != null) appLog('tv: ${paired.name} (${paired.host}) không cùng mạng — phát trên máy này');
-    if (!_playerOpen) await _openPlayer(request);
   }
 
-  Future<void> _chooseTarget(PlayRequest request, Object raw) => _overPage(() => _chooseTargetNow(request, raw));
-
-  Future<void> _chooseTargetNow(PlayRequest request, Object raw) async {
-    final tv = _tv!;
-    final where = await showModalBottomSheet<String>(
+  /// Where to play: this device ('here') or the paired TV ('tv'); null = neither, the sheet was closed.
+  Future<String?> _askWhere(PlayRequest request, PairedTv tv) {
+    return showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
@@ -299,7 +358,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ),
             ),
             ListTile(
-              leading: const Icon(IconsaxPlusLinear.mobile),
+              leading: Icon(isDesktop ? IconsaxPlusLinear.monitor_mobbile : IconsaxPlusLinear.mobile),
               title: const Text('Phát trên thiết bị này'),
               onTap: () => Navigator.pop(context, 'here'),
             ),
@@ -312,12 +371,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
       ),
     );
-    if (!mounted || where == null) return;
-    if (where == 'here') {
-      if (!_playerOpen) await _openPlayer(request);
-      return;
-    }
-    await _castToTv(tv, raw);
   }
 
   Future<void> _castToTv(PairedTv tv, Object raw) async {
@@ -326,7 +379,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ? old
         : TvSession(client: TvClient(tv), toPage: _sendEvent);
     try {
-      await session.client.play(widget.server, raw);
+      await session.play(widget.server, raw);
     } on TvError catch (e) {
       _snack(e.message);
       return;
@@ -352,19 +405,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _tvSession = session;
       unawaited(session.start());
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => TvRemoteScreen(session: session!, tvName: tv.name),
+    final shown = session;
+    await _overPage(
+      () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => TvRemoteScreen(session: shown, tvName: tv.name)),
       ),
     );
     // opened only for the keyboard: stop polling when nothing plays on the TV
-    if (own && !session.state.value.active) session.stop();
+    if (own && !shown.state.value.active) shown.stop();
   }
 
   Future<void> _start() async {
-    if (isDesktop && await WebWindow.enabled()) {
+    final window = isDesktop && await WebWindow.enabled();
+    if (!mounted) return;
+    if (window) {
       await _openWindow();
     } else {
+      setState(() => _decided = true);
       await _setup();
     }
   }
@@ -373,13 +430,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
     var w = _window;
     if (w == null) {
       w = _window = WebWindow(server: widget.server, onCall: _onBridgeCall)
-        ..onExternal = (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
+        ..onExternal = ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication))
+        ..onLoaded = _onWindowLoaded
+        ..onLoadError = _onWindowLoadError;
       w.isOpen.addListener(_onWindowOpenChanged);
+      AppQuit.closeWeb = w.close;
     }
-    if (mounted) setState(() => _loadError = null);
+    setState(() {
+      _decided = true;
+      _retrying = _placed && _loadError != null;
+      _loadError = null;
+    });
     try {
       await w.open();
       _loaded = true;
+      if (_placed) return await _place(); // asked again ("Thử lại", "Về trang chủ")
       FullscreenHelper.escapeClosesPlayer = true;
       // the web window is the app's face; the player window comes back for playback
       // main() shows the app window after its first frame; hiding earlier is undone
@@ -394,43 +459,73 @@ class _BrowserScreenState extends State<BrowserScreen> {
         await windowManager.maximize();
         await windowManager.focus();
       } else {
-        // two-window fallback: hidden, not minimized, one window (the web one) in the taskbar
-        await windowManager.hide();
+        // two windows: a page that did not load is said by the browser's own error page there
+        _loadError = null;
       }
+      if (!mounted) return;
+      setState(() => _placed = true);
+      await _place();
     } catch (e, st) {
       appLog('web window failed: $e\n$st');
-      if (mounted) setState(() => _loadError = 'Không mở được cửa sổ web: $e');
+      if (!mounted) return;
+      setState(() {
+        _retrying = false;
+        _loadError = 'Không mở được cửa sổ web: $e';
+      });
+      await _place();
     }
+  }
+
+  /// The page did not load. In the app's own window that is said here, with a way to try again or to change the server;
+  /// the browser's error page would also show the server's address.
+  void _onWindowLoadError(String message) {
+    if (!mounted || (_placed && !WebWindowNative.embedded)) return;
+    setState(() {
+      _retrying = false;
+      _loadError = message;
+    });
+    unawaited(_place());
+  }
+
+  void _onWindowLoaded() {
+    if (!mounted || (_loadError == null && !_retrying)) return;
+    setState(() {
+      _retrying = false;
+      _loadError = null;
+    });
+    unawaited(_place());
   }
 
   /// Web window closed by the user: that is the app's main window, so the app
   /// quits (no leftover "Cửa sổ web đã đóng" window). While a film plays the
   /// player is left alone; the app quits when it closes (see [_openPlayer]).
   void _onWindowOpenChanged() {
-    if (_window?.isOpen.value == false && !_playerOpen) {
-      appLog('web window closed: quitting');
-      unawaited(_quitDesktop());
-    }
+    if (_window?.isOpen.value != false) return;
+    _placed = false;
+    if (_playerOpen) return;
+    appLog('web window closed: quitting');
+    unawaited(_quitDesktop());
   }
 
-  /// Desktop quit that cannot hang: stop libmpv (bounded), then end the
-  /// process so no stream keeps downloading in the background.
-  Future<void> _quitDesktop() async {
-    await PlayerHost.stopForQuit();
-    try {
-      await _window?.close().timeout(const Duration(seconds: 2));
-    } catch (_) {}
-    exit(0);
-  }
+  Future<void> _quitDesktop() => AppQuit.now();
 
   /// "Thoát app" on phones / TV: stop playback first, then close the task.
   Future<void> _quitMobile() async {
-    await PlayerHost.stopForQuit();
+    await PlaybackController.saveAndStop();
+    await Downloads.instance.settle();
     await SystemNavigatorPop.pop();
   }
 
-  Future<void> _reload() async => _external ? _window!.reload() : _web.reload();
-  Future<void> _home() async => _external ? _window!.home() : _web.loadRequest(appEntry(widget.server));
+  Future<void> _reload() async {
+    if (_external) return _loadError != null ? _openWindow() : _window!.reload();
+    await _web.reload();
+  }
+
+  Future<void> _home() async {
+    if (_external) return _loadError != null || !_window!.isOpen.value ? _openWindow() : _window!.home();
+    await _web.loadRequest(appEntry(widget.server));
+  }
+
   Future<void> _goBack() async {
     if (_external) return _window!.back();
     if (await _web.canGoBack()) await _web.goBack();
@@ -640,7 +735,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _snack(String text) => showSnack(context, text);
+  /// The page is what the viewer sees, in a window Flutter does not draw in.
+  bool get _pageInFront => _external && _over == 0 && !_playerOpen && _loadError == null;
+
+  /// The last message Flutter showed: when the page comes back over it, the page says it again.
+  (String, DateTime)? _said;
+
+  /// A short message. While the page covers what Flutter draws, the page shows it.
+  void _snack(String text) {
+    if (!mounted) return;
+    if (_pageInFront) {
+      unawaited(_sendEvent({'type': 'toast', 'text': text}));
+    } else {
+      showSnack(context, text);
+      _said = (text, DateTime.now());
+    }
+  }
 
   /// Subtitle lists and content from the page, for the open player.
   final StreamController<Object> _toPlayer = StreamController.broadcast();
@@ -650,8 +760,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (isTvDevice) TvInput.blur();
     _links?.cancel();
     _lifecycle?.dispose();
-    _window?.isOpen.removeListener(_onWindowOpenChanged);
-    _window?.close();
+    final window = _window;
+    if (window != null) {
+      window.isOpen.removeListener(_onWindowOpenChanged);
+      if (AppQuit.closeWeb == window.close) AppQuit.closeWeb = null;
+      window.close();
+    }
     _toPlayer.close();
     super.dispose();
   }
@@ -687,11 +801,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return {'ok': true};
       }
       if (type == 'menu') {
-        unawaited(_fromPage(_showAppMenu));
+        unawaited(_overPage(_showAppMenu));
         return {'ok': true};
       }
       if (type == 'downloads') {
-        unawaited(_fromPage(() => DownloadsScreen.open(context)));
+        unawaited(_overPage(() => DownloadsScreen.open(context)));
         return {'ok': true};
       }
       if (type == 'download') {
@@ -731,13 +845,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
           if (_external) unawaited(_raisePlayerWindow());
           return {'ok': false, 'error': 'Trình phát đang mở — đóng trình phát rồi bấm lại'};
         }
-        unawaited(_openMultiView(mv).catchError((Object e) {
-          appLog('multiview: mở lỗi: $e');
-          _playerOpen = false;
-        }));
+        unawaited(_openMultiView(mv).catchError((Object e) => appLog('multiview: mở lỗi: $e')));
         return {'ok': true};
       }
       final request = PlayRequest.parse(raw, widget.server);
+      if (_routing && !_playerOpen) return {'ok': true}; // pressed twice: the first press is being served
       if (_playerOpen) {
         // Windows: the player may sit behind the web window; bring it back instead of refusing
         if (_external) unawaited(_raisePlayerWindow());
@@ -795,33 +907,28 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _openPlayerPage(Widget Function() page) async {
     _playerOpen = true;
-    if (_external) {
-      await _raisePlayerWindow();
+    DlnaSession? cast;
+    try {
+      await PlayerScreen.closeOpen(); // a downloaded film, in the app window beside the web one
+      if (_external) await _raisePlayerWindow();
       if (!mounted) return;
+      cast = await Navigator.of(context).push(playerRoute(page));
+    } finally {
+      _playerOpen = false;
+      if (cast == null) await _backToPage();
     }
-    await Navigator.of(context).push(
-      playerRoute(page),
-    );
-    _playerOpen = false;
-    if (_external && WebWindowNative.embedded) {
-      if (_window!.isOpen.value) {
-        WebWindowNative.showPage();
-      } else {
-        await _quitDesktop();
-      }
-    } else if (_external) {
-      try {
-        await windowManager.setAlwaysOnTop(false);
-        // back to the web window (PlayerScreen already left fullscreen)
-        if (_window!.isOpen.value) {
-          WebWindowNative.restore();
-          await windowManager.hide();
-        } else {
-          // the web window was closed while the film played
-          await _quitDesktop();
-        }
-      } catch (_) {}
+    // the film goes on on a DLNA TV: its remote comes next, then the page
+    if (cast != null && mounted) {
+      final session = cast;
+      await _overPage(() => DlnaRemoteScreen.open(context, session));
+      await _backToPage();
     }
+  }
+
+  /// The player is gone: the app shows the page again, or quits when the web window was closed meanwhile.
+  Future<void> _backToPage() async {
+    if (_external && !_window!.isOpen.value) return _quitDesktop();
+    await _place();
   }
 
   Future<void> _sendEvent(Map<String, Object?> event) async {
@@ -835,6 +942,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _changeServer() async {
     await ServerStore.clear();
+    // the web window closes with this screen: from here on the app's own window is all there is
+    _over++;
+    await _place();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
@@ -860,6 +970,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// * any other tab (Phim, Shows, Khám phá, a search…): back, like the browser's back
   ///   (to the Home tab when there is nothing to go back to).
   Future<void> _onBack() async {
+    if (_external) return _window!.back();
     var where = 'home';
     try {
       final r = await _web.runJavaScriptReturningResult(
@@ -959,25 +1070,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     await _sendEvent(reply);
   }
 
-  /// Something of the app opened from the web page: "Phim đã tải", or "📱 Ứng dụng" in its account menu
-  /// (phones have no toolbar). In the Windows web window the app window is hidden: show it for that long.
-  Future<void> _fromPage(Future<void> Function() show) async {
-    if (WebWindowNative.embedded) return _overPage(show);
-    if (_external) {
-      try {
-        await windowManager.show();
-        await windowManager.focus();
-      } catch (_) {}
-    }
-    if (mounted) await show();
-    // done: back to the web window only, no empty app window left behind it
-    if (_external && !_playerOpen && (_window?.isOpen.value ?? false)) {
-      try {
-        await windowManager.hide();
-      } catch (_) {}
-    }
-  }
-
+  /// "📱 Ứng dụng" in the page's account menu; phones also open it with Back on the page's Home tab.
   Future<void> _showAppMenu() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -1043,7 +1136,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       case 'signout':
         await _signOut();
       case 'update':
-        if (mounted) await checkForUpdate(context);
+        await _checkUpdate();
       case 'player-settings':
         if (mounted) await PlayerSettingsScreen.open(context);
       case 'downloads':
@@ -1135,8 +1228,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
               Expanded(
                 child: Stack(
                   children: [
-                    if (_external) _windowPanel(context) else _webView(),
-                    if (!_external && _progress < 100)
+                    if (_external) _windowPanel(context) else if (_decided) _webView(),
+                    if (!_external && _decided && _progress < 100)
                       Positioned(
                         top: 0,
                         left: 0,
@@ -1199,6 +1292,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// Main window while the web UI is in its own window.
   Widget _windowPanel(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    // one window: seen only behind what steps in front of the page, and while the page loads (again)
+    if (!_placed || WebWindowNative.embedded) {
+      return Center(child: _placed && !_retrying ? null : const CircularProgressIndicator());
+    }
     return ValueListenableBuilder<bool>(
       valueListenable: _window!.isOpen,
       builder: (context, open, _) => Center(
@@ -1218,7 +1315,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ),
               const SizedBox(height: 20),
               FilledButton.icon(
-                onPressed: _openWindow,
+                onPressed: _home,
                 icon: const Icon(IconsaxPlusLinear.export_3),
                 label: Text(open ? 'Về trang chủ' : 'Mở lại cửa sổ web'),
               ),

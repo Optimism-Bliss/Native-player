@@ -1,3 +1,24 @@
+**Có gì mới trong 2.6.1**
+- **Vuốt ngang để tua** (điện thoại, máy tính bảng): hiện mốc giờ trong lúc vuốt, thả tay mới nhảy.
+- **Giữ tay để chạy 2×:** thả ra là về tốc độ cũ.
+- **Khoá màn hình:** chạm nhầm không còn tác dụng; chạm một cái để hiện nút mở khoá.
+- **Bỏ qua mở đầu / kết phim:** nút tự hiện khi file có tên chương. File không có thì bấm **⋯** trong trình phát, đánh dấu một lần, dùng cho mọi tập của bộ (lưu trên máy này). Muốn tự bỏ qua thì bật trong Cài đặt trình phát.
+- **Hẹn giờ tắt:** 15 – 90 phút hoặc hết tập này, trong nút **⋯**.
+- **"Bạn vẫn đang xem chứ?":** sau 3 giờ không chạm vào máy, app hỏi trước khi tự sang tập kế. Đổi số giờ hoặc tắt trong Cài đặt trình phát.
+- **Làm nét hình (Windows, Linux):** nút **⋯** → Hình ảnh. "Phim thường" phóng hình đúng cỡ màn hình; ba mức "Hoạt hình" thêm Anime4K cho phim từ Full HD trở xuống. Mức càng mạnh càng cần card đồ hoạ khoẻ, bị giật thì chọn mức nhẹ hơn. Mặc định tắt.
+- **Chỉnh độ sáng, tương phản, độ đậm màu**, nhớ riêng cho từng bộ, cũng trong nút **⋯**.
+- **Rõ lời thoại** và **chỉnh lệch tiếng** (tai nghe Bluetooth) trong nút **⋯**. Không áp dụng cho trình phát Media3 trên TV.
+
+**Sửa lỗi**
+- **Mạng chập chờn, link hết hạn:** phim tự nối lại đúng chỗ đang xem, không đứng màn đen hay phát lại từ đầu; không nối được thì báo rõ lý do.
+- **Windows:** đổi tập hoặc đổi cỡ cửa sổ không còn làm app tự thoát hay treo khi đóng phim; bấm phím không còn lạc sang trang web; mở app lần hai thì đưa cửa sổ đang chạy lên.
+- **Android – cuộc gọi và tai nghe:** có cuộc gọi thì phim dừng, hết cuộc gọi phát tiếp; rút tai nghe hoặc app khác phát nhạc thì phim dừng.
+- **Android TV:** đổi phụ đề không còn làm phim dừng để nạp lại; chỉnh được độ trễ, cỡ chữ và tự khớp thời gian; phim máy không giải mã được thì báo rõ thay vì chỉ có tiếng.
+- **Android:** chọn file phụ đề trên máy không còn làm phim thu nhỏ thành cửa sổ.
+- **Tải về máy:** đứt mạng thì tải tiếp, tên file dài không còn hỏng.
+
+Bản này chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.0**
 - **Đổi tỉ lệ khung hình không còn giật (Android):** chuyển giữa Vừa màn hình, Lấp đầy, Kéo giãn, Tự do là đổi ngay, phim không khựng.
 - **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.

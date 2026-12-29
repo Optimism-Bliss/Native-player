@@ -62,8 +62,32 @@ class Pip {
     }
   }
 
+  static ({bool on, int width, int height})? _wanted;
+  static int _held = 0;
+
+  /// While [action] shows a screen of the system over the player (the file picker): Android would take that for leaving
+  /// the app and shrink the film.
+  static Future<T> hold<T>(Future<T> Function() action) async {
+    if (!available) return action();
+    final armed = _wanted?.on ?? false;
+    _held++;
+    if (armed) await _arm(false);
+    try {
+      return await action();
+    } finally {
+      _held--;
+      final w = _wanted;
+      if (_held == 0 && w != null && w.on) await _arm(true, width: w.width, height: w.height);
+    }
+  }
+
   /// Playing: allow the small window, with the video's shape.
   static Future<void> arm(bool on, {int width = 16, int height = 9}) async {
+    _wanted = (on: on, width: width, height: height);
+    if (_held == 0) await _arm(on, width: width, height: height);
+  }
+
+  static Future<void> _arm(bool on, {int width = 16, int height = 9}) async {
     if (!available) return;
     _listen();
     try {
@@ -107,6 +131,7 @@ class Pip {
 
   /// The player closes: no small window any more.
   static Future<void> release() async {
+    _wanted = null;
     onDismissed = null;
     onSkip = null;
     for (final s in _subs) {
