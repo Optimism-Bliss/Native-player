@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'dovi_config.dart';
+import 'video_config.dart';
 
 /// Where bytes come from (a ranged HTTP request, or memory in tests).
 abstract class RangeSource {
@@ -79,23 +80,24 @@ class HttpRangeSource implements RangeSource {
 const _headBytes = 1 << 20;
 const _maxMoov = 16 << 20;
 
-/// The file's Dolby Vision record, or null (not DV, not readable, container not understood).
-Future<DoviConfig?> probeDolbyVision(RangeSource src) async {
+/// The file's Dolby Vision record, or null (not DV, not readable, container not understood). [onVideo] is given what the
+/// same header says about the picture, for HEVC and H.264.
+Future<DoviConfig?> probeDolbyVision(RangeSource src, {void Function(VideoConfig)? onVideo}) async {
   final head = await src.read(0, _headBytes);
   if (head == null || head.length < 12) return null;
   if (head[0] == 0x1A &&
       head[1] == 0x45 &&
       head[2] == 0xDF &&
       head[3] == 0xA3) {
-    return doviFromMatroska(head);
+    return doviFromMatroska(head, onVideo: onVideo);
   }
-  if (_fourcc(head, 4) == 'ftyp') return _probeMp4(src, head);
+  if (_fourcc(head, 4) == 'ftyp') return _probeMp4(src, head, onVideo);
   return null;
 }
 
 // ---- MP4 ---------------------------------------------------------------------------------------
 
-Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head) async {
+Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head, void Function(VideoConfig)? onVideo) async {
   var offset = 0;
   var buf = head;
   var bufStart = 0;
@@ -123,7 +125,7 @@ Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head) async {
         if (got == null || got.length < total) return null;
         moov = got;
       }
-      return doviFromMoov(moov);
+      return doviFromMoov(moov, onVideo: onVideo);
     }
     if (total == null) return null;
     offset += total;
@@ -149,7 +151,7 @@ Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head) async {
 }
 
 /// Walks moov → trak → mdia → minf → stbl → stsd → sample entries → dvcC/dvvC.
-DoviConfig? doviFromMoov(Uint8List moov) {
+DoviConfig? doviFromMoov(Uint8List moov, {void Function(VideoConfig)? onVideo}) {
   DoviConfig? walk(int start, int end, int depth) {
     var at = start;
     while (at + 8 <= end) {
@@ -166,7 +168,7 @@ DoviConfig? doviFromMoov(Uint8List moov) {
           }
         case 'stsd':
           // version/flags (4) + entry count (4), then the sample entries as boxes
-          final r = _sampleEntries(moov, at + hl + 8, boxEnd);
+          final r = _sampleEntries(moov, at + hl + 8, boxEnd, onVideo);
           if (r != null) return r;
       }
       at = boxEnd;
@@ -177,7 +179,7 @@ DoviConfig? doviFromMoov(Uint8List moov) {
   return walk(0, moov.length, 0);
 }
 
-DoviConfig? _sampleEntries(Uint8List b, int start, int end) {
+DoviConfig? _sampleEntries(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
   var at = start;
   while (at + 8 <= end) {
     final h = _boxHeader(b, at);
@@ -200,20 +202,22 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end) {
           'dav1',
         }.contains(type) &&
         childStart < entryEnd) {
+      DoviConfig? dovi;
       var c = childStart;
       while (c + 8 <= entryEnd) {
         final ch = _boxHeader(b, c);
         if (ch == null) break;
         final (ct, chl, csize) = ch;
         if (csize < chl || c + csize > entryEnd) break;
-        if (ct == 'dvcC' || ct == 'dvvC' || ct == 'dvwC') {
-          final r = DoviConfig.fromRecord(
-            Uint8List.sublistView(b, c + chl, c + csize),
-          );
-          if (r != null) return r;
+        final data = Uint8List.sublistView(b, c + chl, c + csize);
+        if (ct == 'dvcC' || ct == 'dvvC' || ct == 'dvwC') dovi ??= DoviConfig.fromRecord(data);
+        if (ct == 'hvcC' || ct == 'avcC') {
+          final video = ct == 'hvcC' ? VideoConfig.fromHvcC(data) : VideoConfig.fromAvcC(data);
+          if (video != null) onVideo?.call(video);
         }
         c += csize;
       }
+      if (dovi != null) return dovi;
     }
     at = entryEnd;
   }
@@ -225,6 +229,8 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end) {
 const _idSegment = 0x18538067;
 const _idTracks = 0x1654AE6B;
 const _idTrackEntry = 0xAE;
+const _idCodecId = 0x86;
+const _idCodecPrivate = 0x63A2;
 const _idBlockAdditionMapping = 0x41E4;
 const _idBlockAddIdType = 0x41E7;
 const _idBlockAddIdExtra = 0x41ED;
@@ -232,7 +238,7 @@ const _typeDvcC = 0x64766343; // 'dvcC'
 const _typeDvvC = 0x64767643; // 'dvvC'
 
 /// BlockAdditionMapping (type dvcC / dvvC) of a video track, read from the first bytes of a file.
-DoviConfig? doviFromMatroska(Uint8List b) {
+DoviConfig? doviFromMatroska(Uint8List b, {void Function(VideoConfig)? onVideo}) {
   // EBML header, then the Segment; its children up to Tracks.
   var at = 0;
   final hdr = _ebmlElement(b, at, b.length);
@@ -246,20 +252,20 @@ DoviConfig? doviFromMatroska(Uint8List b) {
     final e = _ebmlElement(b, at, segEnd);
     if (e == null) return null;
     if (e.id == _idTracks) {
-      return _scanTracks(b, e.dataStart, e.end.clamp(0, b.length));
+      return _scanTracks(b, e.dataStart, e.end.clamp(0, b.length), onVideo);
     }
     at = e.end;
   }
   return null;
 }
 
-DoviConfig? _scanTracks(Uint8List b, int start, int end) {
+DoviConfig? _scanTracks(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
   var at = start;
   while (at < end) {
     final e = _ebmlElement(b, at, end);
     if (e == null) return null;
     if (e.id == _idTrackEntry) {
-      final r = _scanTrackEntry(b, e.dataStart, e.end.clamp(0, end));
+      final r = _scanTrackEntry(b, e.dataStart, e.end.clamp(0, end), onVideo);
       if (r != null) return r;
     }
     at = e.end;
@@ -267,11 +273,14 @@ DoviConfig? _scanTracks(Uint8List b, int start, int end) {
   return null;
 }
 
-DoviConfig? _scanTrackEntry(Uint8List b, int start, int end) {
+DoviConfig? _scanTrackEntry(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
   var at = start;
+  DoviConfig? dovi;
+  String? codec;
+  Uint8List? private;
   while (at < end) {
     final e = _ebmlElement(b, at, end);
-    if (e == null) return null;
+    if (e == null) break;
     if (e.id == _idBlockAdditionMapping) {
       int? type;
       Uint8List? extra;
@@ -292,13 +301,24 @@ DoviConfig? _scanTrackEntry(Uint8List b, int start, int end) {
         c = ce.end;
       }
       if ((type == _typeDvcC || type == _typeDvvC) && extra != null) {
-        final r = DoviConfig.fromRecord(extra);
-        if (r != null) return r;
+        dovi ??= DoviConfig.fromRecord(extra);
       }
+    } else if (e.id == _idCodecId) {
+      codec = String.fromCharCodes(b, e.dataStart, e.end.clamp(0, end));
+    } else if (e.id == _idCodecPrivate) {
+      private = Uint8List.sublistView(b, e.dataStart, e.end.clamp(0, end));
     }
     at = e.end;
   }
-  return null;
+  if (private != null) {
+    final video = switch (codec?.replaceAll('\x00', '')) {
+      'V_MPEGH/ISO/HEVC' => VideoConfig.fromHvcC(private),
+      'V_MPEG4/ISO/AVC' => VideoConfig.fromAvcC(private),
+      _ => null,
+    };
+    if (video != null) onVideo?.call(video);
+  }
+  return dovi;
 }
 
 class _Ebml {

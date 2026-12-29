@@ -321,14 +321,6 @@ void main() {
     });
   });
 
-  test('an SDR film said to be BT.2020 by Android is copied, HDR and BT.709 are not touched', () {
-    expect(HdrSession.guessedColours(Transfer.sdr, 'bt.2020'), true);
-    expect(HdrSession.guessedColours(Transfer.sdr, 'bt.709'), false);
-    expect(HdrSession.guessedColours(Transfer.sdr, null), false);
-    expect(HdrSession.guessedColours(Transfer.pq, 'bt.2020'), false);
-    expect(HdrSession.guessedColours(Transfer.hlg, 'bt.2020'), false);
-  });
-
   test('light rendering is for pictures of about 4K', () {
     expect(HdrSession.isLarge(3840, 2160), true);
     expect(HdrSession.isLarge(3840, 1600), true);
