@@ -1,0 +1,154 @@
+name: iOS direct probe
+
+# Test branch only: builds libmpv for iOS with the avfoundation output, runs the real player on an iPad simulator,
+# uploads log + screenshots; and an unsigned IPA to try on a real iPhone.
+on:
+  push:
+    branches: ['test/ios-direct']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-direct
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  FW: third_party/media_kit_libs_ios_video/ios/media_kit_libs_ios_video/Frameworks/MpvNext.xcframework
+
+jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          bash tool/ios_probe/clips.sh work
+          cc -std=c11 -g -fsanitize=address,undefined -I tool/ios_mpv test/native/sub_burn_test.c tool/ios_mpv/sub_burn.c -lm -o t && ./t
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: work
+
+  lib:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: mpv
+        with:
+          path: ${{ env.FW }}
+          key: mpvnext-${{ hashFiles('tool/ios_mpv/**') }}
+          enableCrossOsArchive: false
+      - if: steps.mpv.outputs.cache-hit != 'true'
+        run: time bash tool/ios_mpv/build.sh
+
+  probe:
+    needs: [clips, lib]
+    if: ${{ !cancelled() && needs.clips.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    env:
+      R: iPad
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips
+          path: work
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FW }}
+          key: mpvnext-${{ hashFiles('tool/ios_mpv/**') }}
+          fail-on-cache-miss: true
+      - name: Simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys,re,os
+          want=os.environ['R']
+          d=json.load(sys.stdin)['devices']
+          def ver(k):
+              m=re.search(r'iOS-(\d+)-(\d+)',k); return (int(m.group(1)),int(m.group(2))) if m else (0,0)
+          k=max((k for k in d if 'iOS' in k and any(want in x['name'] for x in d[k])),key=ver)
+          x=[x for x in d[k] if want in x['name']][0]
+          print(k,x['name'],file=sys.stderr); print(x['udid'])")
+          xcrun simctl boot "$UDID"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: |
+          flutter config --no-analytics
+          flutter build ios --simulator --debug -t tool/ios_probe/direct.dart
+          ls build/ios/iphonesimulator/Runner.app/Frameworks
+      - name: Run
+        run: |
+          set -uo pipefail
+          xcrun simctl bootstatus booted -b
+          APP=build/ios/iphonesimulator/Runner.app
+          export IOS_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' $APP/Info.plist)
+          xcrun simctl install booted $APP
+          mkdir -p out
+          python3 tool/ios_probe/host.py work out ios & HOST=$!
+          sleep 2
+          xcrun simctl launch --stdout=$PWD/out/stdout.log --stderr=$PWD/out/stderr.log booted "$IOS_ID"
+          END=$((SECONDS + 1200))
+          while [ $SECONDS -lt $END ] && [ ! -f out/done ]; do
+            sleep 5
+            xcrun simctl spawn booted launchctl list > list.txt 2>/dev/null || true
+            if [ -s list.txt ] && ! grep -q "$IOS_ID" list.txt; then echo "APP GONE at $SECONDS s"; break; fi
+          done
+          [ -f out/done ] && echo finished || echo "NOT FINISHED"
+          xcrun simctl spawn booted log show --last 22m --style compact --predicate 'process == "Runner"' 2>/dev/null | grep -E "PictureInPicture: |SoundFocus|[Ff]atal|terminat|flutter: " | tail -800 > out/system.log || true
+          sleep 10
+          cp ~/Library/Logs/DiagnosticReports/{Runner,backboardd}* out/ 2>/dev/null || true
+          for f in out/*.png; do sips -Z 1000 "$f" >/dev/null 2>&1 || true; done
+          kill $HOST || true
+          [ -f out/done ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-direct-${{ matrix.runner }}
+          path: out
+
+  ipa:
+    needs: lib
+    if: ${{ !cancelled() }}
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FW }}
+          key: mpvnext-${{ hashFiles('tool/ios_mpv/**') }}
+          fail-on-cache-miss: true
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter config --no-analytics
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          test -f build/ios/iphoneos/Runner.app/Frameworks/MpvNext.framework/MpvNext
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          (cd dist && zip -qry TorBox-STRM-ios-thu.ipa Payload && rm -rf Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TorBox-STRM-ios-thu
+          path: dist/*.ipa
+          if-no-files-found: error

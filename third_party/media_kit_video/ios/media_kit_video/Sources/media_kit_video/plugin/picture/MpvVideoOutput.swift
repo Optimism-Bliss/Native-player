@@ -113,6 +113,9 @@ final class LayerVideoOutputs: NSObject, FlutterPlatformViewFactory {
       case "use":
         self.views[handle]?.usesSurface = (call.arguments as? [String: Any])?["vo"] as? String == "avfoundation"
         result(nil)
+      case "small":  // probe only: subtitles drawn into the picture without the small window
+        self.views[handle]?.surface.setSmall((call.arguments as? [String: Any])?["on"] as? Bool ?? false)
+        result(nil)
       case "dispose":
         self.views.removeValue(forKey: handle)?.removeFromSuperview()
         result(nil)
