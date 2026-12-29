@@ -17,6 +17,7 @@ import 'package:torbox_strm_player/bridge.dart';
 import 'package:torbox_strm_player/player/hdr/renderer.dart';
 import 'package:torbox_strm_player/player/pip.dart';
 import 'package:torbox_strm_player/player/playback_controller.dart';
+import 'package:torbox_strm_player/player/player_host.dart';
 import 'package:torbox_strm_player/player/player_screen.dart';
 import 'package:torbox_strm_player/player/player_settings.dart';
 import 'package:torbox_strm_player/player/subtitle_style.dart';
