@@ -122,6 +122,9 @@ class PlayerHost {
   static bool perFileGpuNextStarting = false;
   static void Function()? onGpuNextFailed;
 
+  /// Android: the system has taken the hardware decoder away.
+  static void Function()? onDecoderLost;
+
   static bool get rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.next;
 
   /// mpv opens its own video output (`--vo`): Android surface, iOS layers. Desktop renders into a texture.
@@ -208,6 +211,7 @@ class PlayerHost {
     String? lastMpv;
     player.stream.log.listen((l) {
       final line = 'mpv ${l.level} ${l.prefix}: ${l.text.trim()}';
+      if (Platform.isAndroid && line.contains('Released state')) onDecoderLost?.call();
       if (line == lastMpv || mpvLines >= 300) return;
       lastMpv = line;
       mpvLines++;

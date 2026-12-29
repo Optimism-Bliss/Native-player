@@ -1,9 +1,17 @@
 **Có gì mới trong 2.6.2**
+- **Android – phim 4K mượt hơn:** hình đi thẳng từ chip giải mã sang GPU thay vì chép từng khung qua bộ nhớ, và vẽ đúng cỡ màn hình. Phim không lên hình hoặc sai màu thì bật Cài đặt trình phát → **Tương thích giải mã**.
+- **Chụm hai ngón để phóng to / thu nhỏ hình** ở mọi chế độ, hình theo ngay tay, kéo hai ngón để dời hình. Gần vừa màn hình hoặc lấp đầy thì tự khớp. Phụ đề giữ nguyên cỡ và chỗ. Vuốt một ngón vẫn là tua, độ sáng, âm lượng.
 - **iPhone / iPad – hình trong hình (PiP) dùng chip giải mã:** cửa sổ nhỏ chạy bằng chip của máy thay vì CPU, đỡ nóng máy và hao pin; phụ đề vẫn hiện trong cửa sổ nhỏ.
 - **iPhone / iPad – phim HDR lên màn hình đúng HDR**, xem được Dolby Vision profile 5.
 - **iPhone / iPad – cuộc gọi và tai nghe:** có cuộc gọi thì phim dừng, hết cuộc gọi phát tiếp; rút tai nghe thì phim dừng.
 - Phim Dolby Vision profile 5 và phim đã chỉnh màu trong nút **⋯** không thu vào cửa sổ nhỏ được.
 - Nếu hình bị đen hoặc lạ trên iPhone / iPad: Cài đặt trình phát → Bộ kết xuất video → **GPU cũ**, rồi mở lại app.
+
+**Sửa lỗi**
+- **Windows:** app không còn tự thoát khi chuyển giữa hai phim khác cỡ hình.
+- **Windows, Linux:** chọn bộ kết xuất "GPU cũ" giờ mới có tác dụng; phim HDR / Dolby Vision được xử lý đúng theo bộ kết xuất đang chạy.
+- **Android:** hệ thống thu hồi bộ giải mã giữa chừng thì app xin lại, không còn giải mã bằng CPU tới hết phim.
+- **iPhone / iPad:** tắt "Hình trong hình" thì rời app phim không còn tự thu nhỏ.
 
 Phần iPhone / iPad chưa thử trên máy thật.
 

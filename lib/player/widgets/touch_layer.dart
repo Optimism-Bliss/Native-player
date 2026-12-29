@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
@@ -52,6 +53,11 @@ class TouchLayer extends StatefulWidget {
 class _TouchLayerState extends State<TouchLayer> {
   /// Where the first finger came down: a swipe is only recognised some way from there.
   Offset? _down;
+
+  /// Fingers on the screen, and whether there were two: what is left of a pinch is no swipe.
+  int _fingers = 0;
+  bool _pinched = false;
+  bool _ignored = false;
   _Swipe _swipe = _Swipe.other;
   double _startX = 0;
   SwipeSeek? _seek;
@@ -65,6 +71,8 @@ class _TouchLayerState extends State<TouchLayer> {
   }
 
   void _scaleStart(ScaleStartDetails d) {
+    _ignored = _pinched && d.pointerCount == 1;
+    if (_ignored) return;
     widget.onScaleStart?.call(d);
     _cancelSeek();
     final size = MediaQuery.sizeOf(context);
@@ -76,6 +84,7 @@ class _TouchLayerState extends State<TouchLayer> {
   }
 
   void _scaleUpdate(ScaleUpdateDetails d) {
+    if (_ignored) return;
     if (d.pointerCount > 1) {
       _cancelSeek();
       _swipe = _Swipe.other;
@@ -96,6 +105,7 @@ class _TouchLayerState extends State<TouchLayer> {
   }
 
   void _scaleEnd(ScaleEndDetails d) {
+    if (_ignored) return;
     widget.onScaleEnd?.call(d);
     final target = _target;
     final from = _seek?.from;
@@ -124,7 +134,13 @@ class _TouchLayerState extends State<TouchLayer> {
       fit: StackFit.expand,
       children: [
         Listener(
-          onPointerDown: (e) => _down = e.localPosition,
+          onPointerDown: (e) {
+            _down = e.localPosition;
+            if (++_fingers == 1) _pinched = false;
+            if (_fingers > 1) _pinched = true;
+          },
+          onPointerUp: (_) => _fingers = max(0, _fingers - 1),
+          onPointerCancel: (_) => _fingers = max(0, _fingers - 1),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,

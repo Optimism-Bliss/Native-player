@@ -99,6 +99,20 @@ abstract class PlatformVideoController {
     return (even(pw * k), even(ph * k));
   }
 
+  /// [size] made to fit a [screen] (either way up), same shape. The picture of a 4K film on a 2.5K tablet is scaled once,
+  /// by mpv, instead of being drawn in 4K and scaled again by Flutter.
+  static (int, int) withinScreen((int, int) size, (int, int)? screen) {
+    final (w, h) = size;
+    if (screen == null || screen.$1 <= 0 || screen.$2 <= 0 || w <= 0 || h <= 0) return size;
+    int long((int, int) s) => s.$1 > s.$2 ? s.$1 : s.$2;
+    int short((int, int) s) => s.$1 > s.$2 ? s.$2 : s.$1;
+    final a = long(screen) / long(size), b = short(screen) / short(size);
+    final k = a < b ? a : b;
+    if (k >= 0.95) return size;
+    int even(double v) => (v.round() + 1) & ~1;
+    return (even(w * k), even(h * k));
+  }
+
   /// A [Future] that completes when the first video frame has been rendered.
   Future<void> get waitUntilFirstFrameRendered =>
       waitUntilFirstFrameRenderedCompleter.future;

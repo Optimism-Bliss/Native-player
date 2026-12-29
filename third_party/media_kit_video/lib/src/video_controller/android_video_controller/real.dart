@@ -130,13 +130,18 @@ class AndroidVideoController extends PlatformVideoController {
   int _videoWidth = 0;
   int _videoHeight = 0;
 
-  /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars).
+  /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars), at most the size of the screen.
   ///
   /// [inPlace]: same video, other screen shape (rotation, PiP, split screen). mpv resizes the buffers of the surface it
   /// already has: a redraw, instead of a new surface + vo, which makes mpv reopen the decoder and seek.
   Future<void> _applySurfaceSize({bool inPlace = false}) async {
     if (_videoWidth == 0 || _videoHeight == 0) return;
-    final (width, height) = PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096);
+    final displays = PlatformDispatcher.instance.displays;
+    final screen = displays.isEmpty ? null : displays.first.size;
+    final (width, height) = PlatformVideoController.withinScreen(
+      PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096),
+      screen == null ? null : (screen.width.round(), screen.height.round()),
+    );
     final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
     if (isSame) return;
     // the first surface is a 1 × 1 placeholder: replace it

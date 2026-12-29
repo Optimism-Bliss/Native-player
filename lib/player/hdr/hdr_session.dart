@@ -13,6 +13,7 @@ import '../mpv_library.dart';
 import '../pip.dart';
 import '../player_host.dart';
 import '../player_settings.dart';
+import '../../util/tv_mode.dart';
 import '../tv_playback_prefs.dart';
 import 'dovi_config.dart';
 import 'hdr_pipeline.dart';
@@ -54,7 +55,9 @@ class HdrSession {
   /// Reads the container before the player opens it. Null when another file took over meanwhile.
   Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
     _alive = alive;
-    _iosTenBit = _iosSoftware = false;
+    _iosTenBit = _iosSoftware = _large = false;
+    _decoderLost = 0;
+    PlayerHost.onDecoderLost = _onDecoderLost;
     await MpvLibrary.opening();
     final found = await HdrService.preflight(
       key: key,
@@ -118,32 +121,42 @@ class HdrSession {
   /// Render options changed for the current file, with the values they had before (restored afterwards).
   final Map<String, String> _renderSaved = {};
 
-  /// 4K Dolby Vision through gpu-next on a phone: the decoder keeps up but presenting does not (display drops).
-  /// Light rendering for that file, as mpv's `fast` profile: plain bilinear downscaling of the 4K picture instead of
-  /// linear-light / anti-aliased passes, and no per-frame peak detection (the Dolby Vision RPU already carries the
+  /// 4K on a phone or tablet: the decoder keeps up but presenting does not (display drops). Light rendering for that
+  /// file, as mpv's `fast` profile: plain bilinear scaling of the 4K picture instead of linear-light / anti-aliased
+  /// passes. Dolby Vision through gpu-next also goes without per-frame peak detection (its RPU already carries the
   /// scene brightness). Colour handling (reshaping, tone and gamut mapping) is unchanged.
   static const _lightRender = {
     'dscale': 'bilinear',
     'correct-downscaling': 'no',
     'linear-downscaling': 'no',
     'sigmoid-upscaling': 'no',
-    'hdr-compute-peak': 'no',
-    'allow-delayed-peak-detect': 'yes',
+    'cscale': 'bilinear',
   };
+  static const _noPeakDetection = {'hdr-compute-peak': 'no', 'allow-delayed-peak-detect': 'yes'};
 
-  Future<void> _setLightRender(bool on) async {
+  /// A picture of about 4K on Android, known once it is up.
+  bool _large = false;
+  Set<String> _renderKeys = const {};
+  static bool isLarge(int width, int height) => width * height >= 3200 * 1300;
+
+  Future<void> _setLightRender(Map<String, String> want) async {
     final n = _host.player.platform;
-    if (n is! NativePlayer || on == _renderSaved.isNotEmpty) return;
-    if (on) {
-      final names = _lightRender.keys.toList();
-      _renderSaved.addAll(Map.fromIterables(names, await _host.props(names)));
-      await n.setProperties(_lightRender);
-      appLog('player: kết xuất nhẹ cho file này (${_lightRender.keys.join(', ')})');
-    } else {
-      final back = {for (final e in _renderSaved.entries) if (e.value.isNotEmpty) e.key: e.value};
+    if (n is! NativePlayer || setEquals(want.keys.toSet(), _renderKeys)) return;
+    _renderKeys = want.keys.toSet();
+    if (_renderSaved.isNotEmpty) {
+      final back = Map.of(_renderSaved);
       _renderSaved.clear();
       await n.setProperties(back);
     }
+    if (want.isEmpty) return;
+    final names = want.keys.toList();
+    final now = await _host.props(names);
+    for (final (i, name) in names.indexed) {
+      // empty is a value of its own for cscale ("as scale"), for the others it means: not known
+      if (now[i].isNotEmpty || name == 'cscale') _renderSaved[name] = now[i];
+    }
+    await n.setProperties({for (final k in _renderSaved.keys) k: want[k]!});
+    appLog('player: kết xuất nhẹ cho file này (${_renderSaved.keys.join(', ')})');
   }
 
   /// Per-file video output (media_kit keeps it across surface re-creation); null = the app's renderer.
@@ -175,6 +188,34 @@ class HdrSession {
     _hwdecOverride = hwdec;
   }
 
+  void _onDecoderLost() => unawaited(decoderLost());
+  int _decoderLost = 0;
+  bool _rescuing = false;
+
+  /// Android took the hardware decoder away (another app, low memory): mpv then decodes the rest of the film with the
+  /// CPU. Asks for the hardware again, at most twice a film.
+  Future<void> decoderLost() async {
+    final n = _host.player.platform;
+    if (_rescuing || _decoderLost >= 2 || n is! NativePlayer) return;
+    _rescuing = true;
+    final alive = _alive;
+    try {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!alive() || _closed || _hwdecOverride == 'no') return;
+      if (await _host.prop('hwdec-current') != 'no') return;
+      _decoderLost++;
+      appLog('player: hệ thống thu hồi bộ giải mã, đang giải mã mềm → xin lại phần cứng (lần $_decoderLost)');
+      await _serial(() async {
+        if (_closed || !alive()) return;
+        // the same value again would change nothing
+        await n.setProperty('hwdec', 'no');
+        await _setDecoder(n, _hwdecOverride);
+      });
+    } finally {
+      _rescuing = false;
+    }
+  }
+
   bool _closed = false;
   Future<void> _last = Future.value();
 
@@ -193,7 +234,9 @@ class HdrSession {
   Future<void> _restore() async {
     await _setVoOverride(null);
     PlayerHost.onGpuNextFailed = null;
-    await _setLightRender(false);
+    if (PlayerHost.onDecoderLost == _onDecoderLost) PlayerHost.onDecoderLost = null;
+    await _setLightRender(const {});
+    _large = false;
     final n = _host.player.platform;
     if (_hwdecOverride != null && n is NativePlayer) await _setDecoder(n, null);
   }
@@ -224,11 +267,15 @@ class HdrSession {
     // Dolby Vision profile 5 is reshaped by libplacebo: gpu-next for this file when the app runs the legacy renderer.
     // Decided from what the app *asked* libmpv for (the setting), not from the last verified vo: a previous file's
     // per-file gpu-next must not make the next one skip it.
-    await _setVoOverride(_needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null);
-    await _setLightRender(plan.pipeline == Pipeline.dolbyVisionConvert);
-    if (want == _hwdecOverride) return;
-    await _setDecoder(n, want);
-    if (want != null) {
+    final vo = _needsGpuNext(plan) && PlayerHost.renderer.requested != 'gpu-next' ? 'gpu-next' : null;
+    final changed = want != _hwdecOverride;
+    // Leaving zero-copy: the decoder writes into textures of the output, so it goes first.
+    if (changed && want != null) await _setDecoder(n, want);
+    await _setVoOverride(vo);
+    if (changed && want == null) await _setDecoder(n, null);
+    final convert = plan.pipeline == Pipeline.dolbyVisionConvert;
+    await _setLightRender({if (convert || _large) ..._lightRender, if (convert) ..._noPeakDetection});
+    if (changed && want != null) {
       final why = MpvLibrary.iosLegacy
           ? (want == 'no' ? 'VideoToolbox không trả P010' : 'VideoToolbox trả P010 để mpv ánh xạ tông')
           : (want == 'no' ? 'gpu-next cần RPU từ ffmpeg' : 'zero-copy không ánh xạ tông được');
@@ -321,6 +368,10 @@ class HdrSession {
         if (dovi != null) appLog('hdr: mpv báo Dolby Vision P${dovi!.profile} (probe trước khi mở không đọc được)');
       }
     }
+    if (Platform.isAndroid && !isTvDevice) {
+      final s = _host.player.state;
+      _large = isLarge(s.width ?? 0, s.height ?? 0);
+    }
     final plan = _planWith(VideoSignal(transfer: transfer, primaries: primaries));
     if (!alive()) return;
     await _verifyRenderer();
@@ -341,7 +392,7 @@ class HdrSession {
     if (_voOverride != null) return;
     if (PlayerHost.ownsVo) {
       active = await _host.prop('current-vo'); // mpv reports the selected vo for the --vo path
-      if (active.isEmpty) return;
+      if (active.isEmpty || active == 'null') return; // 'null': the surface is just being replaced
     } else {
       [active, note] = await _host.props(['user-data/torbox/renderer', 'user-data/torbox/renderer-note']);
       if (active.isEmpty) return;
