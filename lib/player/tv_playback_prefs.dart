@@ -9,7 +9,8 @@ import '../util/tv_mode.dart';
 
 /// Decoding on Android and the TV-only playback settings, after mpv-android's setup.
 ///
-/// * Zero-copy decoding (default, phones and tablets too): `hwdec=mediacodec,mediacodec-copy` with
+/// * Zero-copy decoding (default on TVs; phones and tablets copy unless [compat] is turned off there: Android takes
+///   untagged 4K films for BT.2020, and changing the decoder of a running film for that hung it): `hwdec=mediacodec,mediacodec-copy` with
 ///   `gpu-context=android`. MediaCodec frames reach the GPU as textures instead
 ///   of being copied back to RAM every frame, which is what dropped frames on
 ///   weak boxes (Mi Box S, Mali-450) and in 4K at 60 fps on tablets (750 MB copied per second). mpv still draws the picture, so ASS and
@@ -44,7 +45,7 @@ class TvPlaybackPrefs {
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
-    _compat = p.getBool(_compatKey) ?? false;
+    _compat = p.getBool(_compatKey) ?? !isTvDevice;
     _match = p.getBool(_matchKey) ?? false;
     _native = p.getBool(_nativeKey) ?? true;
     _tunnel = p.getBool(_tunnelKey) ?? false;
