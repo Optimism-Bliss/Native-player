@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../bridge.dart';
 import '../../util/format.dart';
+import '../pip.dart';
 import '../playback_controller.dart';
 import '../player_host.dart';
 import '../real_tracks.dart';
@@ -113,7 +114,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
   /// Subtitle file from the device (Downloads, a USB drive…).
   Future<void> _pickLocal() async {
     try {
-      final files = await FilePicker.pickFiles(dialogTitle: 'Chọn file phụ đề');
+      final files = await Pip.hold(() => FilePicker.pickFiles(dialogTitle: 'Chọn file phụ đề'));
       if (files.isEmpty) return;
       final f = files.first;
       final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : '';
@@ -403,8 +404,7 @@ class _TrackTile extends StatelessWidget {
   }
 }
 
-/// Subtitle delay and size, applied through mpv properties so they also work
-/// for libass-rendered ASS tracks.
+/// Subtitle delay and size. With mpv they also work for libass-rendered ASS tracks.
 class _SubtitleTuning extends StatefulWidget {
   const _SubtitleTuning({required this.player});
   final Player player;
@@ -417,16 +417,13 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
   double _delay = 0;
   double _scale = 1;
 
-  NativePlayer? get _native => widget.player.platform is NativePlayer ? widget.player.platform as NativePlayer : null;
-
   @override
   void initState() {
     super.initState();
     () async {
-      final n = _native;
-      if (n == null) return;
-      final d = double.tryParse(await n.getProperty('sub-delay')) ?? 0;
-      final s = double.tryParse(await n.getProperty('sub-scale')) ?? 1;
+      final [delay, scale] = await widget.player.props(['sub-delay', 'sub-scale']);
+      final d = double.tryParse(delay) ?? 0;
+      final s = double.tryParse(scale) ?? 1;
       if (mounted) {
         setState(() {
           _delay = d;
@@ -441,7 +438,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 
   Future<void> _setDelay(double v) async {
     setState(() => _delay = double.parse(v.clamp(-600.0, 600.0).toStringAsFixed(1)));
-    await _native?.setProperty('sub-delay', _delay.toStringAsFixed(1));
+    await widget.player.setProps({'sub-delay': _delay.toStringAsFixed(1)});
   }
 
   /// Nhập số giây (âm = phụ đề hiện sớm hơn), chấp nhận dấu phẩy.
@@ -480,7 +477,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 
   Future<void> _setScale(double v) async {
     setState(() => _scale = v);
-    await _native?.setProperty('sub-scale', v.toStringAsFixed(2));
+    await widget.player.setProps({'sub-scale': v.toStringAsFixed(2)});
   }
 
   @override
@@ -495,62 +492,66 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Độ trễ', style: text.bodyMedium),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                visualDensity: compact,
-                iconSize: 18,
-                onPressed: () => _setDelay(_delay - 0.1),
-                icon: const Icon(IconsaxPlusLinear.minus),
-              ),
-              // bấm vào số để nhập
-              Tooltip(
-                message: 'Nhập số giây',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: _typeDelay,
-                  child: SizedBox(
-                    width: 72,
-                    height: 36,
-                    child: Center(
-                      child: Text(
-                        '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
-                        textAlign: TextAlign.center,
-                        style: text.bodyMedium?.copyWith(decoration: TextDecoration.underline),
+          if (!widget.player.canMoveSubtitle)
+            Text(PlaybackController.cannotMove, style: text.bodySmall)
+          else ...[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Độ trễ', style: text.bodyMedium),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  visualDensity: compact,
+                  iconSize: 18,
+                  onPressed: () => _setDelay(_delay - 0.1),
+                  icon: const Icon(IconsaxPlusLinear.minus),
+                ),
+                // bấm vào số để nhập
+                Tooltip(
+                  message: 'Nhập số giây',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: _typeDelay,
+                    child: SizedBox(
+                      width: 72,
+                      height: 36,
+                      child: Center(
+                        child: Text(
+                          '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
+                          textAlign: TextAlign.center,
+                          style: text.bodyMedium?.copyWith(decoration: TextDecoration.underline),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              IconButton.filledTonal(
-                visualDensity: compact,
-                iconSize: 18,
-                onPressed: () => _setDelay(_delay + 0.1),
-                icon: const Icon(IconsaxPlusLinear.add),
-              ),
-              IconButton(
-                visualDensity: compact,
-                iconSize: 18,
-                onPressed: () => _setDelay(0),
-                tooltip: 'Đặt lại',
-                icon: const Icon(IconsaxPlusLinear.refresh),
-              ),
-            ],
-          ),
-          SizedBox(
-            width: 280,
-            child: Slider(
-              value: _delay.clamp(-_sliderMax, _sliderMax),
-              min: -_sliderMax,
-              max: _sliderMax,
-              divisions: 200,
-              label: '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
-              onChanged: _setDelay,
+                IconButton.filledTonal(
+                  visualDensity: compact,
+                  iconSize: 18,
+                  onPressed: () => _setDelay(_delay + 0.1),
+                  icon: const Icon(IconsaxPlusLinear.add),
+                ),
+                IconButton(
+                  visualDensity: compact,
+                  iconSize: 18,
+                  onPressed: () => _setDelay(0),
+                  tooltip: 'Đặt lại',
+                  icon: const Icon(IconsaxPlusLinear.refresh),
+                ),
+              ],
             ),
-          ),
+            SizedBox(
+              width: 280,
+              child: Slider(
+                value: _delay.clamp(-_sliderMax, _sliderMax),
+                min: -_sliderMax,
+                max: _sliderMax,
+                divisions: 200,
+                label: '${_delay >= 0 ? '+' : ''}${_delay.toStringAsFixed(1)} s',
+                onChanged: _setDelay,
+              ),
+            ),
+          ],
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [

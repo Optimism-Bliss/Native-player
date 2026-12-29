@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/log.dart';
+import 'subtitle_cues.dart';
+import 'subtitle_state.dart';
 
 /// Android TV: Media3 ExoPlayer as a media_kit backend.
 ///
@@ -185,9 +188,33 @@ class Media3Player extends PlatformPlayer {
       'estimated-vf-fps' || 'container-fps' => s('fps'),
       'demuxer-cache-duration' => '${((_info['buffered'] as num? ?? 0) - (_info['position'] as num? ?? 0)) / 1000}',
       'sub-visibility' => _info['subsOff'] == true ? 'no' : 'yes',
+      'sub-delay' => '$_subDelay',
+      'sub-speed' => '$_subSpeed',
+      'sub-scale' => '${_subStyle['scale'] ?? 1}',
       _ => '',
     };
   }
+
+  double _subDelay = 0, _subSpeed = 1, _subPos = 100;
+
+  /// Subtitles drawn by the app itself can be moved in time; those inside the film and styled ones (ASS) are
+  /// ExoPlayer's.
+  bool get canMoveSubtitle => state.track.subtitle.id == 'external';
+
+  /// The mpv options about subtitles that mean something here.
+  Future<void> setProperties(Map<String, String> values) async {
+    double? number(String name) => double.tryParse(values[name] ?? '');
+    final delay = number('sub-delay'), speed = number('sub-speed'), pos = number('sub-pos'), scale = number('sub-scale');
+    if (scale != null) await setSubtitleStyle({..._subStyle, 'scale': scale});
+    if (delay == null && speed == null && pos == null) return;
+    _subDelay = delay ?? _subDelay;
+    _subSpeed = speed ?? _subSpeed;
+    _subPos = pos ?? _subPos;
+    await _place();
+  }
+
+  Future<void> _place() async =>
+      _call('subPlace', {'delayMs': (_subDelay * 1000).round(), 'speed': _subSpeed, 'pos': _subPos});
 
   // ---------------- media_kit API ----------------
 
@@ -257,35 +284,58 @@ class Media3Player extends PlatformPlayer {
     } else if (track.id == 'auto') {
       await _call('subAuto');
     } else if (track.uri) {
-      await _call('addSub', {'uri': track.id, 'label': track.title, 'lang': track.language, 'mime': _mime(track.id)});
+      await _showSubtitle(await _fetch(Uri.parse(track.id)), track);
     } else if (track.data) {
-      final text = track.id;
-      final (ext, mime) = text.contains('[Script Info]')
-          ? ('ass', 'text/x-ssa')
-          : text.trimLeft().startsWith('WEBVTT')
-          ? ('vtt', 'text/vtt')
-          : ('srt', 'application/x-subrip');
-      final dir = Directory('${(await getTemporaryDirectory()).path}/media3_subs');
-      await dir.create(recursive: true);
-      final file = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}.$ext');
-      await file.writeAsString(text);
-      await _call('addSub', {'uri': file.uri.toString(), 'label': track.title, 'lang': track.language, 'mime': mime});
+      await _showSubtitle(track.id, track);
     } else {
       await _call('track', {'type': 'text', 'id': track.id});
     }
   }
 
-  static String _mime(String url) {
-    final p = url.toLowerCase().split('?').first;
-    if (p.endsWith('.ass') || p.endsWith('.ssa')) return 'text/x-ssa';
-    if (p.endsWith('.vtt')) return 'text/vtt';
-    return 'application/x-subrip';
+  static Future<String> _fetch(Uri uri) async {
+    if (uri.isScheme('file')) return decodeSubtitle(await File.fromUri(uri).readAsBytes());
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final res = await (await http.getUrl(uri)).close();
+      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
+      final bytes = await res.expand((b) => b).toList().timeout(const Duration(seconds: 30));
+      return decodeSubtitle(bytes);
+    } finally {
+      http.close(force: true);
+    }
   }
 
-  /// mpv commands the app sends (subtitle visibility); others are not available in Media3.
+  /// A subtitle that did not come with the film. ExoPlayer has to open the film again for another one, so it only gets
+  /// those it draws better (ASS with its styles); the app draws the others ([readSubtitle], ExternalSubtitles.kt).
+  Future<void> _showSubtitle(String text, SubtitleTrack track) async {
+    if (text.contains('[Script Info]')) {
+      final dir = Directory('${(await getTemporaryDirectory()).path}/media3_subs');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}.ass');
+      await file.writeAsString(text);
+      await _call('addSub', {'uri': file.uri.toString(), 'label': track.title, 'lang': track.language, 'mime': 'text/x-ssa'});
+      return;
+    }
+    final cues = readSubtitle(text);
+    if (cues.isEmpty) return appLog('media3: no line in subtitle "${track.title}"');
+    await _call('extSub', {
+      'starts': Int64List.fromList([for (final c in cues) c.start.inMilliseconds]),
+      'ends': Int64List.fromList([for (final c in cues) c.end.inMilliseconds]),
+      'texts': [for (final c in cues) c.text],
+      'top': [for (final c in cues) c.top],
+      'label': track.title,
+      'lang': track.language,
+    });
+  }
+
+  /// mpv commands the app sends (subtitles on / off, earlier / later); others are not available in Media3.
   Future<bool> command(List<String> cmd) async {
     if (cmd.length >= 2 && cmd[0] == 'cycle' && cmd[1] == 'sub-visibility') {
       await _call(_info['subsOff'] == true ? 'subAuto' : 'subOff');
+      return true;
+    }
+    if (cmd.length >= 3 && cmd[0] == 'add' && cmd[1] == 'sub-delay') {
+      await setProperties({'sub-delay': '${_subDelay + (double.tryParse(cmd[2]) ?? 0)}'});
       return true;
     }
     return false;
@@ -294,8 +344,13 @@ class Media3Player extends PlatformPlayer {
   /// Picture mode: 'fit' (contain), 'fill' (stretch), 'zoom' (cover).
   Future<void> setFit(String mode) async => _call('fit', {'mode': mode});
 
+  Map<String, Object?> _subStyle = const {};
+
   /// Subtitle look for SRT / VTT (ASS keeps its own style).
-  Future<void> setSubtitleStyle(Map<String, Object?> style) async => _call('subStyle', style);
+  Future<void> setSubtitleStyle(Map<String, Object?> style) async {
+    _subStyle = style;
+    await _call('subStyle', style);
+  }
 
   @override
   Future<Uint8List?> screenshot({String? format = 'image/jpeg', bool includeLibassSubtitles = false}) async => null;

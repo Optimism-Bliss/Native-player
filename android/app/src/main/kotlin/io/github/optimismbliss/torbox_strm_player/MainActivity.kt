@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pipChannel: MethodChannel? = null
     private var media3: Media3Host? = null
+    private var sound: SoundFocus? = null
 
     /// TVs: the Flutter surface is transparent and above the Media3 video surface, so the app's
     /// Flutter player controls are drawn over hardware-decoded video (no GPU copy). Elsewhere
@@ -41,6 +42,9 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         media3?.release()
         media3 = null
+        sound?.give()
+        // it relayed for a film cast from this screen, which ends with it
+        stopService(Intent(this, CastService::class.java))
         super.onDestroy()
     }
 
@@ -83,6 +87,8 @@ class MainActivity : FlutterActivity() {
         val host = Media3Host(this, media3Channel)
         media3 = host
         media3Channel.setMethodCallHandler { call, result -> host.handle(call, result) }
+        val soundChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/sound")
+        sound = SoundFocus(applicationContext, soundChannel).also { soundChannel.setMethodCallHandler(it) }
         // HDR10 / Dolby Vision: what the display and the decoders of this device offer (HdrSupport.kt) —
         // the Dart side (lib/player/hdr) picks the pipeline from it, on phones as well as TVs.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/hdr")
@@ -101,7 +107,9 @@ class MainActivity : FlutterActivity() {
                     "isTv" -> result.success(isTv())
                     "castService" -> {
                         try {
-                            CastService.set(applicationContext, call.argument<Boolean>("on") == true, call.argument<String>("title"), call.argument<String>("text"))
+                            val on = call.argument<Boolean>("on") == true
+                            if (on) askForNotifications()
+                            CastService.set(applicationContext, on, call.argument<String>("title"), call.argument<String>("text"))
                             result.success(true)
                         } catch (e: Exception) {
                             result.success(false)
@@ -166,6 +174,13 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    /// Android 13+: without this the "playing on the TV" notification stays hidden. Android asks at most twice.
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(permission), 0)
+    }
+
     private fun supportsPip(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isTv() &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -206,6 +221,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         started = false
+        media3?.pause()
         super.onStop()
     }
 

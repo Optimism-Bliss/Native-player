@@ -312,6 +312,19 @@ extension PlayerProps on Player {
     }
   }
 
+  /// mpv options; Media3 takes those about subtitles.
+  Future<void> setProps(Map<String, String> values) async {
+    final n = platform;
+    if (n is Media3Player) await n.setProperties(values);
+    if (n is NativePlayer) await n.setProperties(values);
+  }
+
+  /// False for subtitles that cannot be moved in time: on Media3, those inside the film and styled ones.
+  bool get canMoveSubtitle {
+    final n = platform;
+    return n is! Media3Player || n.canMoveSubtitle;
+  }
+
   /// Several at once, in the order asked: one round trip to mpv instead of one each.
   Future<List<String>> props(List<String> names) => Future.wait(names.map(prop));
 }
