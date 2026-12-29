@@ -118,7 +118,7 @@ class AndroidVideoController extends PlatformVideoController {
         }
         _videoWidth = width;
         _videoHeight = height;
-        await _applySurfaceSize();
+        await _applySurfaceSize(inPlace: true);
 
         if (!waitUntilFirstFrameRenderedCompleter.isCompleted) {
           waitUntilFirstFrameRenderedCompleter.complete();
@@ -127,20 +127,54 @@ class AndroidVideoController extends PlatformVideoController {
     );
   }
 
+  static (int, int)? get _screen {
+    final displays = PlatformDispatcher.instance.displays;
+    if (displays.isEmpty) return null;
+    final size = displays.first.size;
+    return (size.width.round(), size.height.round());
+  }
+
+  /// A surface of the size of the screen before the first film is opened. Waiting for the size of the film instead
+  /// means that its decoder is opened without an output, thrown away after the first picture and opened again: some
+  /// decoders fail or hang on that, and mpv then decodes the film with the CPU.
+  Future<void> _firstSurface() async {
+    final (width, height) = _screen ?? (1920, 1080);
+    if (width <= 0 || height <= 0) return;
+    final up = Completer<void>();
+    void listener() {
+      if ((wid.value ?? 0) != 0 && !up.isCompleted) up.complete();
+    }
+
+    wid.addListener(listener);
+    try {
+      await _channel.invokeMethod('VideoOutputManager.SetSurfaceSize', {
+        'handle': (await player.handle).toString(),
+        'width': width.toString(),
+        'height': height.toString(),
+        'keepSurface': 'false',
+      });
+      listener();
+      await up.future.timeout(const Duration(seconds: 2));
+      await lock.synchronized(() {}); // [widListener] has handed it to mpv
+    } catch (e) {
+      debugPrint('media_kit: first surface: $e'); // made when the size of the film is known, as before
+    } finally {
+      wid.removeListener(listener);
+    }
+  }
+
   int _videoWidth = 0;
   int _videoHeight = 0;
 
   /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars), at most the size of the screen.
   ///
-  /// [inPlace]: same video, other screen shape (rotation, PiP, split screen). mpv resizes the buffers of the surface it
-  /// already has: a redraw, instead of a new surface + vo, which makes mpv reopen the decoder and seek.
+  /// [inPlace]: mpv resizes the buffers of the surface it already has: a redraw, instead of a new surface + vo, which
+  /// makes mpv reopen the decoder and seek.
   Future<void> _applySurfaceSize({bool inPlace = false}) async {
     if (_videoWidth == 0 || _videoHeight == 0) return;
-    final displays = PlatformDispatcher.instance.displays;
-    final screen = displays.isEmpty ? null : displays.first.size;
     final (width, height) = PlatformVideoController.withinScreen(
       PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096),
-      screen == null ? null : (screen.width.round(), screen.height.round()),
+      _screen,
     );
     final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
     if (isSame) return;
@@ -175,22 +209,22 @@ class AndroidVideoController extends PlatformVideoController {
     Player player,
     VideoControllerConfiguration configuration,
   ) async {
-    Future<String> getDefaultHwdec() async {
-      // Enforce software rendering in emulators.
+    Future<String> getHwdec() async {
+      // Enforce software rendering in emulators (TorBox STRM: also when a decoder is asked for).
       bool hw = configuration.enableHardwareAcceleration;
       final bool isEmulator = await _channel.invokeMethod('Utils.IsEmulator');
-      if (isEmulator) {
+      if (isEmulator && !const bool.fromEnvironment('EMULATOR_HWDEC')) {
         hw = false;
         debugPrint('media_kit: Emulator detected.');
         debugPrint('media_kit: Enforcing S/W rendering.');
       }
-      return hw ? 'auto-safe' : 'no';
+      return hw ? configuration.hwdec ?? 'auto-safe' : 'no';
     }
 
     // Update [configuration] to have default values.
     configuration = configuration.copyWith(
       vo: configuration.vo ?? 'gpu',
-      hwdec: configuration.hwdec ?? await getDefaultHwdec(),
+      hwdec: await getHwdec(),
     );
 
     // Retrieve the native handle of the [Player].
@@ -247,6 +281,8 @@ class AndroidVideoController extends PlatformVideoController {
         'hwdec-codecs': 'h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1',
       },
     );
+
+    await controller._firstSurface();
 
     // Return the [PlatformVideoController].
     return controller;
