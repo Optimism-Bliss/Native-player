@@ -84,7 +84,8 @@ class AndroidVideoController extends PlatformVideoController {
       // without jumping the user to the start of the media.
       // TorBox STRM: only when paused (to redraw the still frame). While playing the next frame arrives on its own;
       // a seek makes a software-decoded 4K stream go back to the previous keyframe (1–3 s stall on resize).
-      if (!player.state.playing) {
+      // Never before the first film ([_firstSurface]): the player waits for this controller there.
+      if (_videoWidth > 0 && !player.state.playing) {
         final currentPosition = player.state.position;
         await player.seek(currentPosition);
       }
