@@ -16,6 +16,7 @@ import 'real_tracks.dart';
 import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
+import 'next_up.dart';
 import 'page_link.dart';
 import 'audio_tuning.dart';
 import 'picture_zoom.dart';
@@ -285,6 +286,7 @@ class PlaybackController {
     // nhịp đồng bộ khi đang phát (máy chủ chịu tải nhẹ: ~3 request / phút / người xem)
     _progressTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (player.state.playing) reportProgress();
+      _prepareNext();
     });
     unawaited(WatchSync.flush());
 
@@ -359,7 +361,23 @@ class PlaybackController {
     await _open(start: pos > const Duration(seconds: 3) ? pos - const Duration(seconds: 2) : Duration.zero);
   }
 
-  Uri get _currentUrl => _urlOverride[current.key] ?? current.url;
+  Uri get _currentUrl => _urlOf(current);
+  Uri _urlOf(QueueItem item) => _urlOverride[item.key] ?? item.url;
+  String _probeKey(QueueItem item) => '${item.key}|${_urlOverride[item.key] ?? ''}';
+
+  late final NextUp _nextUp = NextUp(subtitles: (key) => unawaited(page?.send({'type': 'subs', 'key': key})));
+
+  void _prepareNext() {
+    if (!hasNext || !player.state.playing || player.state.buffering || !_point.opened || _lastDuration <= Duration.zero) return;
+    final next = request.queue[index.value + 1];
+    _nextUp.onProgress(
+      left: _lastDuration - player.state.position,
+      rate: player.state.rate,
+      next: next,
+      url: _urlOf(next),
+      probeKey: _probeKey(next),
+    );
+  }
 
   /// Position the current file was asked to start at.
   Duration _startedAt = Duration.zero;
@@ -434,7 +452,7 @@ class PlaybackController {
       }
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
       final plan = await _hdr.prepare(
-        key: '${item.key}|${_urlOverride[item.key] ?? ''}',
+        key: _probeKey(item),
         url: url,
         alive: () => !stale(),
       );
