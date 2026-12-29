@@ -56,7 +56,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 
 - Chọn bộ kết xuất: **Tự động** (phim thường dùng GPU cũ, HDR10 / HLG / Dolby Vision bật GPU Next cho riêng file đó), **GPU Next**, hoặc **GPU cũ**.
 - Android dùng libmpv tự dựng ([libmpv-android-gpunext](https://github.com/Optimism-Bliss/libmpv-android-gpunext): mpv 0.42, FFmpeg 9.1, libplacebo) để Dolby Vision profile 5 ra đúng màu.
-- iOS: libmpv của media-kit chưa có libplacebo nên không có GPU Next; file 10-bit được ánh xạ tông bằng giải mã mềm. Phần này chưa thử trên máy thật.
+- iOS: **Tự động** dùng libmpv mới (mpv 0.42, `tool/ios_mpv`): chip giải mã rồi iOS hiện thẳng lên màn hình và cửa sổ PiP, HDR10 / HLG giữ nguyên; Dolby Vision profile 5 và phim đã chỉnh màu do **GPU Next** (libplacebo trên Metal) vẽ, các phim đó không có PiP. **GPU cũ** là libmpv của media-kit như trước (SDR). Libmpv mới lỗi thì app tự về GPU cũ. Phần này chưa thử trên máy thật.
 - Nguyên nhân, đường phát và giới hạn: [`docs/hdr-dolby-vision.md`](docs/hdr-dolby-vision.md), [`docs/gpu-next-migration.md`](docs/gpu-next-migration.md).
 
 ## Tải về xem không cần mạng
