@@ -63,6 +63,17 @@ class VideoOutput {
   void SetSize(std::optional<int64_t> width, std::optional<int64_t> height);
 
  private:
+  // What Flutter uses for one registered texture. Not kept by texture ID: an ID
+  // is an address inside Flutter, and a new texture can get that of the one just
+  // unregistered.
+  struct Texture {
+    std::unique_ptr<flutter::TextureVariant> variant;
+    // H/W
+    FlutterDesktopGpuSurfaceDescriptor surface{};
+    // S/W
+    FlutterDesktopPixelBuffer pixels{};
+  };
+
   void NotifyRender();
 
   void Render();
@@ -103,21 +114,17 @@ class VideoOutput {
 
   std::mutex textures_mutex_ = std::mutex();
 
-  std::unordered_map<int64_t, std::unique_ptr<flutter::TextureVariant>>
-      texture_variants_ = {};
+  // The one of |texture_id_|. Those before it are held by |UnregisterTexture|'s
+  // callback until the raster thread is done with them.
+  std::shared_ptr<Texture> texture_ = nullptr;
 
   // H/W rendering.
 
   std::unique_ptr<ANGLESurfaceManager> surface_manager_ = nullptr;
-  std::unordered_map<int64_t,
-                     std::unique_ptr<FlutterDesktopGpuSurfaceDescriptor>>
-      textures_ = {};
 
   // S/W rendering.
 
   std::unique_ptr<uint8_t[]> pixel_buffer_ = nullptr;
-  std::unordered_map<int64_t, std::unique_ptr<FlutterDesktopPixelBuffer>>
-      pixel_buffer_textures_ = {};
 
   // Public notifier. This is called when a new texture is registered & texture
   // ID is changed. Only happens when video output resolution changes.
