@@ -85,6 +85,12 @@ class HdrService {
     }
   }
 
+  /// Reads the record of a file that is opened later, see [probe]. False when the file could not be read.
+  static Future<bool> warm(String key, Uri url, {required Duration budget}) async {
+    if (!_dovi.containsKey(key)) await probe(key, url, budget: budget);
+    return _dovi.containsKey(key);
+  }
+
   /// Before the file is opened: the Dolby Vision record decides everything that cannot wait for the decoder.
   static Future<HdrPreflight> preflight({
     required String key,
