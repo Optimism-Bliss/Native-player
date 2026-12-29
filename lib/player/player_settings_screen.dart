@@ -248,6 +248,18 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 (v) => _set(() => PlayerSettings.phoneFrameRate = v),
                 icon: IconsaxPlusLinear.monitor,
               ),
+            if (Platform.isAndroid && !tv)
+              _switch(
+                'Tương thích giải mã',
+                'Chép từng khung hình, nặng máy với phim 4K. Chỉ bật khi phim không lên hình hoặc sai màu. Áp dụng từ phim tiếp theo.',
+                TvPlaybackPrefs.compat,
+                (v) async {
+                  await TvPlaybackPrefs.setCompat(v);
+                  await PlayerHost.applyDecodeMode();
+                  setState(() {});
+                },
+                icon: IconsaxPlusLinear.cpu_setting,
+              ),
             if (Pip.available)
               _switch(
                 'Hình trong hình (PiP)',

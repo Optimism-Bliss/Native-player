@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -17,6 +18,7 @@ import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
 import 'page_link.dart';
 import 'audio_tuning.dart';
+import 'picture_zoom.dart';
 import 'play_error.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
@@ -229,7 +231,7 @@ class PlaybackController {
     _subs
       // picture size known / changed: the bottom of the picture inside mpv's frame moves (letterbox)
       ..add(player.stream.videoParams.listen((_) {
-        if (_padAspect != null) unawaited(_applySubtitlePosition());
+        if (_padAspect != null) unawaited(setZoom(_zoom));
       }))
       ..add(
         player.stream.position.listen((p) {
@@ -1076,23 +1078,65 @@ class PlaybackController {
   double _panscan = 0;
   bool _stretch = false;
 
-  Future<void> setPictureMode(double? screenAspect, {double panscan = 0, bool stretch = false}) async {
+  /// Width / height of the film as it is shown, null until it is known.
+  double? get videoAspect {
+    final p = player.state.videoParams;
+    final turned = p.rotate == 90 || p.rotate == 270;
+    final w = turned ? p.dh : p.dw, h = turned ? p.dw : p.dh;
+    return w == null || h == null || w <= 0 || h <= 0 ? null : w / h;
+  }
+
+  PictureZoom _zoom = PictureZoom.none;
+  Map<String, String> _zoomWritten = const {};
+  bool _zoomBusy = false;
+
+  /// Pinch zoom on top of "Vừa màn hình". Fingers move faster than mpv takes options: the latest one wins.
+  Future<void> setZoom(PictureZoom zoom) async {
+    _zoom = zoom;
+    if (_zoomBusy || _disposed) return;
+    _zoomBusy = true;
+    try {
+      while (!_disposed) {
+        final native = player.platform;
+        final want = _zoom.options(videoAspect ?? 1, _padAspect ?? 1);
+        if (native is! NativePlayer || mapEquals(want, _zoomWritten)) break;
+        await native.setProperties(want);
+        _zoomWritten = want;
+      }
+    } catch (e) {
+      appLog('player: zoom: $e');
+    } finally {
+      _zoomBusy = false;
+    }
+    await _applySubtitlePosition();
+  }
+
+  Future<void> setPictureMode(
+    double? screenAspect, {
+    double panscan = 0,
+    bool stretch = false,
+    PictureZoom zoom = PictureZoom.none,
+  }) async {
     if (_disposed) return;
     final a = screenAspect == null || !screenAspect.isFinite || screenAspect <= 0 ? null : (screenAspect * 100).round() / 100;
     // the libmpv instance is shared between sessions: the first call always writes the mode of this one
     final mode = !_pictureModeSet || panscan != _panscan || stretch != _stretch;
     final size = a != _padAspect;
-    if (!mode && !size) return;
+    if (!mode && !size && zoom == _zoom) return;
     _pictureModeSet = true;
+    _zoom = zoom;
     _padAspect = a;
     _panscan = panscan;
     _stretch = stretch;
     try {
       final native = player.platform;
       if (mode && native is NativePlayer) {
-        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan'});
+        // together with the zoom: from "Lấp đầy" to a pinch the picture keeps its size
+        final z = _zoomWritten = zoom.options(videoAspect ?? 1, a ?? 1);
+        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan', ...z});
       }
       if (size) await video?.setPadAspect(a);
+      await setZoom(_zoom);
     } catch (e) {
       appLog('player: picture mode: $e');
     }
@@ -1101,17 +1145,18 @@ class PlaybackController {
 
   bool _pictureModeSet = false;
 
+  /// Whether mpv already shows this mode.
+  bool pictureMode({required bool stretch, required double panscan}) =>
+      _pictureModeSet && _stretch == stretch && _panscan == panscan;
+
   /// Bottom edge of the picture inside mpv's frame, in % of the frame height (100 = no bars below).
   double get _pictureBottom {
     final a = _padAspect;
-    final p = player.state.videoParams;
-    final w = (p.rotate == 90 || p.rotate == 270) ? p.dh : p.dw;
-    final h = (p.rotate == 90 || p.rotate == 270) ? p.dw : p.dh;
+    final video = videoAspect;
     if (_stretch || _panscan > 0) return 100; // the picture fills the frame
-    if (a == null || w == null || h == null || w <= 0 || h <= 0) return 100;
-    final video = w / h;
+    if (a == null || video == null) return 100;
     if (a >= video - 0.01) return 100; // bars left / right only
-    return 50 + 50 * (a / video);
+    return min(100, 50 + 50 * (a / video) * _zoom.scale);
   }
 
   Future<void> _applySubtitlePosition() async {

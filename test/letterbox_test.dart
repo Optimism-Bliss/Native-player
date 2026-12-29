@@ -29,4 +29,17 @@ void main() {
     expect(PlatformVideoController.paddedSize(7680, 4320, 16 / 9, maxSide: 4096), (7680, 4320));
     expect(PlatformVideoController.paddedSize(7680, 3200, 16 / 9, maxSide: 4096).$1, 7680);
   });
+
+  test('output of a 4K film is not larger than the screen', () {
+    // 16:10 tablet, 2560 x 1600
+    final padded = PlatformVideoController.paddedSize(3840, 2160, 1.6, maxSide: 4096);
+    expect(PlatformVideoController.withinScreen(padded, (2560, 1600)), (2560, 1600));
+    expect(PlatformVideoController.withinScreen(padded, (1600, 2560)), (2560, 1600)); // reported upright
+    expect(PlatformVideoController.withinScreen((1920, 1200), (2560, 1600)), (1920, 1200)); // never enlarged
+    expect(PlatformVideoController.withinScreen(padded, null), padded);
+    // upright phone
+    final up = PlatformVideoController.paddedSize(3840, 2160, 1080 / 2400, maxSide: 4096);
+    final (w, h) = PlatformVideoController.withinScreen(up, (1080, 2400));
+    expect(w <= 1082 && h <= 2402, isTrue);
+  });
 }

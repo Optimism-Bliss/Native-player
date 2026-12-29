@@ -21,6 +21,7 @@ import '../cast/dlna/compat.dart';
 import '../cast/dlna/device.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
+import 'picture_zoom.dart';
 import 'pip.dart';
 import 'tv_playback_prefs.dart';
 import 'player_settings.dart';
@@ -124,8 +125,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Forced aspect ratios are not available there and fall back to "fit".
   void _applyFit() {
     final p = c.player.platform;
-    _freeScale = 1;
-    _freeOffset = Offset.zero;
+    _zoom = PictureZoom.none;
     if (p is! Media3Player) return;
     p.setFit(switch (_fitMode) {
       VideoFit.cover => 'zoom',
@@ -136,7 +136,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Media3 on a TV: transparent player screen, the video is under the Flutter surface.
   final bool _media3 = TvPlaybackPrefs.nativePlayer;
-  double _pinchStart = 1;
+
+  /// Two fingers on the picture: zoomed on top of "Vừa màn hình" / "Tự do" (mpv does it, see [PictureZoom]).
+  PictureZoom _zoom = PictureZoom.none;
+  PictureZoom? _pinchFrom;
+  double _pinchScale = 1;
+  bool _pinching = false;
+
 
   // One-finger vertical swipes (touch): left half = brightness, right half = volume.
   String? _swipeSide;
@@ -433,14 +439,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _onScaleStart(ScaleStartDetails d) async {
-    _pinchStart = 1;
-    if (_fit == VideoFit.free) {
-      _freeScaleStart = _freeScale;
-      return;
-    }
     _swipeIsPinch = d.pointerCount > 1;
     _swipeSide = null;
+    _pinching = false;
     final size = MediaQuery.sizeOf(context);
+    final video = c.videoAspect;
+    _pinchFrom = !_swipeIsPinch || video == null || _media3
+        ? null
+        : switch (_fit) {
+            VideoFit.cover => PictureZoom(scale: PictureZoom.coverScale(video, size.aspectRatio)),
+            VideoFit.fill => PictureZoom.none,
+            _ => _zoom,
+          };
+    if (_fit == VideoFit.free) return;
     final y = d.localFocalPoint.dy;
     // Leave the screen edges to the system gestures (status/navigation bars).
     if (_swipeIsPinch ||
@@ -460,22 +471,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
-    if (_fit == VideoFit.free) {
-      final size = MediaQuery.sizeOf(context);
-      setState(() {
-        if (d.pointerCount > 1) _freeScale = (_freeScaleStart * d.scale).clamp(1.0, 5.0);
-        // keep the picture covering its box: at most half the extra size each way
-        final mx = size.width * (_freeScale - 1) / 2, my = size.height * (_freeScale - 1) / 2;
-        final o = _freeOffset + d.focalPointDelta;
-        _freeOffset = Offset(o.dx.clamp(-mx, mx), o.dy.clamp(-my, my));
-      });
-      return;
-    }
-    if (d.pointerCount > 1 || _swipeIsPinch) {
-      _swipeIsPinch = true;
-      _pinchStart = d.scale;
-      return;
-    }
+    if (d.pointerCount > 1 || _swipeIsPinch) return _pinch(d);
+    if (_fit == VideoFit.free) return _zoomTo(_zoom, d, 1);
     final side = _swipeSide;
     if (side == null || d.focalPointDelta.dy.abs() < d.focalPointDelta.dx.abs()) return;
     // A swipe over ~70% of the screen height covers the whole range.
@@ -498,18 +495,65 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onScaleEnd(ScaleEndDetails d) {
-    if (_fit == VideoFit.free) return;
-    if (_swipeIsPinch) {
-      if (_pinchStart > 1.15 && _fit != VideoFit.cover) {
-        _fit = VideoFit.cover;
-        c.say(VideoFit.cover.label);
-      } else if (_pinchStart < 0.87 && _fit != VideoFit.contain) {
-        _fit = VideoFit.contain;
-        c.say(VideoFit.contain.label);
-      }
-    }
+    if (_pinching) _settleZoom();
+    _pinching = false;
+    _pinchFrom = null;
     _swipeIsPinch = false;
     _swipeSide = null;
+  }
+
+  /// The picture follows two fingers, in every mode.
+  void _pinch(ScaleUpdateDetails d) {
+    final from = _pinchFrom;
+    if (from != null) {
+      // two fingers resting on the screen are no pinch yet
+      if ((d.scale - 1).abs() < 0.04) return;
+      _pinchFrom = null;
+      _pinching = true;
+      _pinchScale = d.scale;
+      if (_fit != VideoFit.free) setState(() => _fitMode = VideoFit.contain);
+      _zoom = from;
+    }
+    if (!_pinching) return;
+    final factor = d.scale / _pinchScale;
+    _pinchScale = d.scale;
+    _zoomTo(_zoom, d, factor);
+    c.say('${(_zoom.scale * 100).round()}%');
+  }
+
+  void _zoomTo(PictureZoom from, ScaleUpdateDetails d, double factor) {
+    final video = c.videoAspect;
+    if (video == null) return;
+    final size = MediaQuery.sizeOf(context);
+    Offset part(Offset o) => Offset(o.dx / size.width, o.dy / size.height);
+    _zoom = from.pinched(
+      factor,
+      part(d.focalPointDelta),
+      part(d.localFocalPoint) - const Offset(0.5, 0.5),
+      video: video,
+      screen: size.aspectRatio,
+    );
+    if (c.pictureMode(stretch: false, panscan: 0)) {
+      unawaited(c.setZoom(_zoom));
+    } else {
+      setState(() {}); // leaving "Lấp đầy" / "Kéo giãn": mode and zoom together, see the LayoutBuilder
+    }
+  }
+
+  /// Near "Vừa màn hình" or "Lấp đầy" the pinch ends exactly there.
+  void _settleZoom() {
+    final video = c.videoAspect;
+    if (video == null) return;
+    final cover = PictureZoom.coverScale(video, MediaQuery.sizeOf(context).aspectRatio);
+    if (_zoom.scale < 1.05) {
+      _fit = _fit; // back to the plain mode
+      c.say(VideoFit.contain.label);
+    } else if (_fit != VideoFit.free && cover > 1.05 && (_zoom.scale / cover - 1).abs() < 0.05) {
+      _fit = VideoFit.cover;
+      c.say(VideoFit.cover.label);
+    } else {
+      c.say('Phóng to ${(_zoom.scale * 100).round()}%');
+    }
   }
 
   /// Vertical level bar shown while swiping, like Fladder's indicators.
@@ -950,23 +994,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  /// "Tự do" (touch screens): pinch to zoom 1–5×, drag with one finger to move the picture.
-  double _freeScale = 1, _freeScaleStart = 1;
-  Offset _freeOffset = Offset.zero;
-
-  Widget _freeform(Widget video) {
-    if (_fit != VideoFit.free) return video;
-    return ClipRect(
-      child: Transform(
-        transform: Matrix4.identity()
-          ..translateByDouble(_freeOffset.dx, _freeOffset.dy, 0, 1)
-          ..scaleByDouble(_freeScale, _freeScale, 1, 1),
-        alignment: Alignment.center,
-        child: video,
-      ),
-    );
-  }
-
   Widget _buildPlayer(BuildContext context) {
     return Listener(
       onPointerDown: (_) => _guard.touch(),
@@ -995,19 +1022,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 final fit = _fit;
                 final pixels = box.biggest * MediaQuery.devicePixelRatioOf(context);
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill);
+                  c.setPictureMode(aspect, panscan: fit == VideoFit.cover ? 1 : 0, stretch: fit == VideoFit.fill, zoom: _zoom);
                   _picture?.box(pixels);
                 });
-                return _freeform(
-                  Video(
-                    controller: c.video!,
-                    controls: NoVideoControls,
-                    fill: Colors.black,
-                    fit: _fit.boxFit,
-                    pauseUponEnteringBackgroundMode: !Platform.isIOS, // see _onIosLifecycle
-                    // libass renders every subtitle format inside mpv (styled ASS included).
-                    subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
-                  ),
+                return Video(
+                  controller: c.video!,
+                  controls: NoVideoControls,
+                  fill: Colors.black,
+                  fit: _fit.boxFit,
+                  pauseUponEnteringBackgroundMode: !Platform.isIOS, // see _onIosLifecycle
+                  // libass renders every subtitle format inside mpv (styled ASS included).
+                  subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
                 );
               },
             )
@@ -1090,7 +1115,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
         },
         // One recognizer for both ([TouchLayer]): Flutter does not combine drag and scale.
-        // Two fingers pinch (fill/fit), one finger swiping vertically sets
+        // Two fingers zoom and move the picture, one finger swiping vertically sets
         // brightness (left half) or volume (right half).
         onScaleStart: _onScaleStart,
         onScaleUpdate: _onScaleUpdate,
@@ -1877,7 +1902,7 @@ enum VideoFit {
   contain('Vừa màn hình', 'Giữ nguyên tỉ lệ, có viền đen', BoxFit.contain),
   cover('Lấp đầy', 'Phóng to cho kín màn hình, cắt bớt mép', BoxFit.cover),
   fill('Kéo giãn', 'Kéo hình cho vừa khít màn hình', BoxFit.fill),
-  free('Tự do', 'Chụm 2 ngón để phóng to, kéo 1 ngón để di chuyển hình', BoxFit.contain);
+  free('Tự do', 'Đã phóng to thì kéo 1 ngón để di chuyển hình (tắt vuốt tua, độ sáng, âm lượng)', BoxFit.contain);
 
   const VideoFit(this.label, this.hint, this.boxFit);
   final String label;

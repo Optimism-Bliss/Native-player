@@ -7,15 +7,15 @@ import '../util/app_channel.dart';
 import '../util/log.dart';
 import '../util/tv_mode.dart';
 
-/// Playback settings for TV boxes (Android TV only), after mpv-android's setup.
+/// Decoding on Android and the TV-only playback settings, after mpv-android's setup.
 ///
-/// * Zero-copy decoding (default): `hwdec=mediacodec,mediacodec-copy` with
+/// * Zero-copy decoding (default, phones and tablets too): `hwdec=mediacodec,mediacodec-copy` with
 ///   `gpu-context=android`. MediaCodec frames reach the GPU as textures instead
 ///   of being copied back to RAM every frame, which is what dropped frames on
-///   weak boxes (Mi Box S, Mali-450). mpv still draws the picture, so ASS and
+///   weak boxes (Mi Box S, Mali-450) and in 4K at 60 fps on tablets (750 MB copied per second). mpv still draws the picture, so ASS and
 ///   PGS subtitles stay. mpv falls back to copying when the device has no
 ///   interop; [compat] forces copying for boxes where zero-copy shows no picture.
-/// * Frame-rate matching (off by default): the display switches to the film's
+/// * Frame-rate matching (TV, off by default): the display switches to the film's
 ///   rate (24p film on a 24/48 Hz mode) while the player is open. Needs a TV or
 ///   monitor that accepts those modes; the screen may go dark for about a second.
 ///
@@ -40,7 +40,7 @@ class TvPlaybackPrefs {
   static bool get available => Platform.isAndroid && isTvDevice;
   static bool get compat => _compat;
   static bool get matchFrameRate => available && _match;
-  static bool get zeroCopy => available && !_compat;
+  static bool get zeroCopy => Platform.isAndroid && !_compat;
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
