@@ -65,9 +65,11 @@ class WebWindowNative {
         int Function(int, int, int, int, int, int, int)
       >('SetWindowPos');
   static final _isWindow = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsWindow');
-  static final _setFocus = _user32!.lookupFunction<IntPtr Function(IntPtr), int Function(int)>('SetFocus');
+  static final _postMessage = _user32!
+      .lookupFunction<Int32 Function(IntPtr, Uint32, IntPtr, IntPtr), int Function(int, int, int, int)>('PostMessageW');
   static final _dpiForWindow = _user32!.lookupFunction<Uint32 Function(IntPtr), int Function(int)>('GetDpiForWindow');
   static final _isZoomed = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsZoomed');
+  static final _isIconic = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsIconic');
   static final _windowRect = _user32!
       .lookupFunction<Int32 Function(IntPtr, Pointer<_Rect>), int Function(int, Pointer<_Rect>)>('GetWindowRect');
   static final _monitorFromWindow = _user32!.lookupFunction<IntPtr Function(IntPtr, Uint32), int Function(int, int)>(
@@ -185,9 +187,11 @@ class WebWindowNative {
     }
   }
 
-  /// Player or app menu on screen: the page steps aside (Flutter draws underneath it).
+  /// Player or app menu on screen: the page steps aside (Flutter draws underneath it), and the keyboard with it.
   static void hidePage() {
-    if (embedded) _showWindow(_web, _swHide);
+    if (!embedded) return;
+    _showWindow(_web, _swHide);
+    _moveKeyboard();
   }
 
   /// Back to the page, with the keyboard.
@@ -196,8 +200,13 @@ class WebWindowNative {
     _w = _h = -1;
     fit();
     _showWindow(_web, _swShow);
-    _setFocus(_web);
+    _moveKeyboard();
   }
+
+  /// The runner gives the keyboard to what the window shows now, the page or Flutter: kFocusContent in
+  /// windows/runner/win32_window.h. Only the thread that owns the windows can do that, and the page takes it through
+  /// WebView2, not through SetFocus.
+  static void _moveKeyboard() => _postMessage(_main, 0x8000 + 71, 0, 0);
 
   // ---------------- full screen (Win32, like Chrome) ----------------
   // window_manager's setFullScreen leaves the title bar on a maximized window (the app opens maximized).
@@ -236,7 +245,9 @@ class WebWindowNative {
         calloc.free(mi);
       }
     } else {
-      _setLong(h, _gwlStyle, _savedStyle);
+      // without the maximized bit: with it Windows takes the window for maximized already, and SW_MAXIMIZE below
+      // would leave it at the size of the restored one
+      _setLong(h, _gwlStyle, _savedStyle & ~_wsMaximize);
       _setLong(h, _gwlExStyle, _savedEx);
       final r = _savedRect;
       if (r != null) {
@@ -259,6 +270,6 @@ class WebWindowNative {
   static void restore() {
     if (embedded || !Platform.isWindows) return;
     final h = _find('WebviewWindow');
-    if (h != 0) _showWindow(h, 9);
+    if (h != 0 && _isIconic(h) != 0) _showWindow(h, 9); // on a maximized window this would shrink it
   }
 }
