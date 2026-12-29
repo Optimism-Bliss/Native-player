@@ -6,6 +6,8 @@
 /// `user-data/torbox/renderer(-note)`, and that is what the diagnostics and the HDR plan trust.
 library;
 
+import 'dart:convert';
+
 enum VideoRenderer {
   /// GPU Next when the libmpv build supports it, otherwise the legacy renderer (reason logged).
   auto,
@@ -47,8 +49,18 @@ class RendererState {
   bool get isGpuNext => (active ?? requested) == 'gpu-next';
   bool get fellBack => active != null && active != requested;
 
+  /// [active] and [note] as mpv returns them: `user-data` values are JSON, so text comes in quotes.
   RendererState verified(String active, String note) =>
-      RendererState(requested: requested, active: active, note: note);
+      RendererState(requested: requested, active: _unquote(active), note: _unquote(note));
+
+  static String _unquote(String s) {
+    if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return s;
+    try {
+      return '${jsonDecode(s)}';
+    } catch (_) {
+      return s.substring(1, s.length - 1);
+    }
+  }
 
   @override
   String toString() =>

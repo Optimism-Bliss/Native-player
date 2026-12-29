@@ -24,6 +24,10 @@ static std::string TorboxRendererRequest(mpv_handle* h) {
   char* v = mpv_get_property_string(h, "user-data/torbox/renderer-request");
   std::string s = v ? v : "auto";
   if (v) mpv_free(v);
+  // user-data values are read back as JSON: "gpu" comes with its quotes
+  if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+    s = s.substr(1, s.size() - 2);
+  }
   return s;
 }
 
