@@ -11,10 +11,10 @@
 **Sửa lỗi**
 - **Windows:** app không còn tự thoát khi chuyển giữa hai phim khác cỡ hình.
 - **Windows, Linux:** chọn bộ kết xuất "GPU cũ" giờ mới có tác dụng; phim HDR / Dolby Vision được xử lý đúng theo bộ kết xuất đang chạy.
-- **Android:** hệ thống thu hồi bộ giải mã giữa chừng thì app xin lại, không còn giải mã bằng CPU tới hết phim.
+- **Android:** mở phim không còn đóng mở bộ giải mã nhiều lần, thứ làm vài máy đứng màn đen hoặc giải mã bằng CPU. Hệ thống thu hồi bộ giải mã giữa chừng thì app xin lại.
 - **iPhone / iPad:** tắt "Hình trong hình" thì rời app phim không còn tự thu nhỏ.
 
-Độ mượt phim 4K trên Android và toàn bộ phần iPhone / iPad chưa thử trên máy thật. Phim 4K HDR vẫn phải chép khung hình để giữ đúng màu nên đỡ ít hơn.
+Độ mượt phim 4K trên Android và toàn bộ phần iPhone / iPad chưa thử trên máy thật. Phim 4K HDR, và phim 4K không ghi hệ màu, vẫn phải chép khung hình để giữ đúng màu nên đỡ ít hơn.
 
 **Có gì mới trong 2.6.1**
 - **Vuốt ngang để tua** (điện thoại, máy tính bảng): hiện mốc giờ trong lúc vuốt, thả tay mới nhảy.
