@@ -418,7 +418,7 @@ Future<void> main() async {
   try {
     final r = await (await _http.getUrl(Uri.parse('$base/renderer.txt'))).close();
     final name = (await utf8.decodeStream(r)).trim();
-    if (name == 'copy') await TvPlaybackPrefs.setCompat(true);
+    await TvPlaybackPrefs.setCompat(name == 'copy');
     PlayerSettings.renderer = VideoRenderer.values.firstWhere((v) => v.name == name, orElse: () => VideoRenderer.auto);
   } catch (_) {}
   runApp(
