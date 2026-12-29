@@ -66,6 +66,9 @@ final class PictureInPicture: NSObject {
     let surface = layers.surface(handle)
     // the next film may be drawn by mpv instead
     if let old = session, old.handle != handle || old.surface !== surface { drop() }
+    // canStart…FromInline = false is not enough: iOS opens the window for a picture that fills the screen anyway, as
+    // long as there is a controller. Paused in the open window: the window stays.
+    if !on, session?.shown != true { drop() }
     if session == nil {
       guard on else { return false }
       if let surface {
