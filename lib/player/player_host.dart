@@ -122,9 +122,12 @@ class PlayerHost {
   static bool perFileGpuNextStarting = false;
   static void Function()? onGpuNextFailed;
 
+  /// Android: the system has taken the hardware decoder away.
+  static void Function()? onDecoderLost;
+
   static bool get rendererManaged => Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.next;
 
-  /// mpv opens its own video output (`--vo`): Android surface, iOS Metal layer. Desktop renders into a texture.
+  /// mpv opens its own video output (`--vo`): Android surface, iOS layers. Desktop renders into a texture.
   static bool get ownsVo => Platform.isAndroid || MpvLibrary.next;
 
   /// The bundled Android libmpv always has libplacebo: a file that needs gpu-next (Dolby Vision profile 5) gets it
@@ -172,6 +175,8 @@ class PlayerHost {
     // Vision ([PlaybackController._applyDecodeFor]). Desktop picks the renderer once, when the output is created.
     final request = !rendererManaged
         ? 'gpu'
+        : MpvLibrary.direct
+        ? LayerVideoController.direct
         : Platform.isAndroid && PlayerSettings.renderer == VideoRenderer.auto
         ? 'gpu'
         : desktopRendererRequest();
@@ -181,7 +186,7 @@ class PlayerHost {
       // read by the native Render API code when the output is created (before VideoController below)
       await rendererTarget.setProperty('user-data/torbox/renderer-request', request);
     }
-    // Android and iOS' GPU Next drive mpv with --vo; desktop keeps media_kit's `libmpv` output and picks the renderer
+    // Android and iOS' newer libmpv drive mpv with --vo; desktop keeps media_kit's `libmpv` output and picks the renderer
     // through the Render API. Other platforms are untouched.
     final vo = ownsVo ? request : null;
     final video = VideoController(
@@ -206,18 +211,22 @@ class PlayerHost {
     String? lastMpv;
     player.stream.log.listen((l) {
       final line = 'mpv ${l.level} ${l.prefix}: ${l.text.trim()}';
+      if (Platform.isAndroid && line.contains('Released state')) onDecoderLost?.call();
       if (line == lastMpv || mpvLines >= 300) return;
       lastMpv = line;
       mpvLines++;
       appLog(line);
       // Only a renderer that never started counts: the same init error twice before the first picture. Surface
       // re-creation (PiP, rotation) or a later shader error must not switch the renderer off for good.
-      final starting = (renderer.requested == 'gpu-next' && !firstFrame) || perFileGpuNextStarting;
+      final starting = (renderer.requested != 'gpu' && !firstFrame) || perFileGpuNextStarting;
       if (starting && l.level == 'error' && l.text.contains('selected video_out')) {
         if (++voFailures >= 2 && !PlayerSettings.gpuNextFailed) {
           PlayerSettings.gpuNextFailed = true;
           unawaited(PlayerSettings.save());
-          appLog('player: gpu-next không khởi tạo được 2 lần: dùng GPU cũ (ngay cho file này, và từ nay ở chế độ Tự động)');
+          appLog(
+            'player: ${renderer.requested} không khởi tạo được 2 lần: dùng GPU cũ '
+            '(${Platform.isIOS ? 'từ lần mở app sau' : 'ngay cho file này, và từ nay ở chế độ Tự động'})',
+          );
           onGpuNextFailed?.call();
         }
       }
@@ -260,6 +269,9 @@ class PlayerHost {
         'cache': 'yes',
         'network-timeout': '60',
         'stream-buffer-size': '4M',
+        // iOS takes the chip away from an app that leaves the screen: a few failed frames then are no reason to decode
+        // the rest of the film with the CPU
+        if (MpvLibrary.next) 'hwdec-software-fallback': '32',
         ...userOptions(),
         if (hz > 0) 'display-fps-override': hz.toStringAsFixed(3),
         // TV boxes have weak GPUs (Mi Box S: Mali-450): mpv's light rendering, as its "fast" profile.

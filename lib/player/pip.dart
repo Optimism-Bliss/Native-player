@@ -10,15 +10,16 @@ import '../util/tv_mode.dart';
 import 'mpv_library.dart';
 
 /// Phones and tablets: picture-in-picture while a film plays (leaving the app shrinks the video into a small window,
-/// like most video apps). Android shrinks the app itself (MainActivity.kt); iPhone / iPad (iOS 15+) draw the window
-/// from the pictures mpv makes, while the app is in the background (media_kit_video, pip/PictureInPicture.swift).
+/// like most video apps). Android shrinks the app itself (MainActivity.kt); iPhone / iPad (iOS 15+) show the film's
+/// pictures in a window of the system, while the app is in the background (media_kit_video, pip/PictureInPicture.swift).
 class Pip {
   static const _channel = MethodChannel('torboxstrm/pip');
 
   static bool _iosSupported = false;
 
-  /// iOS: not with the experimental GPU Next renderer, whose pictures never leave the GPU.
-  static bool get available => Platform.isIOS ? _iosSupported && !MpvLibrary.next : Platform.isAndroid && !isTvDevice;
+  /// iOS: not with the GPU Next renderer, whose pictures never leave the GPU.
+  static bool get available =>
+      Platform.isIOS ? _iosSupported && (!MpvLibrary.next || MpvLibrary.direct) : Platform.isAndroid && !isTvDevice;
 
   /// iOS says whether this device has it. Call once when the app starts, after the player settings are loaded.
   static Future<void> prepare() async {
@@ -85,6 +86,12 @@ class Pip {
   static Future<void> arm(bool on, {int width = 16, int height = 9}) async {
     _wanted = (on: on, width: width, height: height);
     if (_held == 0) await _arm(on, width: width, height: height);
+  }
+
+  /// iOS: the film is shown another way from now on, which decides whether it can go into the small window.
+  static Future<void> refresh() async {
+    final w = _wanted;
+    if (_held == 0 && w != null && w.on) await _arm(true, width: w.width, height: w.height);
   }
 
   static Future<void> _arm(bool on, {int width = 16, int height = 9}) async {

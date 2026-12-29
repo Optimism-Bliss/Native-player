@@ -40,11 +40,21 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      # libmpv mới (HDR, PiP bằng chip giải mã); dựng ~5 phút, nhớ lại khi tool/ios_mpv không đổi
+      - uses: actions/cache@v4
+        id: mpv
+        with:
+          path: third_party/media_kit_libs_ios_video/ios/media_kit_libs_ios_video/Frameworks/MpvNext.xcframework
+          key: mpvnext-${{ hashFiles('tool/ios_mpv/**') }}
+      - name: libmpv
+        if: steps.mpv.outputs.cache-hit != 'true'
+        run: bash tool/ios_mpv/build.sh
       - run: flutter config --no-analytics
       - run: flutter build ios --release --no-codesign
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
+          test -f build/ios/iphoneos/Runner.app/Frameworks/MpvNext.framework/MpvNext
           mkdir -p dist/Payload
           cp -R build/ios/iphoneos/Runner.app dist/Payload/
           (cd dist && zip -qry TorBox-STRM-ios.ipa Payload && rm -rf Payload)

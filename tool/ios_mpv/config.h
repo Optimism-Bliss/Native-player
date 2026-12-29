@@ -1,4 +1,4 @@
-// Only what the headers used by context_moltenvk.m ask for; the values match MPVKit's iOS build of mpv v0.42.0.
+// Only what the headers used by the two .m files here ask for; the values match MPVKit's iOS build of mpv v0.42.0.
 #pragma once
 #define HAVE_POSIX 1
 #define HAVE_DARWIN 1

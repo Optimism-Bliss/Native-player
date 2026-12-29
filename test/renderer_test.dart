@@ -27,6 +27,11 @@ void main() {
     expect(fell.fellBack, true);
     expect(fell.toString(), contains('gpu-next failed'));
     expect(asked.verified('gpu-next', '').fellBack, false);
+    // user-data values come back from mpv as JSON text
+    final quoted = asked.verified('"gpu-next"', '""');
+    expect(quoted.fellBack, false);
+    expect(quoted.isGpuNext, true);
+    expect(quoted.note, '');
   });
 
   test('settings round trip and unknown values', () {

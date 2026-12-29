@@ -63,6 +63,35 @@ void main() {
       await settle(t);
     });
 
+    testWidgets('the finger left over from a pinch neither seeks nor changes the volume', (t) async {
+      await pump(t);
+      final a = await t.startGesture(const Offset(300, 300));
+      final b = await t.startGesture(const Offset(400, 300));
+      for (var i = 0; i < 10; i++) {
+        await a.moveBy(const Offset(-10, 0));
+        await b.moveBy(const Offset(10, 0));
+      }
+      expect(pinches, greaterThan(0));
+      final before = vertical;
+      await b.up();
+      for (var i = 0; i < 10; i++) {
+        await a.moveBy(const Offset(20, 10));
+      }
+      await a.up();
+      await t.pump();
+      expect(seeks, isEmpty);
+      expect(vertical, before);
+      // the next touch is an ordinary one again
+      final c = await t.startGesture(const Offset(300, 300));
+      for (var i = 0; i < 10; i++) {
+        await c.moveBy(const Offset(20, 1));
+      }
+      await c.up();
+      await t.pump();
+      expect(seeks, hasLength(1));
+      await settle(t);
+    });
+
     testWidgets('vertical swipe goes on to brightness / volume, also when it drifts sideways', (t) async {
       await pump(t);
       final g = await t.startGesture(const Offset(300, 200));

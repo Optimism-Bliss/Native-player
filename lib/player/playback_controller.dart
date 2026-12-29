@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -15,8 +16,10 @@ import 'real_tracks.dart';
 import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
+import 'next_up.dart';
 import 'page_link.dart';
 import 'audio_tuning.dart';
+import 'picture_zoom.dart';
 import 'play_error.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
@@ -229,7 +232,7 @@ class PlaybackController {
     _subs
       // picture size known / changed: the bottom of the picture inside mpv's frame moves (letterbox)
       ..add(player.stream.videoParams.listen((_) {
-        if (_padAspect != null) unawaited(_applySubtitlePosition());
+        if (_padAspect != null) unawaited(setZoom(_zoom));
       }))
       ..add(
         player.stream.position.listen((p) {
@@ -283,6 +286,7 @@ class PlaybackController {
     // nhịp đồng bộ khi đang phát (máy chủ chịu tải nhẹ: ~3 request / phút / người xem)
     _progressTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (player.state.playing) reportProgress();
+      _prepareNext();
     });
     unawaited(WatchSync.flush());
 
@@ -357,7 +361,23 @@ class PlaybackController {
     await _open(start: pos > const Duration(seconds: 3) ? pos - const Duration(seconds: 2) : Duration.zero);
   }
 
-  Uri get _currentUrl => _urlOverride[current.key] ?? current.url;
+  Uri get _currentUrl => _urlOf(current);
+  Uri _urlOf(QueueItem item) => _urlOverride[item.key] ?? item.url;
+  String _probeKey(QueueItem item) => '${item.key}|${_urlOverride[item.key] ?? ''}';
+
+  late final NextUp _nextUp = NextUp(subtitles: (key) => unawaited(page?.send({'type': 'subs', 'key': key})));
+
+  void _prepareNext() {
+    if (!hasNext || !player.state.playing || player.state.buffering || !_point.opened || _lastDuration <= Duration.zero) return;
+    final next = request.queue[index.value + 1];
+    _nextUp.onProgress(
+      left: _lastDuration - player.state.position,
+      rate: player.state.rate,
+      next: next,
+      url: _urlOf(next),
+      probeKey: _probeKey(next),
+    );
+  }
 
   /// Position the current file was asked to start at.
   Duration _startedAt = Duration.zero;
@@ -432,7 +452,7 @@ class PlaybackController {
       }
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
       final plan = await _hdr.prepare(
-        key: '${item.key}|${_urlOverride[item.key] ?? ''}',
+        key: _probeKey(item),
         url: url,
         alive: () => !stale(),
       );
@@ -532,6 +552,9 @@ class PlaybackController {
 
   /// Rows about HDR for the diagnostics overlay.
   Future<List<(String, String)>> hdrRows() => _hdr.rows();
+
+  /// The film is shown with brightness / contrast / saturation of its own.
+  Future<void> useColours(bool on) => _hdr.colours(on);
 
   /// Download speed now, the file's average bitrate and seconds buffered: tells a slow
   /// link (speed below bitrate, cache at 0) from a slow decoder.
@@ -1073,23 +1096,65 @@ class PlaybackController {
   double _panscan = 0;
   bool _stretch = false;
 
-  Future<void> setPictureMode(double? screenAspect, {double panscan = 0, bool stretch = false}) async {
+  /// Width / height of the film as it is shown, null until it is known.
+  double? get videoAspect {
+    final p = player.state.videoParams;
+    final turned = p.rotate == 90 || p.rotate == 270;
+    final w = turned ? p.dh : p.dw, h = turned ? p.dw : p.dh;
+    return w == null || h == null || w <= 0 || h <= 0 ? null : w / h;
+  }
+
+  PictureZoom _zoom = PictureZoom.none;
+  Map<String, String> _zoomWritten = const {};
+  bool _zoomBusy = false;
+
+  /// Pinch zoom on top of "Vừa màn hình". Fingers move faster than mpv takes options: the latest one wins.
+  Future<void> setZoom(PictureZoom zoom) async {
+    _zoom = zoom;
+    if (_zoomBusy || _disposed) return;
+    _zoomBusy = true;
+    try {
+      while (!_disposed) {
+        final native = player.platform;
+        final want = _zoom.options(videoAspect ?? 1, _padAspect ?? 1);
+        if (native is! NativePlayer || mapEquals(want, _zoomWritten)) break;
+        await native.setProperties(want);
+        _zoomWritten = want;
+      }
+    } catch (e) {
+      appLog('player: zoom: $e');
+    } finally {
+      _zoomBusy = false;
+    }
+    await _applySubtitlePosition();
+  }
+
+  Future<void> setPictureMode(
+    double? screenAspect, {
+    double panscan = 0,
+    bool stretch = false,
+    PictureZoom zoom = PictureZoom.none,
+  }) async {
     if (_disposed) return;
     final a = screenAspect == null || !screenAspect.isFinite || screenAspect <= 0 ? null : (screenAspect * 100).round() / 100;
     // the libmpv instance is shared between sessions: the first call always writes the mode of this one
     final mode = !_pictureModeSet || panscan != _panscan || stretch != _stretch;
     final size = a != _padAspect;
-    if (!mode && !size) return;
+    if (!mode && !size && zoom == _zoom) return;
     _pictureModeSet = true;
+    _zoom = zoom;
     _padAspect = a;
     _panscan = panscan;
     _stretch = stretch;
     try {
       final native = player.platform;
       if (mode && native is NativePlayer) {
-        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan'});
+        // together with the zoom: from "Lấp đầy" to a pinch the picture keeps its size
+        final z = _zoomWritten = zoom.options(videoAspect ?? 1, a ?? 1);
+        await native.setProperties({'keepaspect': stretch ? 'no' : 'yes', 'panscan': '$panscan', ...z});
       }
       if (size) await video?.setPadAspect(a);
+      await setZoom(_zoom);
     } catch (e) {
       appLog('player: picture mode: $e');
     }
@@ -1098,17 +1163,18 @@ class PlaybackController {
 
   bool _pictureModeSet = false;
 
+  /// Whether mpv already shows this mode.
+  bool pictureMode({required bool stretch, required double panscan}) =>
+      _pictureModeSet && _stretch == stretch && _panscan == panscan;
+
   /// Bottom edge of the picture inside mpv's frame, in % of the frame height (100 = no bars below).
   double get _pictureBottom {
     final a = _padAspect;
-    final p = player.state.videoParams;
-    final w = (p.rotate == 90 || p.rotate == 270) ? p.dh : p.dw;
-    final h = (p.rotate == 90 || p.rotate == 270) ? p.dw : p.dh;
+    final video = videoAspect;
     if (_stretch || _panscan > 0) return 100; // the picture fills the frame
-    if (a == null || w == null || h == null || w <= 0 || h <= 0) return 100;
-    final video = w / h;
+    if (a == null || video == null) return 100;
     if (a >= video - 0.01) return 100; // bars left / right only
-    return 50 + 50 * (a / video);
+    return min(100, 50 + 50 * (a / video) * _zoom.scale);
   }
 
   Future<void> _applySubtitlePosition() async {
