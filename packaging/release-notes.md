@@ -1,3 +1,12 @@
+**Có gì mới trong 2.6.2**
+- **iPhone / iPad – hình trong hình (PiP) dùng chip giải mã:** cửa sổ nhỏ chạy bằng chip của máy thay vì CPU, đỡ nóng máy và hao pin; phụ đề vẫn hiện trong cửa sổ nhỏ.
+- **iPhone / iPad – phim HDR lên màn hình đúng HDR**, xem được Dolby Vision profile 5.
+- **iPhone / iPad – cuộc gọi và tai nghe:** có cuộc gọi thì phim dừng, hết cuộc gọi phát tiếp; rút tai nghe thì phim dừng.
+- Phim Dolby Vision profile 5 và phim đã chỉnh màu trong nút **⋯** không thu vào cửa sổ nhỏ được.
+- Nếu hình bị đen hoặc lạ trên iPhone / iPad: Cài đặt trình phát → Bộ kết xuất video → **GPU cũ**, rồi mở lại app.
+
+Phần iPhone / iPad chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.1**
 - **Vuốt ngang để tua** (điện thoại, máy tính bảng): hiện mốc giờ trong lúc vuốt, thả tay mới nhảy.
 - **Giữ tay để chạy 2×:** thả ra là về tốc độ cũ.
