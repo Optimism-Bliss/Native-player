@@ -15,7 +15,7 @@ gen "$1" 1280 720 240 wide.mkv & gen "$1" 1920 800 60 scope.mkv & wait
 # the app takes films of a few seconds for a "file not found" notice
 ffmpeg -v error -y -stream_loop 11 -i "$(dirname "$0")/media/hdr10.mkv" -c copy "$1/media/hdrlong.mkv"
 # 10-bit SDR HEVC, and a phone film lying on its side
-ffmpeg -v error -y -i "$1/media/wide.mkv" -map 0:v -map 0:a -t 40 -vf format=yuv420p10le -c:v libx265 -preset ultrafast -x265-params log-level=none -c:a copy "$1/media/ten.mkv" &
-ffmpeg -v error -y -i "$1/media/wide.mkv" -map 0:v -map 0:a -t 40 -c copy "$1/media/up0.mp4" && ffmpeg -v error -y -display_rotation 90 -i "$1/media/up0.mp4" -c copy "$1/media/up.mp4"
+ffmpeg -v error -y -i "$1/media/wide.mkv" -map 0:v -map 0:a -t 100 -vf format=yuv420p10le -c:v libx265 -preset ultrafast -x265-params log-level=none -c:a copy "$1/media/ten.mkv" &
+ffmpeg -v error -y -i "$1/media/wide.mkv" -map 0:v -map 0:a -t 100 -c copy "$1/media/up0.mp4" && ffmpeg -v error -y -display_rotation 90 -i "$1/media/up0.mp4" -c copy "$1/media/up.mp4"
 wait
 ls -l "$1/media"
