@@ -4,6 +4,7 @@ import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge.dart';
+import '../cast/dlna_ui.dart';
 import '../player/player_screen.dart';
 import '../util/snack.dart';
 import 'downloads.dart';
@@ -36,6 +37,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _play(DownloadItem it) async {
     if (!await File(it.path).exists()) {
+      _dl.missing(it);
       if (mounted) showSnack(context, 'Không thấy file — tải lại phim này');
       return;
     }
@@ -50,15 +52,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       start: Duration(milliseconds: resume),
     );
     if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlayerScreen(
+    final cast = await Navigator.of(context).push(
+      playerRoute(
+        () => PlayerScreen(
           request: request,
           onProgress: (key, pos, dur) => _dl.setPosition(it.id, pos, dur),
           onClosed: (_) {},
         ),
       ),
     );
+    if (cast != null && mounted) await DlnaRemoteScreen.open(context, cast);
   }
 
   Future<void> _remove(DownloadItem it) async {
