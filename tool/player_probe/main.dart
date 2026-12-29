@@ -20,6 +20,7 @@ import 'package:torbox_strm_player/player/pip.dart';
 import 'package:torbox_strm_player/player/player_host.dart';
 import 'package:torbox_strm_player/player/player_screen.dart';
 import 'package:torbox_strm_player/player/player_settings.dart';
+import 'package:torbox_strm_player/player/tv_playback_prefs.dart';
 import 'package:torbox_strm_player/player/subtitle_style.dart';
 import 'package:torbox_strm_player/theme.dart';
 import 'package:torbox_strm_player/util/log.dart';
@@ -415,6 +416,7 @@ Future<void> main() async {
   try {
     final r = await (await _http.getUrl(Uri.parse('$base/renderer.txt'))).close();
     final name = (await utf8.decodeStream(r)).trim();
+    if (name == 'copy') await TvPlaybackPrefs.setCompat(true);
     PlayerSettings.renderer = VideoRenderer.values.firstWhere((v) => v.name == name, orElse: () => VideoRenderer.auto);
   } catch (_) {}
   runApp(

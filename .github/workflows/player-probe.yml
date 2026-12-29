@@ -15,18 +15,18 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { rev: [new] } }
+    strategy: { fail-fast: false, matrix: { rev: [old, new] } }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, fetch-tags: true }
       - if: matrix.rev == 'old'
-        run: git checkout v2.5.3 -- lib third_party android pubspec.yaml pubspec.lock
+        run: git checkout 7642fe6 -- lib third_party android pubspec.yaml pubspec.lock
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - run: |
-          for i in 1 2 3; do flutter build apk --release --target-platform android-x64 -t tool/player_probe/main.dart && exit 0; sleep 20; done; exit 1
+          for i in 1 2 3; do flutter build apk --release --dart-define=EMULATOR_HWDEC=true --target-platform android-x64 -t tool/player_probe/main.dart && exit 0; sleep 20; done; exit 1
       - uses: actions/upload-artifact@v4
         with: { name: 'apk-${{ matrix.rev }}', path: build/app/outputs/flutter-apk/app-release.apk }
 
@@ -34,7 +34,7 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 22
-    strategy: { fail-fast: false, matrix: { rev: [new], api: [28, 34], renderer: [auto, gpuNext] } }
+    strategy: { fail-fast: false, matrix: { include: [{rev: old, api: 34, renderer: auto}, {rev: new, api: 34, renderer: auto}, {rev: new, api: 34, renderer: gpuNext}, {rev: new, api: 34, renderer: copy}, {rev: new, api: 28, renderer: auto}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -57,5 +57,5 @@ jobs:
           script: bash tool/player_probe/android.sh apk/app-release.apk
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'probe-android${{ matrix.api }}-${{ matrix.renderer }}', path: out }
+        with: { name: 'probe-${{ matrix.rev }}${{ matrix.api }}-${{ matrix.renderer }}', path: out }
 

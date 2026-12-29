@@ -13,8 +13,16 @@ adb shell am force-stop com.google.android.apps.nexuslauncher
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
 sleep 5
 adb shell am start -n io.github.optimismbliss.torboxstrm/io.github.optimismbliss.torbox_strm_player.MainActivity
-for i in $(seq 1 240); do [ -f out/done ] && break; sleep 2; done
+# finished, or nothing from the app for 80 s: stuck
+last=0; quiet=0
+for i in $(seq 1 120); do
+  [ -f out/done ] && break
+  sleep 4
+  n=$(grep -c 'flutter :' out/logcat.txt); if [ "$n" = "$last" ]; then quiet=$((quiet+1)); else quiet=0; last=$n; fi
+  [ $quiet -ge 20 ] && break
+done
+[ -f out/done ] || timeout 60 adb shell 'debuggerd -b $(pidof io.github.optimismbliss.torboxstrm)' > out/stacks.txt 2>&1
 [ -f out/done ] && echo finished || { echo TIMEOUT; adb exec-out screencap -p > out/timeout.png; }
 adb logcat -d -b crash > out/crash.txt
-kill $(jobs -p) 2>/dev/null; exit 0
+kill $(jobs -p) 2>/dev/null
 [ -f out/done ]
