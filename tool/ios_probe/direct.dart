@@ -136,6 +136,9 @@ Future<void> run() async {
   await log('pip available=${Pip.available} hasNext=${MpvLibrary.hasNext} next=${MpvLibrary.next} direct=${MpvLibrary.direct}');
   Pip.active.addListener(() => log('EVENT pip=${Pip.active.value}'));
 
+  const part = String.fromEnvironment('PART', defaultValue: 'all');
+  if (part == 'gpu') return drawn();
+
   await open('scope.mkv', start: const Duration(seconds: 15));
   await shot('a_play');
   await player.pause();
@@ -195,8 +198,14 @@ Future<void> run() async {
   await close();
   await upload();
 
-  // drawn by mpv: MoltenVK in a simulator is the least sure part, so last
+  await host('done');
+}
+
+/// Drawn by mpv through MoltenVK.
+Future<void> drawn() async {
   await open('wide.mkv', start: const Duration(seconds: 15));
+  await shot('f_before');
+  await mpv.setProperty('msg-level', 'all=v');
   await log('gpu-next next');
   await mpv.setProperty('saturation', '-50');
   await PlayerHostProbe.colours(true);
