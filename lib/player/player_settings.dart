@@ -27,6 +27,20 @@ class PlayerSettings {
   static bool doubleTapSeek = true;
   static bool swipeGestures = true;
 
+  /// Phones: horizontal swipe to seek, a held finger plays at 2×.
+  static bool swipeSeek = true;
+  static bool holdSpeed = true;
+
+  /// Openings (and endings, when the next episode starts by itself) are skipped without asking.
+  static bool autoSkip = false;
+
+  /// "Bạn vẫn đang xem chứ?" before the next episode after so many hours without a touch (0 = never).
+  static int askAfterHours = 3;
+  static const askChoices = [0, 2, 3, 4];
+
+  /// libmpv: speech made clearer by an equalizer.
+  static bool clearVoice = false;
+
   /// Android phones: Home while playing shrinks the film into a small window.
   static bool autoPip = true;
 
@@ -96,6 +110,11 @@ class PlayerSettings {
     subLang = p.getString('ps_sub_lang') ?? 'vi';
     doubleTapSeek = p.getBool('ps_double_tap') ?? true;
     swipeGestures = p.getBool('ps_swipe') ?? true;
+    swipeSeek = p.getBool('ps_swipe_seek') ?? true;
+    holdSpeed = p.getBool('ps_hold_speed') ?? true;
+    autoSkip = p.getBool('ps_auto_skip') ?? false;
+    askAfterHours = p.getInt('ps_ask_hours') ?? 3;
+    clearVoice = p.getBool('ps_clear_voice') ?? false;
     autoPip = p.getBool('ps_auto_pip') ?? true;
     multiView = p.getBool('ps_multi_view') ?? false;
     renderer = VideoRenderer.parse(p.getString('ps_renderer'));
@@ -121,6 +140,11 @@ class PlayerSettings {
     await p.setString('ps_sub_lang', subLang);
     await p.setBool('ps_double_tap', doubleTapSeek);
     await p.setBool('ps_swipe', swipeGestures);
+    await p.setBool('ps_swipe_seek', swipeSeek);
+    await p.setBool('ps_hold_speed', holdSpeed);
+    await p.setBool('ps_auto_skip', autoSkip);
+    await p.setInt('ps_ask_hours', askAfterHours);
+    await p.setBool('ps_clear_voice', clearVoice);
     await p.setBool('ps_auto_pip', autoPip);
     await p.setBool('ps_multi_view', multiView);
     await p.setString('ps_renderer', renderer.name);

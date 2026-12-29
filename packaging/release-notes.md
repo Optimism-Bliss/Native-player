@@ -1,3 +1,14 @@
+**Có gì mới trong 2.7.0 (bản thử)**
+- **Vuốt ngang để tua** (điện thoại, máy tính bảng): hiện mốc giờ trong lúc vuốt, thả tay mới nhảy.
+- **Giữ tay để chạy 2×:** thả ra là về tốc độ cũ.
+- **Khoá màn hình:** chạm nhầm không còn tác dụng; chạm một cái để hiện nút mở khoá.
+- **Bỏ qua mở đầu / kết phim:** nút tự hiện khi file có tên chương. File không có thì bấm **⋯** trong trình phát, đánh dấu một lần, dùng cho mọi tập của bộ (lưu trên máy này). Muốn tự bỏ qua thì bật trong Cài đặt trình phát.
+- **Hẹn giờ tắt:** 15 – 90 phút hoặc hết tập này, trong nút **⋯**.
+- **"Bạn vẫn đang xem chứ?":** sau 3 giờ không chạm vào máy, app hỏi trước khi tự sang tập kế. Đổi số giờ hoặc tắt trong Cài đặt trình phát.
+- **Rõ lời thoại** và **chỉnh lệch tiếng** (tai nghe Bluetooth) trong nút **⋯**. Không áp dụng cho trình phát Media3 trên TV.
+
+Các tính năng này chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.0**
 - **Đổi tỉ lệ khung hình không còn giật (Android):** chuyển giữa Vừa màn hình, Lấp đầy, Kéo giãn, Tự do là đổi ngay, phim không khựng.
 - **Xoay dọc / ngang và thu nhỏ (PiP) mượt hơn (Android):** phim chạy tiếp, không phải tải lại hình.

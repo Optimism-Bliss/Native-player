@@ -103,6 +103,21 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             (v) => _set(() => PlayerSettings.autoNext = v),
             icon: IconsaxPlusLinear.next,
           ),
+          _switch(
+            'Tự bỏ qua mở đầu / kết phim',
+            'Theo tên chương trong file hoặc mốc đã đánh dấu cho bộ (nút ⋯ trong trình phát). Tắt: chỉ hiện nút để bấm',
+            PlayerSettings.autoSkip,
+            (v) => _set(() => PlayerSettings.autoSkip = v),
+            icon: IconsaxPlusLinear.forward,
+          ),
+          _choices(
+            'Hỏi "Bạn vẫn đang xem chứ?"',
+            'Trước khi tự sang tập kế, nếu đã lâu không chạm vào máy',
+            [for (final h in PlayerSettings.askChoices) (h, h == 0 ? 'Không hỏi' : 'Sau $h giờ')],
+            PlayerSettings.askAfterHours,
+            (v) => _set(() => PlayerSettings.askAfterHours = v),
+            icon: IconsaxPlusLinear.moon,
+          ),
           _choices(
             'Tua lùi',
             'Nút tua lùi, phím ◀ / J, remote',
@@ -207,6 +222,20 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               PlayerSettings.swipeGestures,
               (v) => _set(() => PlayerSettings.swipeGestures = v),
               icon: IconsaxPlusLinear.sun_1,
+            ),
+            _switch(
+              'Vuốt ngang để tua',
+              'Thả tay mới nhảy tới chỗ đã chọn',
+              PlayerSettings.swipeSeek,
+              (v) => _set(() => PlayerSettings.swipeSeek = v),
+              icon: IconsaxPlusLinear.forward,
+            ),
+            _switch(
+              'Giữ tay để chạy 2×',
+              'Thả ra thì về tốc độ cũ',
+              PlayerSettings.holdSpeed,
+              (v) => _set(() => PlayerSettings.holdSpeed = v),
+              icon: IconsaxPlusLinear.timer_1,
             ),
             if (Platform.isAndroid)
               _switch(

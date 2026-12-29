@@ -16,6 +16,8 @@ import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
 import 'page_link.dart';
+import 'audio_tuning.dart';
+import 'watch_guard.dart';
 import 'player_host.dart';
 import 'player_settings.dart';
 import 'resume_point.dart';
@@ -158,6 +160,8 @@ class PlaybackController {
       await native.setProperties({
         // Per-file subtitle delay must not leak into the next session.
         'sub-delay': '0',
+        'audio-delay': '0',
+        'af': '', // see applyAudioFilters
         'sub-speed': '1',
         'sub-visibility': 'yes',
         // settings may have changed since the shared player was created
@@ -193,6 +197,7 @@ class PlaybackController {
             _scaleResume(d);
             appLog('play: file opened after $_t');
             if (!_fileLoaded.isCompleted) _fileLoaded.complete(true);
+            if (PlayerSettings.clearVoice && !_filtersOn) unawaited(applyAudioFilters());
             unawaited(_readChapters());
           }
         }),
@@ -497,7 +502,8 @@ class PlaybackController {
 
   void _onCompleted() {
     reportProgress(force: true, state: 'ended');
-    if (hasNext && PlayerSettings.autoNext) next();
+    final more = hasNext && PlayerSettings.autoNext;
+    if (!WatchGuard.instance.holdNext(more: more) && more) next();
   }
 
   Future<void> playAt(int i) async {
@@ -1004,6 +1010,36 @@ class PlaybackController {
     _say('Chương ${now + 1}/${chapterCount.value}${title.isNotEmpty ? ': $title' : ''}');
   }
 
+  /// Sound against picture, for this session (Bluetooth headphones play late).
+  final ValueNotifier<Duration> audioDelay = ValueNotifier(Duration.zero);
+
+  Future<void> setAudioDelay(Duration d) async {
+    final native = player.platform;
+    if (native is! NativePlayer || _disposed) return;
+    audioDelay.value = d;
+    await native.setProperty('audio-delay', (d.inMilliseconds / 1000).toStringAsFixed(3));
+  }
+
+  bool _filtersOn = false;
+
+  /// Only with a file open, and by command: mpv then refuses filters it cannot make and keeps the sound as it is. Set
+  /// as an option, a filter missing from this libmpv would leave the next film without any sound.
+  /// False when they are not to be had here.
+  Future<bool> applyAudioFilters() async {
+    final native = player.platform;
+    if (native is! NativePlayer || _disposed) return false;
+    final want = AudioTuning.filters(clearVoice: PlayerSettings.clearVoice);
+    try {
+      await native.command(['af', 'set', want]);
+    } catch (e) {
+      appLog('audio: filters: $e');
+    }
+    _filtersOn = (await prop('af')).contains('equalizer');
+    if (_filtersOn == want.isNotEmpty) return true;
+    appLog('audio: filters refused by this libmpv');
+    return false;
+  }
+
   /// Subtitle timing, ±100 ms per press.
   Future<void> subtitleDelay(double seconds) async {
     if (isMedia3) return _say('Trình phát Media3 chưa chỉnh được lệch phụ đề (đổi sang mpv trong Cài đặt)');
@@ -1124,6 +1160,7 @@ class PlaybackController {
     search.dispose();
     serverSubtitleId.dispose();
     chapterCount.dispose();
+    audioDelay.dispose();
     notice.dispose();
   }
 }
