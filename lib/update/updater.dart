@@ -68,7 +68,7 @@ String? assetSuffix() {
       _ => null,
     };
   }
-  if (Platform.isWindows) return 'windows-x64-setup.exe';
+  if (Platform.isWindows) return Updater.portable ? null : 'windows-x64-setup.exe';
   if (Platform.isLinux) {
     return switch (Abi.current()) {
       Abi.linuxArm64 => 'linux-arm64.tar.gz',
@@ -85,7 +85,13 @@ class Updater {
 
   static Future<String> currentVersion() async => (await PackageInfo.fromPlatform()).version;
 
-  /// Newest published release. Pre-releases (`dev-*` test builds) are never offered.
+  /// Windows: the copy unzipped from the portable archive (only the installed one has its uninstaller beside it).
+  /// The installer cannot update it: it would put a second copy elsewhere.
+  static final bool portable =
+      Platform.isWindows && !File('${File(Platform.resolvedExecutable).parent.path}\\unins000.exe').existsSync();
+
+  /// Newest published release, null when there is none. Pre-releases (`dev-*` test builds) are never offered.
+  /// Throws when it cannot be read.
   static Future<AppRelease?> latest() async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
@@ -102,7 +108,7 @@ class Updater {
         await res.drain<void>();
         return await _latestFromPage(client);
       }
-      final body = jsonDecode(await res.transform(utf8.decoder).join()) as List;
+      final body = jsonDecode(await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 15))) as List;
       final suffix = assetSuffix();
       AppRelease? best;
       for (final r in body.whereType<Map>()) {
@@ -127,9 +133,6 @@ class Updater {
         if (best == null || compareVersions(release.version, best.version) > 0) best = release;
       }
       return best;
-    } catch (e) {
-      appLog('update check failed: $e');
-      return null;
     } finally {
       client.close(force: true);
     }
@@ -146,10 +149,7 @@ class Updater {
     await res.drain<void>();
     final location = res.headers.value(HttpHeaders.locationHeader);
     final tag = location == null ? null : RegExp(r'/releases/tag/([^/?#]+)').firstMatch(location)?.group(1);
-    if (tag == null) {
-      appLog('update check: no release in the page redirect (HTTP ${res.statusCode})');
-      return null;
-    }
+    if (tag == null) throw HttpException('no release in the page redirect (HTTP ${res.statusCode})');
     final suffix = assetSuffix();
     return AppRelease(
       version: parseVersion(tag),
@@ -185,29 +185,41 @@ class Updater {
   static Future<void> skip(AppRelease release) async =>
       (await SharedPreferences.getInstance()).setString(_skipKey, release.tag);
 
-  /// Downloads the asset, reporting progress in 0..1.
-  static Future<File> download(ReleaseAsset asset, void Function(double) onProgress) async {
-    final dir = await getTemporaryDirectory();
+  /// A connection that says nothing for this long is given up.
+  static const _silence = Duration(seconds: 30);
+
+  /// Downloads the asset, reporting progress in 0..1. Throws when [cancel] completes first.
+  static Future<File> download(
+    ReleaseAsset asset,
+    void Function(double) onProgress, {
+    Future<void>? cancel,
+    Directory? into,
+  }) async {
+    final dir = into ?? await getTemporaryDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}${asset.name}');
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    unawaited(cancel?.then((_) => client.close(force: true)));
     try {
-      final req = await client.getUrl(asset.url);
+      final req = await client.getUrl(asset.url).timeout(_silence);
       req.headers.set(HttpHeaders.userAgentHeader, 'TorBoxSTRM-app');
-      final res = await req.close();
+      final res = await req.close().timeout(_silence);
       if (res.statusCode == 404) {
         await res.drain<void>();
         throw const HttpException('Bản mới đang được đưa lên GitHub. Thử lại sau 1–2 phút.');
       }
       if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}', uri: asset.url);
       final total = res.contentLength > 0 ? res.contentLength : asset.size;
-      final sink = file.openWrite();
+      final out = await file.open(mode: FileMode.write);
       var received = 0;
-      await for (final chunk in res) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) onProgress(received / total);
+      try {
+        await for (final chunk in res.timeout(_silence)) {
+          await out.writeFrom(chunk);
+          received += chunk.length;
+          if (total > 0) onProgress(received / total);
+        }
+      } finally {
+        await out.close();
       }
-      await sink.close();
       if (asset.size > 0 && await file.length() != asset.size) {
         throw const FileSystemException('Tải về không đủ dung lượng');
       }

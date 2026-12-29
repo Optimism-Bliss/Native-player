@@ -133,8 +133,11 @@ class TvClient {
         timeout: timeout ?? const Duration(seconds: 8),
       );
 
-  Future<void> play(Uri server, Object raw) =>
-      _call('POST', '/play', body: {'server': server.origin, 'msg': raw, 'device': deviceName});
+  /// Plays on the TV. Returns the number of the last page event before this film (null: a TV that does not tell).
+  Future<int?> play(Uri server, Object raw) async {
+    final d = await _call('POST', '/play', body: {'server': server.origin, 'msg': raw, 'device': deviceName});
+    return d is Map && d['seq'] is int ? d['seq'] as int : null;
+  }
 
   Future<void> page(Object raw) => _call('POST', '/page', body: {'msg': raw});
 
@@ -191,8 +194,17 @@ class TvSession {
 
   bool _running = false;
   bool get running => _running;
-  int _seq = 0;
   bool _seenActive = false;
+
+  /// Number of the last page event relayed. A session that did not start the film begins with what happens from now
+  /// on: the TV answers a number it has not reached with none of the old events (they are of films long over).
+  int _seq = 1 << 50;
+
+  /// Plays on the TV and relays the page events of that film.
+  Future<void> play(Uri server, Object raw) async {
+    final from = await client.play(server, raw);
+    if (!_running) _seq = from ?? 0;
+  }
 
   Future<void> start() async {
     if (_running) return;

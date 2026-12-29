@@ -18,6 +18,7 @@ import 'util/app_channel.dart';
 import 'util/fullscreen.dart';
 import 'util/links.dart';
 import 'util/log.dart';
+import 'util/quit.dart';
 import 'util/tv_mode.dart';
 import 'player/mpv_library.dart';
 import 'player/pip.dart';
@@ -48,6 +49,7 @@ Future<void> _start() async {
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
   if (isDesktop) {
     await windowManager.ensureInitialized();
+    await AppQuit.watchCloseButton();
     // Not awaited: the Linux runner only maps the window after Flutter's first
     // frame, so waiting here before runApp() would deadlock.
     unawaited(
