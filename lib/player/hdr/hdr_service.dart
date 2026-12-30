@@ -11,6 +11,7 @@ import '../mpv_library.dart';
 import 'dovi_config.dart';
 import 'dovi_probe.dart';
 import 'hdr_pipeline.dart';
+import 'video_config.dart';
 
 class HdrPreflight {
   const HdrPreflight({required this.plan, required this.caps, this.dovi});
@@ -27,6 +28,10 @@ class HdrService {
   static const _channel = MethodChannel('torboxstrm/hdr');
   static Future<DeviceHdrCaps>? _caps;
   static final Map<String, DoviConfig?> _dovi = {};
+  static final Map<String, VideoConfig> _video = {};
+
+  /// What the header of a file read before says about its picture; null when it was not read or not understood.
+  static VideoConfig? video(String key) => _video[key];
 
   /// Android, and iOS with GPU Next: the platform tells us what it can do. iOS with media-kit's libmpv (mpv 0.36, no
   /// libplacebo, OpenGL ES into an 8-bit texture): one fixed behaviour, SDR output and no Dolby Vision reshaping.
@@ -74,7 +79,7 @@ class HdrService {
     if (_dovi.containsKey(key)) return _dovi[key];
     final src = HttpRangeSource(url, timeout: budget);
     try {
-      final r = await probeDolbyVision(src)
+      final r = await probeDolbyVision(src, onVideo: (v) => _video[key] ??= v)
           .timeout(budget + const Duration(milliseconds: 500));
       _dovi[key] = r;
       return r;
@@ -120,5 +125,6 @@ class HdrService {
   static void resetForTest() {
     _caps = null;
     _dovi.clear();
+    _video.clear();
   }
 }
