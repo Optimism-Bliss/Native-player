@@ -570,8 +570,16 @@ class PlaybackController {
   }
 
   Future<void> _logStream() async {
-    final [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
-    appLog('play: ${w}x$h $codec · giải mã ${hw.isEmpty || hw == 'no' ? 'mềm' : hw} · ${await _netStats()}');
+    final key = current.key;
+    var [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
+    // empty until the first frame is decoded: not the same as software decoding
+    for (var i = 0; hw.isEmpty && !isMedia3 && i < 15; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (_disposed || current.key != key) return;
+      [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
+    }
+    final decoder = hw.isEmpty ? 'chưa rõ' : (hw == 'no' ? 'mềm' : hw);
+    appLog('play: ${w}x$h $codec · giải mã $decoder · ${await _netStats()}');
   }
 
   void _onBuffering(bool buffering) {

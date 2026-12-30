@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:torbox_strm_player/player/hdr/dovi_config.dart';
 import 'package:torbox_strm_player/player/hdr/hdr_pipeline.dart';
+import 'package:torbox_strm_player/player/hdr/hdr_session.dart';
 
 const sdrTv = DeviceHdrCaps();
 const hdr10Tv = DeviceHdrCaps(displayHdr10: true, displayHlg: true);
@@ -318,5 +319,12 @@ void main() {
     test('plain HDR10 is unchanged', () {
       expect(gn(null, t: Transfer.pq).pipeline, Pipeline.toneMapToSdr);
     });
+  });
+
+  test('light rendering is for pictures of about 4K', () {
+    expect(HdrSession.isLarge(3840, 2160), true);
+    expect(HdrSession.isLarge(3840, 1600), true);
+    expect(HdrSession.isLarge(2560, 1440), false);
+    expect(HdrSession.isLarge(0, 0), false);
   });
 }
