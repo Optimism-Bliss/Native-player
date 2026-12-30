@@ -111,7 +111,7 @@ Future<void> scenario() async {
   await openPlayer(['wide.mkv'], start: const Duration(seconds: 15));
   await check('phim sau có hình', await moving('phim sau'));
 
-  for (var i = 0; i < 4; i++) {
+  for (var i = 0; i < 8; i++) {
   // closed while only the sound was on: the next film has a picture
   await cmd('lock', 3000);
   await cmd('play', 2500);

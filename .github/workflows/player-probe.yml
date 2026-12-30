@@ -34,7 +34,7 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 22
-    strategy: { fail-fast: false, matrix: { include: [{rev: new, api: 34, renderer: copy}, {rev: new, api: 34, renderer: auto}, {rev: new, api: 36, renderer: copy}, {rev: new, api: 31, renderer: copy}, {rev: new, api: 28, renderer: copy}] } }
+    strategy: { fail-fast: false, matrix: { include: [{rev: new, api: 34, renderer: copy}, {rev: new, api: 34, renderer: auto}, {rev: new, api: 36, renderer: copy}, {rev: new, api: 31, renderer: copy}, {rev: new, api: 31, renderer: auto}] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -164,8 +164,8 @@ Future<void> shot(String n) async {
 Future<void> openPlayer(List<String> files, {Duration start = Duration.zero}) async {
   unawaited(
     nav.currentState!.push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlayerScreen(
+      playerRoute(
+        () => PlayerScreen(
           request: PlayRequest(
             queue: [for (final f in files) QueueItem(key: f, url: Uri.parse('$base/media/$f'), title: f)],
             index: 0,
