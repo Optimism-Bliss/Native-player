@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
+import 'media_controls.dart';
 import 'pip.dart';
 import 'player_host.dart';
 import 'hdr/renderer.dart';
@@ -271,6 +272,19 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 PlayerSettings.autoPip,
                 (v) => _set(() => PlayerSettings.autoPip = v),
                 icon: IconsaxPlusLinear.screenmirroring,
+              ),
+            if (MediaControls.needed)
+              _choices<LockControls>(
+                'Điều khiển ngoài màn hình khoá',
+                'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
+                    'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
+                [for (final v in LockControls.values) (v, v.label)],
+                PlayerSettings.lockControls,
+                (v) {
+                  _set(() => PlayerSettings.lockControls = v);
+                  MediaControls.refresh();
+                },
+                icon: IconsaxPlusLinear.lock_1,
               ),
           ],
           if (tv) ...[

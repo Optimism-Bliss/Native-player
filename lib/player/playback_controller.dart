@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -297,6 +298,55 @@ class PlaybackController {
     unawaited(_open(start: request.start));
   }
 
+  bool _soundOnly = false;
+
+  /// A film was opened meanwhile whose colours nobody has seen yet.
+  bool _unseen = false;
+
+  /// The app is off the screen but the film goes on (media_controls.dart): mpv lets go of the picture, because iOS lets
+  /// nothing draw there and Android takes the surface away. False for a film without sound: nothing would be left of it.
+  Future<bool> soundOnly(bool on) async {
+    if (on == _soundOnly) return true;
+    final native = player.platform;
+    if (native is! NativePlayer || _disposed) return false;
+    if (on && _point.opened && player.state.tracks.realAudio.isEmpty) return false;
+    _soundOnly = on;
+    if (!on && Platform.isAndroid) {
+      // the surface comes back a moment after the app; a decoder opened without one may fail
+      for (var i = 0; i < 20 && await prop('wid') == '0'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (_disposed || _soundOnly) return true;
+    }
+    await _setPicture(native, !on);
+    appLog('play: ${on ? 'chỉ phát tiếng' : 'có hình lại'}');
+    if (!on && _unseen) {
+      _unseen = false;
+      unawaited(_hdr.whenPictureUp());
+      unawaited(_matchFrameRate());
+    }
+    return true;
+  }
+
+  /// Closed while the app is off the screen: the output opens again only when the app is back, nothing is
+  /// to be drawn before that.
+  static void _pictureWhenSeen(NativePlayer native) {
+    late final AppLifecycleListener wait;
+    void back() {
+      wait.dispose();
+      unawaited(_setPicture(native, true).catchError((Object e) => appLog('player: picture: $e')));
+    }
+
+    wait = AppLifecycleListener(onResume: back);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) back();
+  }
+
+  /// `force-window` keeps mpv's output open without a film (Android): off, it draws nothing at all.
+  static Future<void> _setPicture(NativePlayer native, bool on) => native.setProperties({
+    if (Platform.isAndroid) 'force-window': on ? 'yes' : 'no',
+    'vid': on ? 'auto' : 'no',
+  });
+
   /// A minute of picture without the link breaking again: an earlier interruption is over.
   bool get _playsWell {
     final since = _pictureAt;
@@ -400,6 +450,7 @@ class PlaybackController {
     opening.value = true;
     _startedAt = start;
     _given = false;
+    _unseen = _soundOnly;
     _point.opening(start, again: again);
     if (!again) _lastDuration = Duration.zero;
     _pictureAt = null;
@@ -1466,7 +1517,10 @@ class PlaybackController {
       await player.setAudioTrack(AudioTrack.auto());
       await player.setSubtitleTrack(SubtitleTrack.auto());
       final n = player.platform;
-      if (n is NativePlayer) await n.setProperty('secondary-sid', 'no');
+      if (n is NativePlayer) {
+        await n.setProperty('secondary-sid', 'no');
+        if (_soundOnly) _pictureWhenSeen(n);
+      }
     }
     await _hdr.restore();
     if (_frameRateChanged) {

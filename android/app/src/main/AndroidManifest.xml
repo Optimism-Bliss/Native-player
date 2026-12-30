@@ -25,6 +25,11 @@
             android:name=".CastService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
+        <!-- the film on the lock screen and in the notification -->
+        <service
+            android:name=".PlayService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

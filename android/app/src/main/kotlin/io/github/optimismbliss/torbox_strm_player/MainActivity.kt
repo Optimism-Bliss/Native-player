@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private var pipChannel: MethodChannel? = null
     private var media3: Media3Host? = null
     private var sound: SoundFocus? = null
+    private var controls: MediaControls? = null
 
     /// TVs: the Flutter surface is transparent and above the Media3 video surface, so the app's
     /// Flutter player controls are drawn over hardware-decoded video (no GPU copy). Elsewhere
@@ -43,6 +44,11 @@ class MainActivity : FlutterActivity() {
         media3?.release()
         media3 = null
         sound?.give()
+        controls?.let {
+            it.hide()
+            if (PlayService.controls === it) PlayService.controls = null
+        }
+        controls = null
         // it relayed for a film cast from this screen, which ends with it
         stopService(Intent(this, CastService::class.java))
         super.onDestroy()
@@ -89,6 +95,12 @@ class MainActivity : FlutterActivity() {
         media3Channel.setMethodCallHandler { call, result -> host.handle(call, result) }
         val soundChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/sound")
         sound = SoundFocus(applicationContext, soundChannel).also { soundChannel.setMethodCallHandler(it) }
+        // lock screen, notification, headphone buttons (MediaControls.kt)
+        val controlsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/controls")
+        controls = MediaControls(applicationContext, controlsChannel).also {
+            controlsChannel.setMethodCallHandler(it)
+            PlayService.controls = it
+        }
         // HDR10 / Dolby Vision: what the display and the decoders of this device offer (HdrSupport.kt) —
         // the Dart side (lib/player/hdr) picks the pipeline from it, on phones as well as TVs.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/hdr")
