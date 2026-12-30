@@ -1,3 +1,10 @@
+**Có gì mới trong 2.6.4**
+- **Điều khiển ngoài màn hình khoá (Android, iPhone / iPad):** màn hình khoá và thông báo hiện tên phim, ảnh, thanh tua, nút dừng / phát, tua lùi / tới, tập trước / tập sau. Nút trên tai nghe và đồng hồ cũng dùng được.
+- Khoá máy hay rời app thì phim vẫn dừng như trước. Bấm ▶ từ ngoài thì phim **phát tiếp tiếng**, mở app là có hình lại.
+- Không muốn người khác thấy tên phim: Cài đặt trình phát → **Điều khiển ngoài màn hình khoá** → Ẩn tên phim, hoặc Tắt.
+
+Đã thử trên Android giả lập (9, 12, 14, 16), chưa thử trên máy thật. Trên iPhone / iPad chưa thử được nút ngoài màn hình khoá.
+
 **Có gì mới trong 2.6.3**
 - **Khớp phụ đề theo câu đang nghe:** phụ đề nhanh hoặc chậm hơn tiếng thì mở bảng Phụ đề → **Khớp theo câu đang nghe**. Nghe nhân vật bắt đầu nói thì bấm, phim tạm dừng, chọn đúng câu đó trong danh sách; app tự tính độ lệch rồi phát lại từ ngay trước câu ấy. Dùng được với phụ đề của máy chủ, phụ đề trên máy và phụ đề của phim đã tải; phụ đề nằm trong file phim thì chưa.
 - **Android – phim 4K đi thẳng sang GPU (thử nghiệm, vẫn mặc định chưa dùng):** app xem trước đầu file để chỉ dùng cách này với phim chắc chắn đúng màu, phim HDR hoặc không ghi hệ màu vẫn chép khung hình như cũ. Muốn thử thì **tắt** Cài đặt trình phát → **Tương thích giải mã**.
