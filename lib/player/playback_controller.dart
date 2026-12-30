@@ -328,8 +328,8 @@ class PlaybackController {
     return true;
   }
 
-  /// Closed while the app is off the screen: the output opens again only when the app is back. Pictures arriving before
-  /// that crash Flutter when it draws its first frame.
+  /// Closed while the app is off the screen: the output opens again only when the app is back, nothing is
+  /// to be drawn before that.
   static void _pictureWhenSeen(NativePlayer native) {
     late final AppLifecycleListener wait;
     void back() {
