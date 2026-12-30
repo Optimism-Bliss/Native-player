@@ -1,3 +1,9 @@
+**Có gì mới trong 2.6.3**
+- **Khớp phụ đề theo câu đang nghe:** phụ đề nhanh hoặc chậm hơn tiếng thì mở bảng Phụ đề → **Khớp theo câu đang nghe**. Nghe nhân vật bắt đầu nói thì bấm, phim tạm dừng, chọn đúng câu đó trong danh sách; app tự tính độ lệch rồi phát lại từ ngay trước câu ấy. Dùng được với phụ đề của máy chủ, phụ đề trên máy và phụ đề của phim đã tải; phụ đề nằm trong file phim thì chưa.
+- **Android – phim 4K đi thẳng sang GPU (thử nghiệm, vẫn mặc định chưa dùng):** app xem trước đầu file để chỉ dùng cách này với phim chắc chắn đúng màu, phim HDR hoặc không ghi hệ màu vẫn chép khung hình như cũ. Muốn thử thì **tắt** Cài đặt trình phát → **Tương thích giải mã**.
+
+Bản này chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.2**
 - **Android – phim 4K (thử nghiệm, mặc định chưa dùng):** hình đi thẳng từ chip giải mã sang GPU thay vì chép từng khung qua bộ nhớ. Muốn thử thì **tắt** Cài đặt trình phát → **Tương thích giải mã**; phim sai màu hoặc không lên hình thì bật lại.
 - **Chụm hai ngón để phóng to / thu nhỏ hình** ở mọi chế độ, hình theo ngay tay, kéo hai ngón để dời hình. Gần vừa màn hình hoặc lấp đầy thì tự khớp. Phụ đề giữ nguyên cỡ và chỗ. Vuốt một ngón vẫn là tua, độ sáng, âm lượng.
