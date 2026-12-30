@@ -18,6 +18,7 @@ import UIKit
       AppLinks.attach(messenger: registrar.messenger())
       ScreenHdr.attach(messenger: registrar.messenger())
       SoundFocus.attach(messenger: registrar.messenger())
+      NowPlaying.attach(messenger: registrar.messenger())
     }
   }
 }
@@ -210,5 +211,106 @@ enum SoundFocus {
       AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
     else { return }
     channel?.invokeMethod("noisy", arguments: nil)
+  }
+}
+
+/// The film on the lock screen, in Control Center and on the headphone buttons (lib/player/media_controls.dart, same
+/// methods and events as MediaControls.kt).
+enum NowPlaying {
+  private static var channel: FlutterMethodChannel?
+  private static var listening = false
+  private static var poster: MPMediaItemArtwork?
+
+  static func attach(messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: "torboxstrm/controls", binaryMessenger: messenger)
+    ch.setMethodCallHandler { call, result in
+      switch call.method {
+      case "show":
+        show(call.arguments as? [String: Any] ?? [:])
+      case "poster":
+        poster = (call.arguments as? FlutterStandardTypedData).flatMap { UIImage(data: $0.data) }.map { image in
+          MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+        let center = MPNowPlayingInfoCenter.default()
+        if var info = center.nowPlayingInfo {
+          info[MPMediaItemPropertyArtwork] = poster
+          center.nowPlayingInfo = info
+        }
+      case "hide":
+        hide()
+      default:
+        return result(FlutterMethodNotImplemented)
+      }
+      result(nil)
+    }
+    channel = ch
+  }
+
+  private static func show(_ film: [String: Any]) {
+    func number(_ name: String) -> Double { (film[name] as? NSNumber)?.doubleValue ?? 0 }
+    func flag(_ name: String) -> Bool { film[name] as? Bool ?? false }
+    if !listening {
+      // nothing to show before the film has played
+      guard flag("playing") else { return }
+      listen()
+    }
+    let commands = MPRemoteCommandCenter.shared()
+    commands.nextTrackCommand.isEnabled = flag("next")
+    commands.previousTrackCommand.isEnabled = flag("previous")
+    commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: number("back"))]
+    commands.skipForwardCommand.preferredIntervals = [NSNumber(value: number("forward"))]
+
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: film["title"] as? String ?? "",
+      MPMediaItemPropertyArtist: film["show"] as? String ?? "",
+      MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: number("position") / 1000,
+      MPNowPlayingInfoPropertyPlaybackRate: flag("playing") && !flag("buffering") ? number("rate") : 0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1,
+    ]
+    if number("duration") > 0 { info[MPMediaItemPropertyPlaybackDuration] = number("duration") / 1000 }
+    if let poster { info[MPMediaItemPropertyArtwork] = poster }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+  }
+
+  private static func hide() {
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    guard listening else { return }
+    listening = false
+    for command in all() {
+      command.removeTarget(nil)
+      command.isEnabled = false
+    }
+  }
+
+  private static func all() -> [MPRemoteCommand] {
+    let c = MPRemoteCommandCenter.shared()
+    return [
+      c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.nextTrackCommand, c.previousTrackCommand,
+      c.skipBackwardCommand, c.skipForwardCommand, c.changePlaybackPositionCommand,
+    ]
+  }
+
+  private static func listen() {
+    listening = true
+    let c = MPRemoteCommandCenter.shared()
+    let events: [(MPRemoteCommand, String)] = [
+      (c.playCommand, "play"), (c.pauseCommand, "pause"), (c.togglePlayPauseCommand, "toggle"),
+      (c.nextTrackCommand, "next"), (c.previousTrackCommand, "previous"), (c.skipBackwardCommand, "back"),
+      (c.skipForwardCommand, "forward"),
+    ]
+    for (command, event) in events {
+      command.isEnabled = true
+      command.addTarget { _ in
+        channel?.invokeMethod(event, arguments: nil)
+        return .success
+      }
+    }
+    c.changePlaybackPositionCommand.isEnabled = true
+    c.changePlaybackPositionCommand.addTarget { event in
+      guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+      channel?.invokeMethod("seek", arguments: ["ms": Int(e.positionTime * 1000)])
+      return .success
+    }
   }
 }

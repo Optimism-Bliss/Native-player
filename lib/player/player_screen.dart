@@ -22,6 +22,7 @@ import '../cast/dlna/device.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'picture_zoom.dart';
+import 'media_controls.dart';
 import 'pip.dart';
 import 'tv_playback_prefs.dart';
 import 'player_settings.dart';
@@ -186,6 +187,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Pip.onSkip = c.seekRelative;
       if (Platform.isIOS) _lifecycle = AppLifecycleListener(onStateChange: _onIosLifecycle);
       Pip.active.addListener(_onPip);
+      if (MediaControls.needed && !c.isMedia3) _controls = MediaControls(c, onPlay: _onOutsidePlay);
     }, onError: (_) {});
   }
 
@@ -237,6 +239,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       c.player.play();
     } else {
       c.next();
+    }
+  }
+
+  MediaControls? _controls;
+
+  /// ▶ on the lock screen, the notification or the headphones.
+  void _onOutsidePlay() {
+    _guard.touch();
+    if (_guard.stopped.value case final stop?) return _resumeFromGuard(stop);
+    if (c.error.value != null) {
+      unawaited(c.retry());
+    } else {
+      unawaited(c.player.play());
     }
   }
 
@@ -337,6 +352,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Pip.active.removeListener(_onPip);
     _lifecycle?.dispose();
     unawaited(Pip.release());
+    _controls?.close();
     // Brightness was only changed for this screen: hand it back to the system.
     if (_brightnessChanged) DeviceControls.setBrightness(null).catchError((_) {});
     // Final progress is reported inside c.dispose(); then tell the page.

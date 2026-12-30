@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hdr/renderer.dart';
+import 'media_controls.dart' show LockControls;
 import 'picture_tuning.dart';
 
 import '../util/tv_mode.dart';
@@ -47,6 +48,9 @@ class PlayerSettings {
 
   /// Android phones: Home while playing shrinks the film into a small window.
   static bool autoPip = true;
+
+  /// Phones: play / pause, seek and episodes on the lock screen.
+  static LockControls lockControls = LockControls.full;
 
   /// Windows, thử nghiệm (ẩn): nút ▦ Ô trên trang phim và màn hình xem 2–4 video cùng lúc.
   static bool multiView = false;
@@ -125,6 +129,7 @@ class PlayerSettings {
     clearVoice = p.getBool('ps_clear_voice') ?? false;
     sharpen = Sharpen.parse(p.getString('ps_sharpen'));
     autoPip = p.getBool('ps_auto_pip') ?? true;
+    lockControls = LockControls.parse(p.getString('ps_lock_controls'));
     multiView = p.getBool('ps_multi_view') ?? false;
     renderer = VideoRenderer.parse(p.getString('ps_renderer'));
     gpuNextFailed = p.getBool('ps_gpu_next_failed') ?? false;
@@ -157,6 +162,7 @@ class PlayerSettings {
     await p.setBool('ps_clear_voice', clearVoice);
     await p.setString('ps_sharpen', sharpen.name);
     await p.setBool('ps_auto_pip', autoPip);
+    await p.setString('ps_lock_controls', lockControls.name);
     await p.setBool('ps_multi_view', multiView);
     await p.setString('ps_renderer', renderer.name);
     await p.setBool('ps_gpu_next_failed', gpuNextFailed);
