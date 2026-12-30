@@ -50,6 +50,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 
 - Phụ đề trong file, phụ đề kèm torrent, phụ đề do máy chủ tìm online; kiểu chữ, phông hợp tiếng Việt, nền chữ ba mức, vị trí hạ xuống viền đen.
 - **Dịch khi xem bằng AI**: nút *Dịch* trong bảng phụ đề, bản dịch nạp dần từ máy chủ và vẫn chạy tiếp khi tắt phim. Lỗi hiện lý do kèm nút *Thử lại*. Quản trị viên bật tính năng này trên máy chủ.
+- **Khớp theo câu đang nghe**: bấm lúc nghe một câu, chọn câu đó trong phụ đề, app tự tính độ lệch (phụ đề máy chủ, trên máy, phim đã tải).
 - **Tự khớp thời gian** phụ đề lệch; độ trễ chỉnh tay bằng thanh kéo ±10 giây hoặc nhập số.
 
 ### Bộ kết xuất, HDR và Dolby Vision

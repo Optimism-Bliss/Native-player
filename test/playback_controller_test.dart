@@ -30,6 +30,10 @@ class FakeNative {
   /// Says nothing about a link that does not answer, not even that it waits.
   bool silent = false;
 
+  /// Subtitle the app draws itself, and where it was moved to (ms).
+  String? subtitle;
+  final subDelays = <int>[];
+
   String film = '';
   int at = 0, length = 0;
   bool playing = false, buffering = false, ended = false;
@@ -68,6 +72,11 @@ class FakeNative {
         ended = false;
         log.add('seek @${at ~/ 1000}');
         unawaited(tell());
+      case 'extSub':
+        subtitle = (a as Map)['label'] as String?;
+        unawaited(tell());
+      case 'subPlace':
+        subDelays.add((a as Map)['delayMs'] as int);
     }
     return null;
   }
@@ -82,6 +91,10 @@ class FakeNative {
     'playing': playing,
     'buffering': buffering,
     'ended': ended,
+    if (subtitle != null)
+      'subs': [
+        {'id': 'external', 'title': subtitle, 'codec': 'subrip', 'selected': true},
+      ],
   });
 
   /// The first data is there.

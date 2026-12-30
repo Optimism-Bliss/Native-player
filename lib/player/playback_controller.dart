@@ -13,6 +13,8 @@ import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
 import 'real_tracks.dart';
+import 'subtitle_cues.dart';
+import 'subtitle_match.dart';
 import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
@@ -568,8 +570,16 @@ class PlaybackController {
   }
 
   Future<void> _logStream() async {
-    final [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
-    appLog('play: ${w}x$h $codec · giải mã ${hw.isEmpty || hw == 'no' ? 'mềm' : hw} · ${await _netStats()}');
+    final key = current.key;
+    var [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
+    // empty until the first frame is decoded: not the same as software decoding
+    for (var i = 0; hw.isEmpty && !isMedia3 && i < 15; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (_disposed || current.key != key) return;
+      [codec, w, h, hw] = await props(['video-codec', 'width', 'height', 'hwdec-current']);
+    }
+    final decoder = hw.isEmpty ? 'chưa rõ' : (hw == 'no' ? 'mềm' : hw);
+    appLog('play: ${w}x$h $codec · giải mã $decoder · ${await _netStats()}');
   }
 
   void _onBuffering(bool buffering) {
@@ -1077,6 +1087,44 @@ class PlaybackController {
     'sub-speed': scale.toStringAsFixed(6),
     'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
   });
+
+  /// Whether the text of the subtitle on screen is at hand: a server / device one, or the file of a downloaded film.
+  bool get canMatchSubtitle => player.canMoveSubtitle && (_serverSubtitleOn || _fileSubtitleOn != null);
+
+  bool get _serverSubtitleOn => serverSubtitleId.value != null && active.value.subtitle == serverSubtitleTrackId;
+
+  File? get _fileSubtitleOn {
+    final sub = current.subtitle;
+    if (sub == null || !sub.url.isScheme('file')) return null;
+    return active.value.subtitleOf(player.state.tracks)?.title == sub.label ? File.fromUri(sub.url) : null;
+  }
+
+  /// Its lines, to pick the one being heard; empty when they cannot be read.
+  Future<List<SubtitleCue>> subtitleLines() async {
+    if (_serverSubtitleOn) return linesToPick(_subTexts[serverSubtitleId.value] ?? '');
+    try {
+      final file = _fileSubtitleOn;
+      return file == null ? const [] : linesToPick(decodeSubtitle(await file.readAsBytes()));
+    } on IOException catch (e) {
+      appLog('subs: $e');
+      return const [];
+    }
+  }
+
+  /// Speed and delay of the subtitle now, as in [_correctTiming].
+  Future<(double, Duration)> subtitleTiming() async {
+    final [speed, delay] = await props(['sub-speed', 'sub-delay']);
+    return (double.tryParse(speed) ?? 1, Duration(milliseconds: ((double.tryParse(delay) ?? 0) * 1000).round()));
+  }
+
+  /// The line picked was spoken at [heardAt] and is on time with [delay]; the film goes back a little to check.
+  Future<void> matchSubtitle(Duration heardAt, Duration delay) async {
+    if (!player.canMoveSubtitle) return _say(cannotMove);
+    await player.setProps({'sub-delay': (delay.inMilliseconds / 1000).toStringAsFixed(3)});
+    final before = heardAt - const Duration(seconds: 2);
+    await player.seek(before.isNegative ? Duration.zero : before);
+    _say('Độ trễ phụ đề: ${formatShift(delay)}');
+  }
 
   /// Lifts subtitles above the control panel while it is visible (Fladder does
   /// the same with its subtitle position calculator). Styled ASS keeps its own
