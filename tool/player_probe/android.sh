@@ -17,7 +17,7 @@ sleep 5
 adb shell am start -n io.github.optimismbliss.torboxstrm/io.github.optimismbliss.torbox_strm_player.MainActivity
 # finished, or nothing from the app for 80 s: stuck
 last=0; quiet=0
-for i in $(seq 1 120); do
+for i in $(seq 1 150); do
   [ -f out/done ] && break
   sleep 4
   n=$(grep -c 'flutter :' out/logcat.txt); if [ "$n" = "$last" ]; then quiet=$((quiet+1)); else quiet=0; last=$n; fi

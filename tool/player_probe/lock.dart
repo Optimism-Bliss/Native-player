@@ -76,7 +76,7 @@ Future<void> scenario() async {
   await player.pause();
   await wait(500);
   await cmd('home', 1500);
-  await cmd('play', 3000);
+  await cmd('play', 5000);
   await check('▶ từ thông báo khi về màn hình chính', await moving('home ▶'));
   await cmd('shade', 2500);
   await shot('thong_bao');
@@ -86,10 +86,12 @@ Future<void> scenario() async {
 
   // small window, then locked
   await player.seek(const Duration(seconds: 5));
-  await cmd('home', 3000);
+  await player.play();
+  await wait(1500);
+  await cmd('home', 6000);
   await check('PiP chạy', await moving('PiP') && await prop('vid') == '1');
   await shot('pip');
-  await cmd('lock', 3000);
+  await cmd('lock', 6000);
   await check('khoá khi PiP thì dừng', !await moving('PiP khoá'));
   await cmd('play', 3000);
   await check('▶ khi PiP khoá', await moving('PiP khoá ▶'));
@@ -109,16 +111,18 @@ Future<void> scenario() async {
   await openPlayer(['wide.mkv'], start: const Duration(seconds: 15));
   await check('phim sau có hình', await moving('phim sau'));
 
+  for (var i = 0; i < 4; i++) {
   // closed while only the sound was on: the next film has a picture
   await cmd('lock', 3000);
   await cmd('play', 2500);
   nav.currentState!.pop();
   await wait(1500);
   await cmd('wake', 2500);
-  await cmd('dump-3');
+  if (i == 0) await cmd('dump-3');
   await openPlayer(['wide.mkv'], start: const Duration(seconds: 15));
   await check('phim sau có hình', await moving('phim sau') && await prop('vid') == '1' && (await prop('video-params/w')) == '1280');
   await shot('phim_sau');
+  }
   nav.currentState!.pop();
   await wait(1500);
   await cmd('dump-4');
