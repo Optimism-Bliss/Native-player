@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -325,6 +326,19 @@ class PlaybackController {
       unawaited(_matchFrameRate());
     }
     return true;
+  }
+
+  /// Closed while the app is off the screen: the output opens again only when the app is back. Pictures arriving before
+  /// that crash Flutter when it draws its first frame.
+  static void _pictureWhenSeen(NativePlayer native) {
+    late final AppLifecycleListener wait;
+    void back() {
+      wait.dispose();
+      unawaited(_setPicture(native, true).catchError((Object e) => appLog('player: picture: $e')));
+    }
+
+    wait = AppLifecycleListener(onResume: back);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) back();
   }
 
   /// `force-window` keeps mpv's output open without a film (Android): off, it draws nothing at all.
@@ -1505,7 +1519,7 @@ class PlaybackController {
       final n = player.platform;
       if (n is NativePlayer) {
         await n.setProperty('secondary-sid', 'no');
-        if (_soundOnly) await _setPicture(n, true);
+        if (_soundOnly) _pictureWhenSeen(n);
       }
     }
     await _hdr.restore();
