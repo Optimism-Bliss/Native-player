@@ -79,7 +79,24 @@ class MediaControls {
     final hidden = _away(s);
     if (hidden == _hidden) return;
     _hidden = hidden;
-    if (!hidden) unawaited(c.soundOnly(false));
+    if (!hidden) {
+      unawaited(c.soundOnly(false));
+    } else if (Platform.isAndroid && c.player.state.playing && _pressed.isRunning && _pressed.elapsed < const Duration(seconds: 5)) {
+      // ▶ pressed while the app was just leaving: meant for what comes after it stops the film
+      Timer(const Duration(milliseconds: 500), () async {
+        if (!_closed && _hidden && !c.player.state.playing && await _ready()) onPlay();
+      });
+    }
+  }
+
+  /// Since the last ▶ from outside.
+  final _pressed = Stopwatch();
+
+  void _play() {
+    _pressed
+      ..reset()
+      ..start();
+    onPlay();
   }
 
   /// Something that makes the film play. False: it has no sound, and nothing could be seen of it now.
@@ -98,12 +115,12 @@ class MediaControls {
     final a = args is Map ? args : const {};
     switch (method) {
       case 'play':
-        if (await _ready()) onPlay();
+        if (await _ready()) _play();
       case 'pause':
         await c.player.pause();
       case 'toggle':
         if (c.player.state.playing) return c.player.pause();
-        if (await _ready()) onPlay();
+        if (await _ready()) _play();
       case 'next':
         if (c.hasNext && await _ready()) await c.next();
       case 'previous':
