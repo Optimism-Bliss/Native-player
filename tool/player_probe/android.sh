@@ -4,6 +4,8 @@ adb root; sleep 3; adb wait-for-device
 adb shell wm size 720x1600; adb shell wm density 320
 adb shell settings put global window_animation_scale 0
 adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell locksettings set-disabled false
+adb shell settings put secure lock_screen_show_notifications 1
 adb reverse tcp:8765 tcp:8765
 python3 tool/player_probe/host.py work out android &
 adb install -r "$1"

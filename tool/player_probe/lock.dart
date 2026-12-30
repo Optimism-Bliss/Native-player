@@ -76,7 +76,6 @@ Future<void> scenario() async {
   await player.pause();
   await wait(500);
   await cmd('home', 1500);
-  await cmd('trim', 2500);
   await cmd('play', 3000);
   await check('▶ từ thông báo khi về màn hình chính', await moving('home ▶'));
   await cmd('shade', 2500);
@@ -100,6 +99,15 @@ Future<void> scenario() async {
   await cmd('front', 3000);
   await check('từ PiP về app', await moving('PiP về app'));
   await shot('pip_ve_app');
+
+  // closed while locked, without a press before (as in every version so far)
+  await cmd('lock', 3000);
+  nav.currentState!.pop();
+  await wait(2500);
+  await cmd('wake', 3000);
+  await log('đóng phim khi khoá, chưa bấm gì: app còn sống');
+  await openPlayer(['wide.mkv'], start: const Duration(seconds: 15));
+  await check('phim sau có hình', await moving('phim sau'));
 
   // closed while only the sound was on: the next film has a picture
   await cmd('lock', 3000);

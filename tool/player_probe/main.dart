@@ -170,6 +170,8 @@ Future<void> openPlayer(List<String> files, {Duration start = Duration.zero}) as
             queue: [for (final f in files) QueueItem(key: f, url: Uri.parse('$base/media/$f'), title: f)],
             index: 0,
             start: start,
+            title: 'Sàn đấu sinh tử',
+            poster: '/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg',
           ),
           onProgress: (_, _, _) {},
           onClosed: (_) {},

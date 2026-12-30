@@ -10,9 +10,9 @@ LOCK = {
     'lock': ['input keyevent SLEEP'],
     'peek': ['input keyevent WAKEUP'],
     'wake': ['input keyevent WAKEUP', 'wm dismiss-keyguard'],
-    'play': ['cmd media_session dispatch play'],
-    'pause': ['cmd media_session dispatch pause'],
-    'next': ['cmd media_session dispatch next'],
+    'play': ['input keyevent 126'],
+    'pause': ['input keyevent 127'],
+    'next': ['input keyevent 87'],
     'trim': ['am send-trim-memory ' + PKG + ' BACKGROUND'],
     'shade': ['cmd statusbar expand-notifications'],
 }
