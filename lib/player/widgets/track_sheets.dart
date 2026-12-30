@@ -10,6 +10,7 @@ import '../pip.dart';
 import '../playback_controller.dart';
 import '../player_host.dart';
 import '../real_tracks.dart';
+import 'subtitle_match_sheet.dart';
 import 'subtitle_style_sheet.dart';
 
 String audioTrackLabel(AudioTrack t) {
@@ -279,6 +280,18 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
             _SubtitleTuning(player: player),
             _TranslateRow(c: c),
             _SyncRow(c: c),
+            if (c.canMatchSubtitle)
+              ListTile(
+                dense: true,
+                leading: const Icon(IconsaxPlusLinear.volume_high),
+                title: const Text('Khớp theo câu đang nghe'),
+                subtitle: const Text('Nghe một câu rồi chọn câu đó trong phụ đề'),
+                onTap: () {
+                  final nav = Navigator.of(context);
+                  nav.pop();
+                  showSubtitleMatchSheet(nav.context, c);
+                },
+              ),
             _SubtitleExtras(c: c, tracks: embedded),
           ],
         );
