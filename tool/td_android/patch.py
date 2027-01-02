@@ -4,6 +4,8 @@ import re, sys, os
 name = sys.argv[1]
 g = 'android/app/build.gradle.kts'; s = open(g).read()
 s = s.replace('applicationId = "io.github.optimismbliss.torboxstrm"', f'applicationId = "io.github.optimismbliss.td.{name}"'); open(g, 'w').write(s)
+if os.environ.get('TD_NEN'):  # thư viện .so nén trong gói, giải ra lúc cài
+    s = open(g).read(); assert 'pickFirsts +=' in s; s = s.replace('            pickFirsts +=', '            useLegacyPackaging = true\n            pickFirsts +=', 1); open(g, 'w').write(s)
 m = 'android/app/src/main/AndroidManifest.xml'; s = open(m).read()
 s = s.replace('<application\n', '<application\n        android:networkSecurityConfig="@xml/td_net"\n', 1).replace('android:label="TorBox STRM"', f'android:label="{name}"', 1); open(m, 'w').write(s)
 os.makedirs('android/app/src/main/res/raw', exist_ok=True)
