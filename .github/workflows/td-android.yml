@@ -12,7 +12,11 @@ jobs:
         run: |
           echo "builds=$(python3 -c "import json;print(json.dumps(json.load(open('tool/td_android/plan.json'))['builds']))")" >> $GITHUB_OUTPUT
           echo "runs=$(python3 -c "import json;print(json.dumps(json.load(open('tool/td_android/plan.json'))['runs']))")" >> $GITHUB_OUTPUT
-      - run: bash tool/td_android/ca.sh ca
+      - uses: actions/cache@v4
+        id: ca
+        with: { path: ca, key: td-ca-2 }
+      - if: steps.ca.outputs.cache-hit != 'true'
+        run: bash tool/td_android/ca.sh ca
       - uses: actions/upload-artifact@v4
         with: { name: ca, path: ca }
   kiem:
@@ -34,26 +38,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: t }
-      - uses: actions/checkout@v4
-        with: { path: app, ref: '${{ matrix.b.ref }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: ca, path: ca }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - uses: actions/cache@v4
+        id: co
+        with: { path: apk, key: "td-apk-2-${{ matrix.b.name }}-${{ matrix.b.ref }}-${{ matrix.b.args }}-${{ matrix.b.env }}-${{ hashFiles('t/tool/td_android/patch.py') }}" }
+      - if: steps.co.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with: { path: app, ref: '${{ matrix.b.ref }}' }
+      - if: steps.co.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with: { name: ca, path: ca }
+      - if: steps.co.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - if: steps.co.outputs.cache-hit != 'true'
+        uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - if: steps.co.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: td-gradle-1-${{ hashFiles('app/android/app/build.gradle.kts', 'app/pubspec.lock') }}
           restore-keys: td-gradle-1-
-      - working-directory: app
+      - if: steps.co.outputs.cache-hit != 'true'
+        working-directory: app
         env: { TD_FLAGS: '${{ matrix.b.env }}' }
         run: |
-          python3 ../t/tool/td_android/patch.py ${{ matrix.b.name }} ../ca/ca.pem
           for f in $TD_FLAGS; do export "$f"; done
+          python3 ../t/tool/td_android/patch.py ${{ matrix.b.name }} ../ca/ca.pem
           for i in 1 2 3; do flutter build apk --release --target-platform android-x64 ${{ matrix.b.args }} && break; [ $i = 3 ] && exit 1; sleep 15; done
           mkdir -p ../apk; cp build/app/outputs/flutter-apk/app-release.apk ../apk/${{ matrix.b.name }}.apk; ls -l ../apk
           unzip -lv ../apk/${{ matrix.b.name }}.apk | sort -k1 -n -r | head -25
