@@ -103,10 +103,13 @@ class WebWindowNative {
   static int _web = 0;
   static int _main = 0;
   static Timer? _fit;
-  static int _w = -1, _h = -1;
+  static int _w = -1, _h = -1, _top = -1;
 
   /// kPickerWindow in windows/runner/picker_window.h.
   static const _wmPicker = 0x8000 + 72;
+
+  /// The app's own title bar (logical pixels), absent in full screen.
+  static const captionHeight = 32.0;
 
   /// The page is in a window of its own, until [_back]; called when the viewer closes that.
   static void Function()? _onPickerClosed;
@@ -194,15 +197,14 @@ class WebWindowNative {
     try {
       _clientRect(_main, r);
       final w = r.ref.right - r.ref.left, h = r.ref.bottom - r.ref.top;
-      if (w == _w && h == _h) return;
+      // below the title bar the app draws (WindowFrame)
+      final top = _full ? 0 : (captionHeight * _dpiForWindow(_main) / 96).round();
+      if (w == _w && h == _h && top == _top) return;
       _w = w;
       _h = h;
+      _top = top;
       if (w <= 0 || h <= 0) return; // minimized
-      // The web window draws its own 40 px title bar (back / reload / min / max / close) at its top; inside the
-      // app window that is a second set of window buttons. Place it above the visible area: the app menu has
-      // reload / home, the page still takes Alt+Left.
-      final bar = (40 * _dpiForWindow(_web) / 96).round();
-      _setPos(_web, 0, 0, -bar, w, h + bar, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
+      _setPos(_web, 0, 0, top, w, h - top, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
     } finally {
       calloc.free(r);
     }
