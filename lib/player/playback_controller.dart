@@ -21,6 +21,7 @@ import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
 import 'next_up.dart';
 import 'page_link.dart';
+import 'alt_confirm.dart';
 import 'audio_tuning.dart';
 import 'picture_zoom.dart';
 import 'play_error.dart';
@@ -389,18 +390,30 @@ class PlaybackController {
     });
   }
 
-  String? _pendingAltLabel;
+  /// The source the page is getting a link for.
+  AltOption? _pendingAlt;
+  Timer? _altTimer;
+
+  /// A picked source is not cached yet: the viewer is asked before the page opens it ([pickAlternative] with
+  /// `confirm`).
+  final ValueNotifier<AltConfirm?> altConfirm = ValueNotifier(null);
 
   /// Plays another version / source in place of the current file, from about the same position. [key] is the file the
   /// list was asked for: the next episode may have started while it was open.
-  Future<void> pickAlternative(AltOption o, {required String key}) async {
+  Future<void> pickAlternative(AltOption o, {required String key, bool confirm = false}) async {
     if (key != current.key) return _say('Đã sang tập khác — mở lại "Đổi bản / nguồn"');
     if (o.library && o.url != null) return _switchTo(o.url!, o.label);
     final link = page;
     if (link == null || o.token == null) return;
-    _pendingAltLabel = o.label;
-    _say('Đang lấy link nguồn khác…');
-    await link.send({'type': 'altPick', 'key': current.key, 'token': o.token, 'label': o.label});
+    _pendingAlt = o;
+    _altTimer?.cancel();
+    _altTimer = Timer(altLinkTimeout, () {
+      if (_disposed || !identical(_pendingAlt, o)) return;
+      _pendingAlt = null;
+      _say('Không lấy được link: máy chủ không trả lời');
+    });
+    _say('Đang lấy link nguồn khác… (có bản phải chép về kho, chờ tới một phút)');
+    await link.send({'type': 'altPick', 'key': current.key, 'token': o.token, 'label': o.label, 'confirm': confirm});
   }
 
   Future<void> _switchTo(Uri url, String label) async {
@@ -797,12 +810,18 @@ class PlaybackController {
       alternativesLoading.value = false;
       alternatives.value = message;
     } else if (message is AltUrl) {
-      if (message.key != current.key) return;
+      final picked = _pendingAlt;
+      // the answer for a source picked before another one, or given up on
+      if (message.key != current.key || picked == null || (message.token != null && message.token != picked.token)) return;
+      _altTimer?.cancel();
+      _pendingAlt = null;
       final u = message.url;
-      if (u == null) {
-        _say('Không dùng được nguồn này: ${message.error}');
+      if (u != null) {
+        unawaited(_switchTo(u, message.label.isNotEmpty ? message.label : picked.label));
+      } else if (message.confirm) {
+        altConfirm.value = AltConfirm(key: message.key, option: picked, reason: message.error);
       } else {
-        unawaited(_switchTo(u, message.label.isNotEmpty ? message.label : (_pendingAltLabel ?? 'nguồn khác')));
+        _say('Không dùng được nguồn này: ${message.error}');
       }
     } else if (message is SubtitleSearch) {
       if (message.key != current.key) return;
@@ -1493,7 +1512,7 @@ class PlaybackController {
       _disposed = true;
       _openGeneration++;
       if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
-      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer]) {
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer]) {
         t?.cancel();
       }
       _sound?.close();

@@ -13,6 +13,10 @@ void main() {
     expect(parsePlayerMessage({'type': 'play'}), isNull);
     expect(parsePlayerMessage({'type': 'alts', 'key': 'abcdefgh1234'}), isA<Alternatives>());
     expect(() => parsePlayerMessage({'type': 'alts', 'key': '?'}), throwsFormatException);
+    final ask = AltUrl.parse({'key': 'abcdefgh1234', 'token': 't1', 'error': 'CHƯA được cache', 'confirm': true});
+    expect((ask.url, ask.token, ask.confirm, ask.error), (null, 't1', true, 'CHƯA được cache'));
+    final link = AltUrl.parse({'key': 'abcdefgh1234', 'url': 'https://s.example/x/1.mkv', 'confirm': true});
+    expect((link.confirm, link.token), (false, null), reason: 'a link needs no answer; an older page names no option');
   });
 
   final https = Uri.parse('https://media.example/');

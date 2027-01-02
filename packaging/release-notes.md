@@ -1,3 +1,10 @@
+**Có gì mới trong 2.6.5**
+- **Phụ đề nét hơn (Android, Windows, Linux):** phim 720p hay 1080p xem trên màn hình 2K trở lên không còn bị nhoè chữ. Trước đây chữ được vẽ theo cỡ của phim rồi phóng to cùng hình, nên đổi font nào cũng nhoè; giờ chữ được vẽ đúng theo cỡ màn hình.
+- **Bỏ qua mở đầu / kết phim cho cả phim không có chương** (cần máy chủ từ 2.5.42): app dùng mốc của cộng đồng (TheIntroDB) khi có. Mốc bạn tự đánh dấu ở nút ⋯ được lưu trên máy chủ, đánh một lần là dùng được trên mọi thiết bị.
+- **Đổi bản / nguồn khi đang xem:** chờ nguồn chậm lâu hơn, hỏi trước khi mở bản TorBox chưa có sẵn, và giữ đúng chỗ đang xem khi link cũ hỏng.
+
+Phần phụ đề đã thử trên Android giả lập (9, 14) và Windows. Cả bản này chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.4**
 - **Điều khiển ngoài màn hình khoá (Android, iPhone / iPad):** màn hình khoá và thông báo hiện tên phim, ảnh, thanh tua, nút dừng / phát, tua lùi / tới, tập trước / tập sau. Nút trên tai nghe và đồng hồ cũng dùng được.
 - Khoá máy hay rời app thì phim vẫn dừng như trước. Bấm ▶ từ ngoài thì phim **phát tiếp tiếng**, mở app là có hình lại.

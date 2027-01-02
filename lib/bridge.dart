@@ -544,13 +544,20 @@ class Alternatives {
   }
 }
 
-/// `{type:'altUrl', v:1, key, url, label, error}`: the link for an addon stream the player picked.
+/// `{type:'altUrl', v:1, key, url, label, error, token, confirm}`: the link for an addon stream the player picked.
 class AltUrl {
-  const AltUrl({required this.key, this.url, this.label = '', this.error = ''});
+  const AltUrl({required this.key, this.url, this.label = '', this.error = '', this.token, this.confirm = false});
   final String key;
   final Uri? url;
   final String label;
   final String error;
+
+  /// The option this answers ([AltOption.token]); null from an older page.
+  final String? token;
+
+  /// Not in the cache: the viewer has to agree first ([error] says to what), then it is asked for again with
+  /// `confirm: true`.
+  final bool confirm;
 
   static AltUrl parse(Map raw) {
     final key = raw['key'];
@@ -562,6 +569,8 @@ class AltUrl {
       url: ok ? u : null,
       label: raw['label'] is String ? _clip(raw['label'] as String, 200) : '',
       error: raw['error'] is String ? _clip(raw['error'] as String, 300) : (ok ? '' : 'Không nhận được link'),
+      token: raw['token'] is String ? raw['token'] as String : null,
+      confirm: !ok && raw['confirm'] == true,
     );
   }
 }

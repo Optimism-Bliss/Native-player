@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
@@ -24,7 +25,9 @@ class PictureSession {
   late final StreamSubscription<VideoParams> _params;
   PictureTuning tuning = const PictureTuning();
   bool _closed = false;
-  Size _box = Size.zero;
+  Size? _box;
+  Size _area = Size.zero;
+  bool _small = false;
 
   static bool get canSharpen => isDesktop;
 
@@ -48,12 +51,29 @@ class PictureSession {
     await next.save(_show);
   }
 
-  /// Size of the picture area in screen pixels (null while it is not known).
-  void box(Size pixels) {
-    if (pixels == _box) return;
-    _box = pixels;
+  /// Size of the picture area in screen pixels.
+  void box(Size pixels) => place(pixels, small: Platform.isAndroid && Pip.active.value);
+
+  /// [small]: in Android's small window. The film's own size will do there, and it is not resized with every pinch.
+  @visibleForTesting
+  void place(Size pixels, {required bool small}) {
+    // the window is announced before the page is laid out in its size, and so is its end: wait for that size
+    if (pixels.isEmpty || small != _small && pixels == _area) return; // empty: the window is minimised
+    _small = small;
+    _area = pixels;
+    final next = small ? Size.zero : pixels;
+    if (next == _box) return;
+    _box = next;
     unawaited(_apply());
   }
+
+  /// mpv draws at the size of the picture area ([box]), not at that of the film: subtitles get the pixels of the screen.
+  /// Drawn on a 720p picture and enlarged with it they are blurred, whatever the font. iOS: mpv's layer does so by itself.
+  static bool get _drawsForScreen => isDesktop || Platform.isAndroid;
+
+  /// What to ask of mpv for a picture area of [box]; null = the size of the film. To the pixel, odd sizes too: one more or
+  /// less and Flutter scales the whole picture by a hair, which takes the edge off the subtitles.
+  static (int, int)? outputSize(Size box) => box.isEmpty ? null : (box.width.round(), box.height.round());
 
   /// One change at a time, over sessions too: the last film's settings are taken back before the next one's are made.
   static Future<void> _last = Future.value();
@@ -71,6 +91,9 @@ class PictureSession {
   Future<void> _applyNow() async {
     final n = c.player.platform;
     if (n is! NativePlayer) return;
+    final box = _box;
+    // kept when the film is closed: the next one is shown in the same place
+    if (_drawsForScreen && !_closed && box != null) await c.video?.setOutputSize(outputSize(box));
     final t = _closed ? const PictureTuning() : tuning;
     final colour = (t.brightness, t.contrast, t.saturation);
     if (colour != (_colour ?? (0, 0, 0))) {
@@ -82,7 +105,6 @@ class PictureSession {
 
     final mode = _closed ? Sharpen.off : sharpen;
     final on = mode != Sharpen.off;
-    await c.video?.setOutputSize(on && !_box.isEmpty ? (_even(_box.width), _even(_box.height)) : null);
     if (on != _fineScale) {
       if (on) _plainScaler ??= await n.getProperty('scale');
       final plain = _plainScaler ?? '';
@@ -103,11 +125,8 @@ class PictureSession {
       }
     }
     _shaders = names.join();
-    appLog('picture: ${mode.name}, ${p.w}x${p.h} -> ${_box.width.round()}x${_box.height.round()}, ${names.length} shaders');
+    appLog('picture: ${mode.name}, ${p.w}x${p.h} -> ${_box?.width.round()}x${_box?.height.round()}, ${names.length} shaders');
   }
-
-  // even sizes: some GPU drivers dislike odd surface sizes
-  static int _even(double v) => (v.round() + 1) & ~1;
 
   /// mpv reads shaders from files.
   static final Future<String?> _unpacked = _unpack();

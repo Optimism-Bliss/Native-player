@@ -2,14 +2,17 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum SkipKind { intro, outro }
+enum SkipKind { recap, intro, outro }
 
 /// Part of a file that can be skipped.
 class SkipSegment {
-  const SkipSegment(this.kind, this.start, this.end);
+  const SkipSegment(this.kind, this.start, this.end, {this.sure = true});
   final SkipKind kind;
   final Duration start;
   final Duration end;
+
+  /// false = made for another cut of this episode, maybe: a button is fine, a jump without asking is not.
+  final bool sure;
 
   /// Shown until shortly before the end: a jump of a second or two is not worth a button.
   bool covers(Duration p) => p >= start && p < end - const Duration(seconds: 3);
@@ -45,13 +48,49 @@ List<SkipSegment> segmentsFromChapters(List<Chapter> chapters, Duration duration
   return out;
 }
 
+/// Parts other viewers marked for this episode (server: TheIntroDB), in seconds. Files of one episode differ: an
+/// ending that falls where endings are, and leaves time for one, shows that the times fit this file.
+List<SkipSegment> segmentsFromServer(Object? raw, Duration duration) {
+  if (raw is! List || duration <= Duration.zero) return const [];
+  Duration at(num s) => Duration(milliseconds: (s * 1000).round());
+  final parts = [
+    for (final x in raw)
+      if (x is Map && x['start'] is num && (x['end'] is num || x['end'] == null))
+        if (SkipKind.values.asNameMap()[x['kind']] case final kind?) (kind: kind, start: at(x['start'] as num), end: x['end'] == null ? duration : at(x['end'] as num)),
+  ];
+  // up to 6 minutes, in a short episode no more than a quarter of it
+  const usual = Duration(minutes: 6);
+  final longest = [duration * 0.15, duration * 0.25 < usual ? duration * 0.25 : usual].reduce((a, b) => a > b ? a : b);
+  final sure = parts.any((p) {
+    final left = duration - p.start;
+    return p.kind == SkipKind.outro && left >= const Duration(seconds: 40) && left <= longest && p.end <= duration + const Duration(seconds: 5);
+  });
+  return [
+    for (final p in parts)
+      if (p.start < p.end)
+        if (p.kind == SkipKind.outro ? duration - p.start >= const Duration(seconds: 10) && duration - p.start <= longest : p.end < duration * 0.5)
+          SkipSegment(p.kind, p.start, p.end < duration ? p.end : duration, sure: sure),
+  ];
+}
+
 /// Opening / ending marked by hand once for a whole show. The ending is kept as its distance from the end of the
 /// file: episodes differ in length, their endings do not.
 class SkipMarks {
-  const SkipMarks({this.introStart, this.introEnd, this.outroLeft});
+  const SkipMarks({this.introStart, this.introEnd, this.outroLeft, this.unsent = false});
   final Duration? introStart;
   final Duration? introEnd;
   final Duration? outroLeft;
+
+  /// Set on this device while the server could not be told.
+  final bool unsent;
+
+  /// {"is","ie","ol"} in seconds, here and on the server.
+  static SkipMarks fromJson(Object? j) {
+    Duration? at(String k) => j is Map && j[k] is int ? Duration(seconds: j[k] as int) : null;
+    return SkipMarks(introStart: at('is'), introEnd: at('ie'), outroLeft: at('ol'), unsent: j is Map && j['u'] == 1);
+  }
+
+  Map<String, int> toJson() => {'is': ?introStart?.inSeconds, 'ie': ?introEnd?.inSeconds, 'ol': ?outroLeft?.inSeconds};
 
   bool get isEmpty => introEnd == null && outroLeft == null;
 
@@ -61,32 +100,36 @@ class SkipMarks {
     if (group.isEmpty) return const SkipMarks();
     final raw = (await SharedPreferences.getInstance()).getString('$_prefix$group');
     try {
-      final j = jsonDecode(raw ?? '{}');
-      Duration? at(String k) => j is Map && j[k] is int ? Duration(seconds: j[k] as int) : null;
-      return SkipMarks(introStart: at('is'), introEnd: at('ie'), outroLeft: at('ol'));
+      return fromJson(jsonDecode(raw ?? '{}'));
     } on FormatException {
       return const SkipMarks();
     }
   }
 
-  Future<void> save(String group) async {
+  Future<void> save(String group, {bool unsent = false}) async {
     if (group.isEmpty) return;
     final p = await SharedPreferences.getInstance();
-    if (isEmpty && introStart == null) {
+    if (isEmpty && introStart == null && !unsent) {
       await p.remove('$_prefix$group');
     } else {
-      await p.setString('$_prefix$group', jsonEncode({'is': ?introStart?.inSeconds, 'ie': ?introEnd?.inSeconds, 'ol': ?outroLeft?.inSeconds}));
+      await p.setString('$_prefix$group', jsonEncode({...toJson(), if (unsent) 'u': 1}));
     }
   }
 
-  /// The marks win over the file's chapters: the viewer set them because those were wrong or missing.
-  List<SkipSegment> apply(List<SkipSegment> chapters, Duration duration) {
+  /// The marks win over what was [found] (chapters, server): the viewer set them because that was wrong or missing.
+  List<SkipSegment> apply(List<SkipSegment> found, Duration duration) {
     final end = introEnd, left = outroLeft;
     final hasIntro = end != null && end < duration;
     final hasOutro = left != null && left < duration * 0.5;
     return [
-      for (final s in chapters)
-        if (!(s.kind == SkipKind.intro ? hasIntro : hasOutro)) s,
+      for (final s in found)
+        if (!switch (s.kind) {
+          SkipKind.intro => hasIntro,
+          SkipKind.outro => hasOutro,
+          // one that runs into the marked opening would skip past its end
+          SkipKind.recap => hasIntro && s.start < end && s.end > _introFrom(end),
+        })
+          s,
       if (hasIntro) SkipSegment(SkipKind.intro, _introFrom(end), end),
       if (hasOutro) SkipSegment(SkipKind.outro, duration - left, duration),
     ];

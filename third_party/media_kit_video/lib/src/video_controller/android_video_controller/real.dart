@@ -128,6 +128,11 @@ class AndroidVideoController extends PlatformVideoController {
     );
   }
 
+  /// Without the native side: the surface is given by setting [rect] and [wid].
+  @visibleForTesting
+  factory AndroidVideoController.detached(Player player, VideoControllerConfiguration configuration) =>
+      AndroidVideoController._(player, configuration);
+
   static (int, int)? get _screen {
     final displays = PlatformDispatcher.instance.displays;
     if (displays.isEmpty) return null;
@@ -167,16 +172,18 @@ class AndroidVideoController extends PlatformVideoController {
   int _videoWidth = 0;
   int _videoHeight = 0;
 
-  /// Surface = video size, widened to [padAspect] when set (mpv draws the black bars), at most the size of the screen.
+  /// Surface = [setOutputSize]; without one the video size, widened to [padAspect] when set (mpv draws the black bars),
+  /// at most the size of the screen.
   ///
   /// [inPlace]: mpv resizes the buffers of the surface it already has: a redraw, instead of a new surface + vo, which
   /// makes mpv reopen the decoder and seek.
   Future<void> _applySurfaceSize({bool inPlace = false}) async {
     if (_videoWidth == 0 || _videoHeight == 0) return;
-    final (width, height) = PlatformVideoController.withinScreen(
-      PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096),
-      _screen,
-    );
+    final (width, height) = _outputSize ??
+        PlatformVideoController.withinScreen(
+          PlatformVideoController.paddedSize(_videoWidth, _videoHeight, padAspect, maxSide: 4096),
+          _screen,
+        );
     final isSame = width == rect.value?.width.toInt() && height == rect.value?.height.toInt();
     if (isSame) return;
     // the first surface is a 1 × 1 placeholder: replace it
@@ -201,7 +208,25 @@ class AndroidVideoController extends PlatformVideoController {
   Future<void> setPadAspect(double? aspect) async {
     if (aspect == padAspect) return;
     padAspect = aspect;
-    if (!await padTurn()) return;
+    if (_outputSize == null) await _resize();
+  }
+
+  (int, int)? _outputSize;
+
+  @override
+  Future<void> setOutputSize((int, int)? size) async {
+    if (size == _outputSize) return;
+    _outputSize = size;
+    await _resize();
+  }
+
+  int _resizes = 0;
+
+  Future<void> _resize() async {
+    // shape and size are often set for the same frame (into the small window and back): one resize for the two
+    final turn = ++_resizes;
+    await Future<void>.delayed(Duration.zero);
+    if (turn != _resizes || !await padTurn()) return;
     await lock.synchronized(() => _applySurfaceSize(inPlace: true));
   }
 

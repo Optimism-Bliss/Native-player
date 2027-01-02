@@ -38,7 +38,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 - Desktop: click để phát/dừng, double-click để toàn màn hình. Phím: Space/K, ←/→ ±5 s, J/L −10/+30 s, ↑/↓ âm lượng, M tắt tiếng, F/F11 toàn màn hình, N/P tập sau/trước, Esc thoát.
 - Cảm ứng: chạm để hiện/ẩn điều khiển, chạm đúp trái/phải để tua ±10 s, vuốt ngang để tua, giữ tay để chạy 2×, khoá màn hình.
 - Làm nét hình trên máy tính (mpv phóng đúng cỡ màn hình, tuỳ chọn thêm [Anime4K](https://github.com/bloc97/Anime4K), MIT) và chỉnh sáng / tương phản / màu, nhớ riêng theo bộ.
-- Nút ⋯: hẹn giờ tắt, đánh dấu mở đầu / kết phim cho cả bộ, rõ lời thoại, chỉnh lệch tiếng. File có tên chương thì nút "Bỏ qua mở đầu" tự hiện.
+- Nút ⋯: hẹn giờ tắt, đánh dấu mở đầu / kết phim cho cả bộ, rõ lời thoại, chỉnh lệch tiếng. Nút "Bỏ qua mở đầu" tự hiện khi file có tên chương, bộ đã có mốc đánh dấu (lưu trên máy chủ, dùng chung mọi thiết bị) hoặc có mốc cộng đồng (TheIntroDB).
 - Hộp "Thông tin phát" hiện container, codec, pixel format, màu/HDR, giải mã phần cứng. Dùng nó khi kiểm thử trên thiết bị thật.
 - Phát trên TV: app trên Android TV hiện mã QR; điện thoại quét để kết nối, rồi chọn "Phát trên TV" khi bấm ▶. TV phát thẳng từ server, điện thoại làm điều khiển (tua, đổi tập, âm thanh, phụ đề, gõ chữ). TV chỉ nhận phim từ điện thoại, không duyệt thư viện trên TV. Remote TV: ◀ ▶ tua, OK phát/dừng, Back thoát.
 - Phát lên TV qua **DLNA** (tuỳ chọn, mặc định tắt; bật ở Cài đặt trình phát → Phát lên TV): tìm TV trong mạng nhà, chỉnh âm lượng và phụ đề trên TV. TV không phát được bản đang chọn thì app đề xuất bản khác. Chi tiết: [`docs/dlna.md`](docs/dlna.md).

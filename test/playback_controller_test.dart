@@ -369,6 +369,56 @@ void main() {
     expect(native.opened.toList(), ['ep1 @0', 'ep2 @0']);
   });
 
+  {
+    final page = StreamController<Object>.broadcast();
+    final sent = <Map<String, Object?>>[];
+    final link = PageLink(incoming: page.stream, send: (m) async => sent.add(m));
+    const a = AltOption(label: 'A', token: 'ta', cached: false), b = AltOption(label: 'B', token: 'tb');
+    AltUrl answer(AltOption o, {bool confirm = false}) => AltUrl(
+      key: 'episode-1',
+      token: o.token,
+      url: confirm ? null : Uri.parse('https://s.example/x/${o.token}.mkv'),
+      error: confirm ? 'CHƯA được cache' : '',
+      confirm: confirm,
+    );
+    Iterable<Object?> picks() => sent.where((m) => m['type'] == 'altPick').map((m) => '${m['token']} ${m['confirm']}');
+
+    film('a source not in the cache is opened only after the viewer agreed', request, (t, c) async {
+      sent.clear();
+      await c.pickAlternative(a, key: 'episode-1');
+      page.add(answer(a, confirm: true));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(native.opened.toList(), ['ep1 @0']);
+      final ask = c.altConfirm.value!;
+      expect(ask.reason, 'CHƯA được cache');
+      await c.pickAlternative(ask.option, key: ask.key, confirm: true);
+      page.add(answer(a));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(picks(), ['ta false', 'ta true']);
+      expect(native.opened.last, startsWith('ta @'));
+    }, page: link);
+
+    film('the link of a source picked before another one is not opened', request, (t, c) async {
+      await c.pickAlternative(a, key: 'episode-1');
+      await c.pickAlternative(b, key: 'episode-1');
+      page.add(answer(a));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(native.opened.toList(), ['ep1 @0']);
+      page.add(answer(b));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(native.opened.last, startsWith('tb @'));
+    }, page: link);
+
+    film('a page that never answers is given up on, and its late link ignored', request, (t, c) async {
+      await c.pickAlternative(a, key: 'episode-1');
+      await t.pump(const Duration(seconds: 91));
+      expect(c.notice.value, contains('không trả lời'));
+      page.add(answer(a));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(native.opened.toList(), ['ep1 @0']);
+    }, page: link);
+  }
+
   testWidgets('the next film waits for the last session to end; closed while waiting, it never opens', (t) async {
     begin(t);
     PlayerHost.shared = await PlayerHost.createMedia3();
