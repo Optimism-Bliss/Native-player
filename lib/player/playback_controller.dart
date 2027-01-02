@@ -239,7 +239,7 @@ class PlaybackController {
           final jump = _point.update(p);
           if (opening.value && _point.running && _shown) opening.value = false;
           if (_reopens > 0 && _playsWell) _reopens = 0;
-          if (_lastDuration > Duration.zero && _lastDuration - p < const Duration(minutes: 9)) _openNextAhead(p);
+          if (_lastDuration > Duration.zero) _openNextAhead(p);
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -482,6 +482,8 @@ class PlaybackController {
   };
 
   void _openNextAhead(Duration position) {
+    // called with every picture: nothing to look at in most of the film, but when the next one is open at any place in it
+    if (_lastDuration - position > const Duration(minutes: 9) && _nextInMpv?.isOpen != true) return;
     final generation = _openGeneration;
     final next = hasNext && _shown && PlayerSettings.autoNext && !WatchGuard.instance.sleepAtEnd.value ? _urlOf(request.queue[index.value + 1]) : null;
     unawaited(

@@ -1,12 +1,15 @@
 #!/bin/bash
-# Lượt 6: 302 tại máy có / không Accept-Ranges (FFmpeg có dùng lại kết nối không); cỡ yêu cầu đầu
+# Lượt 7: cũ / mới lần cuối, phim nhẹ và phim nặng; tua khi đường truyền đã rảnh
 export N=${N:-5}; B=tool/open_probe/bench
-L() { echo "stream-lavf-o=tcp_nodelay=1,initial_request_size=$1,short_seek_size=$1"; }
-for f in thuc.mkv thuc-end.mp4; do
-  echo "## $f @403: đang dùng (không Accept-Ranges)"; AR=0 SEEKS="600" python3 $B/bench3.py mới $f 403
-  for s in 131072 262144 524288 1048576; do echo "## $f @403: Accept-Ranges, yêu cầu đầu $((s/1024)) KB"; SEEKS="600" python3 $B/bench3.py mới $f 403 "$(L $s)"; done
+F="ffmpeg -hide_banner -loglevel error -y"
+(cd media; $F -f lavfi -i "testsrc2=s=1920x1080:r=24:d=30,noise=alls=12:allf=t" -f lavfi -i "sine=f=440:r=48000:d=30" -c:v libx264 -preset veryfast -b:v 24M -maxrate 30M -bufsize 40M \
+  -x264-params "keyint=120:min-keyint=120:scenecut=0" -pix_fmt yuv420p -c:a aac -b:a 128k nangb.mkv
+$F -stream_loop 29 -i nangb.mkv -i vi.srt -i en.srt -i ja.srt -map 0:v -map 0:a -map 0:a -map 1 -map 2 -map 3 -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn \
+  -metadata:s:s:0 language=vie -metadata:s:s:1 language=eng -metadata:s:s:2 language=jpn -c:v copy -c:a copy -c:s srt nang.mkv; ls -la nang.mkv)
+for f in thuc.mkv nang.mkv thuc-end.mp4; do
+  echo "## $f"
+  for m in cũ mới-nguội mới; do python3 $B/bench3.py $m $f 0; done
+  for m in cũ mới-nguội mới; do SEEKS="600 300" python3 $B/bench3.py $m $f 403; done
 done
-echo "## từ đầu"; AR=0 python3 $B/bench3.py mới thuc.mkv 0; for s in 131072 262144 524288; do python3 $B/bench3.py mới thuc.mkv 0 "$(L $s)"; done
-echo "## HDR"; AR=0 python3 $B/bench3.py mới hdr.mkv 103; for s in 131072 262144 524288; do python3 $B/bench3.py mới hdr.mkv 103 "$(L $s)"; done
-python3 $B/soi.py thuc.mkv 403
-python3 $B/soi.py thuc-end.mp4 403
+for m in cũ mới; do SEEKS="150" python3 $B/bench3.py $m hdr.mkv 103; done
+echo "## tua khi đường truyền đã rảnh (chờ 25 giây)"; for m in cũ mới; do N=2 GAP=25 SEEKS="600" python3 $B/bench3.py $m thuc.mkv 100; done

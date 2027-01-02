@@ -83,7 +83,6 @@ class PlayerHost {
     final app = WidgetsBinding.instance.lifecycleState;
     if (app == AppLifecycleState.paused || app == AppLifecycleState.detached) return;
     _shared().then(_firstPicture).catchError((Object e) => appLog('player: $e'));
-    WidgetsBinding.instance.scheduleFrame(); // the video output is made after the next one
   }
 
   /// The first picture of all takes the longest, the renderer is set up with it: a black one, before a film needs it. On
@@ -278,6 +277,9 @@ class PlayerHost {
           ? VideoControllerConfiguration(vo: vo, hwdec: 'mediacodec,mediacodec-copy')
           : VideoControllerConfiguration(vo: vo, enableHardwareAcceleration: true),
     );
+    // media_kit makes the output after the next frame of the app. On Windows the page is a window of its own: with this
+    // one out of sight there is none until the film's own screen comes up.
+    WidgetsBinding.instance.scheduleForcedFrame();
     appLog(
       'player: renderer=$request (setting ${PlayerSettings.renderer.name}), ${zeroCopy ? 'zero-copy decoding (mediacodec)' : 'gpu output'}'
       '${TvPlaybackPrefs.matchFrameRate ? ', frame-rate matching' : ''}',

@@ -87,6 +87,7 @@ class NextInMpv {
   static const beginning = '10';
 
   bool _open = false, _busy = false;
+  bool get isOpen => _open;
 
   /// Told with every step of a film of [length] that has [left] to go, as watched. [address]: what the next episode
   /// will be opened as, null when there is none to open. [stale]: another film is on by now.
@@ -98,7 +99,7 @@ class NextInMpv {
   }) async {
     if (_open) {
       // gone back to an earlier scene: this film is the one to read ahead again, and nothing may follow it by itself
-      if (left > ahead * 2) await Future.wait([command(['playlist-clear']), release()]);
+      if (left > ahead + const Duration(seconds: 30)) await Future.wait([command(['playlist-clear']), release()]);
       return;
     }
     if (address == null || _busy || left > ahead || left <= Duration.zero) return;

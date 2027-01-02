@@ -50,9 +50,10 @@ void main() {
     await at(100);
     await t.pump(const Duration(seconds: 2));
     told.clear();
-    await at(200);
-    expect(told, isEmpty);
-    await at(241);
+    await at(140);
+    expect((told, behind.isOpen), (isEmpty, true));
+    await at(151);
+    expect(behind.isOpen, isFalse);
     expect(told.first, 'playlist-clear');
     expect(told.last, allOf(contains('keep-open=yes'), contains('prefetch-playlist=no'), contains('cache-secs=300')));
     told.clear();
