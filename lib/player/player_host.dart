@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:media_kit/generated/libmpv/bindings.dart' show mpv_event_id;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
@@ -39,6 +40,11 @@ class PlayerHost {
   /// Track ids mpv actually selected (`aid`/`sid`/`vid`). `player.state.track`
   /// only reports "auto" until the user picks a track, so the UI uses these.
   final ValueNotifier<ActiveTracks> active = ValueNotifier(const ActiveTracks());
+
+  /// mpv shows the first picture of a file, or the first one after a jump. Until then it only tells the place it is
+  /// going to, as if it were there.
+  Stream<void> get pictures => _pictures.stream;
+  final _pictures = StreamController<void>.broadcast();
 
   /// Jumps this long need not end on the very frame asked for, the key frame before it is there much sooner. Short ones
   /// stay exact: on a film with few key frames "10 seconds on" would end where it started.
@@ -336,6 +342,7 @@ class PlayerHost {
       await native.observeProperty('aid', (v) async => host.active.value = host.active.value.copyWith(audio: v));
       await native.observeProperty('sid', (v) async => host.active.value = host.active.value.copyWith(subtitle: v));
       await native.observeProperty('vid', (v) async => host.active.value = host.active.value.copyWith(video: v));
+      await native.observeEvent(mpv_event_id.MPV_EVENT_PLAYBACK_RESTART, (_) async => host._pictures.add(null));
     }
     appLog('player: ready after ${watch.elapsedMilliseconds} ms');
     _made = true;
