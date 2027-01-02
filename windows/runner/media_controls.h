@@ -19,7 +19,7 @@ class MediaControls {
  public:
   // Posted to the window for what was pressed there, which Windows tells on a
   // thread of its own.
-  static constexpr UINT kMessage = WM_APP + 0x4D43;
+  static constexpr UINT kMessage = WM_APP + 73;
 
   MediaControls(HWND window, flutter::BinaryMessenger* messenger);
   ~MediaControls();

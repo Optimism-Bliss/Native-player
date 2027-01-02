@@ -21,6 +21,7 @@ import 'util/log.dart';
 import 'util/quit.dart';
 import 'util/tv_mode.dart';
 import 'news/episode_news.dart';
+import 'util/window_frame.dart';
 import 'player/mpv_library.dart';
 import 'player/pip.dart';
 import 'player/player_settings.dart';
@@ -109,6 +110,7 @@ class TorboxStrmApp extends StatelessWidget {
       title: 'TorBox STRM',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      builder: (_, child) => WindowFrame(child: child!),
       home: roleUnset ? RoleScreen(server: server) : RoleScreen.homeFor(server),
     );
   }

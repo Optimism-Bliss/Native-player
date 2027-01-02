@@ -35,6 +35,10 @@ class _Tile {
   String? note;
   double rate = 1;
 
+  /// Chip giải mã rồi chép khung hình ra, không vẽ thẳng bề mặt của chip: HEVC / AV1 1080p nằm trong bề mặt cao 1152 dòng,
+  /// và bộ vẽ cũ (chế độ này dùng) vẽ luôn phần đệm, thành dải xanh lá ở đáy hình.
+  static const decoding = 'auto-copy-safe';
+
   Future<void> open() async {
     final native = player.platform;
     if (video == null) {
@@ -42,7 +46,7 @@ class _Tile {
       try {
         await native.setProperty('user-data/torbox/renderer-request', PlayerHost.desktopRendererRequest(multiView: true));
       } catch (_) {}
-      video = VideoController(player, configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
+      video = VideoController(player, configuration: const VideoControllerConfiguration(hwdec: decoding, enableHardwareAcceleration: true));
     }
     if (native is NativePlayer) {
       // như trình phát thường, bộ đệm nhỏ hơn vì 4 luồng cùng lúc
@@ -114,7 +118,7 @@ class MultiViewScreen extends StatefulWidget {
   /// Trang web: danh sách nguồn khác / phụ đề máy chủ, theo khoá file của từng ô.
   final PageLink? page;
 
-  /// Trang web mở ngay trong một ô để duyệt phim; null hoặc chưa dùng được thì "Đổi phim" là hộp tìm.
+  /// Trang web mở ở cửa sổ riêng để duyệt phim cho một ô; null hoặc chưa dùng được thì "Đổi phim" là hộp tìm.
   final PageBrowser? browser;
   final void Function(String key, Duration pos, Duration dur) onProgress;
   final void Function(String key) onClosed;
@@ -139,7 +143,6 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   /// Ô đang mở trang duyệt phim, và ô đó có đang phát lúc mở không (thôi chọn thì phát tiếp).
   int? _browse;
-  bool _browseResume = false;
 
   /// Bảng chọn đang mở: trang web là cửa sổ riêng nằm trên mọi thứ app vẽ, phải tránh đi.
   int _sheets = 0;
@@ -308,7 +311,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   int _rid = 0;
 
-  /// Đổi phim của một ô: mở trang web ngay trong ô để duyệt như bình thường, bấm ▶ thì phim vào ô đó.
+  /// Đổi phim của một ô: mở trang web ở cửa sổ riêng để duyệt như bình thường (mọi ô vẫn phát), bấm ▶ thì phim vào ô đó.
   void _pickFilm(int i) {
     final b = widget.browser;
     final open = _browse;
@@ -318,26 +321,23 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       unawaited(_changeFilm(i));
       return;
     }
-    final t = _tiles[i];
-    _browseResume = t.player.state.playing;
-    if (_browseResume) unawaited(t.player.pause());
-    b.begin('ô ${i + 1}', (r) {
-      if (!mounted || _browse != i) return;
-      _stopBrowse(resume: false);
-      unawaited(_replace(i, r.queue[r.index], start: r.start));
-    });
     setState(() {
       _browse = _sel = i;
       if (_zoom != null) _zoom = i;
     });
+    b.begin('ô ${i + 1}', (r) {
+      if (!mounted || _browse != i) return;
+      _stopBrowse();
+      unawaited(_replace(i, r.queue[r.index], start: r.start));
+    }, () {
+      if (mounted && _browse == i) setState(() => _browse = null);
+    });
   }
 
-  void _stopBrowse({bool resume = true}) {
-    final i = _browse;
-    if (i == null) return;
+  void _stopBrowse() {
+    if (_browse == null) return;
     setState(() => _browse = null);
     widget.browser?.end();
-    if (resume && _browseResume) unawaited(_tiles[i].player.play());
     _focus.requestFocus();
   }
 
@@ -479,8 +479,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   void _toggleAll() {
     final anyPlaying = _tiles.any((t) => t.player.state.playing);
-    for (final (i, t) in _tiles.indexed) {
-      if (i == _browse) continue; // đang chọn phim khác cho ô này
+    for (final t in _tiles) {
       anyPlaying ? t.player.pause() : t.player.play();
     }
   }
@@ -592,52 +591,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     );
   }
 
-  /// Ô đang chọn phim: một thanh nhỏ của app, bên dưới là trang web.
-  Widget _browseView(int i) {
-    return ColoredBox(
-      color: const Color(0xFF141414),
-      child: Column(
-        children: [
-          SizedBox(
-            height: 40,
-            child: Row(
-              children: [
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Ô ${i + 1}: bấm ▶ ở phim muốn xem',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                  ),
-                ),
-                if (_tiles.length > 1)
-                  _btn(
-                    _zoom == null ? 'Mở rộng trang' : 'Thu về ô',
-                    _zoom == null ? IconsaxPlusLinear.maximize_4 : IconsaxPlusLinear.minus_square,
-                    () => setState(() => _zoom = _zoom == null ? i : null),
-                  ),
-                _btn('Thôi chọn, xem tiếp phim cũ', IconsaxPlusLinear.close_circle, _stopBrowse),
-                const SizedBox(width: 4),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                const Center(child: Text('Trang web đang bận hoặc chưa tải được', style: TextStyle(color: Colors.white54))),
-                if (_sheets == 0) PageSlot(browser: widget.browser!),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _tileView(int i) {
-    if (i == _browse) return _browseView(i);
     final t = _tiles[i];
     final s = t.player.state;
     final selected = i == _sel && _tiles.length > 1;
@@ -676,6 +630,28 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
                 ),
               if (s.buffering && t.error == null) const Center(child: CircularProgressIndicator()),
               if (showBar) Positioned(left: 0, right: 0, bottom: 0, child: _bar(t)),
+              if (i == _browse)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 34),
+                    padding: const EdgeInsets.only(left: 14),
+                    decoration: BoxDecoration(color: const Color(0xE6141414), borderRadius: BorderRadius.circular(8)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Đang chọn phim khác ở cửa sổ bên ngoài',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: Colors.white, fontSize: 13),
+                          ),
+                        ),
+                        _btn('Thôi chọn', IconsaxPlusLinear.close_circle, _stopBrowse),
+                      ],
+                    ),
+                  ),
+                ),
               if (showBar)
                 Positioned(
                   left: 10,
