@@ -13,6 +13,24 @@ final Completer<void> appWindowShown = Completer<void>();
 
 bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
+/// Desktop: the window is minimised. Flutter on Windows only calls the app inactive then, and goes on drawing.
+final ValueNotifier<bool> windowMinimised = _Minimised();
+
+class _Minimised extends ValueNotifier<bool> with WindowListener {
+  _Minimised() : super(false) {
+    if (isDesktop) windowManager.addListener(this);
+  }
+
+  @override
+  void onWindowMinimize() => value = true;
+  @override
+  void onWindowRestore() => value = false;
+  @override
+  void onWindowMaximize() => value = false; // back at the size it had
+  @override
+  void onWindowFocus() => value = false;
+}
+
 /// Fullscreen for desktop windows; immersive landscape on Android.
 class FullscreenHelper {
   static final ValueNotifier<bool> isFullscreen = ValueNotifier(false);

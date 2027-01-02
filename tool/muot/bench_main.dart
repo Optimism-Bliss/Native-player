@@ -123,6 +123,25 @@ Future<void> window(String name, Duration d, {Future<void> Function()? during}) 
   say('BENCH ${jsonEncode({name: r})}');
 }
 
+/// Windows: màn hình thật có màu của phim thử ở giữa cửa sổ không (đen / xám = chưa có hình).
+bool colourful() {
+  if (!Platform.isWindows) return true;
+  final user = DynamicLibrary.open('user32.dll'), gdi = DynamicLibrary.open('gdi32.dll');
+  final dc = user.lookupFunction<IntPtr Function(IntPtr), int Function(int)>('GetDC')(0);
+  final w = user.lookupFunction<Int32 Function(Int32), int Function(int)>('GetSystemMetrics');
+  final px = gdi.lookupFunction<Uint32 Function(IntPtr, Int32, Int32), int Function(int, int, int)>('GetPixel');
+  var n = 0;
+  for (final f in [.3, .4, .5, .6, .7]) {
+    for (final g in [.35, .5, .6]) {
+      final v = px(dc, (w(0) * f).round(), (w(1) * g).round());
+      final r = v & 255, gr = v >> 8 & 255, b = v >> 16 & 255;
+      if ([r, gr, b].reduce((a, b) => a > b ? a : b) - [r, gr, b].reduce((a, b) => a < b ? a : b) > 90) n++;
+    }
+  }
+  user.lookupFunction<Int32 Function(IntPtr, IntPtr), int Function(int, int)>('ReleaseDC')(0, dc);
+  return n >= 5;
+}
+
 /// Chỗ của widget đầu tiên khớp, trên màn hình.
 Rect? rectOf(bool Function(Widget) match, {int index = 0}) {
   Rect? found;
@@ -389,14 +408,31 @@ Future<void> run(List<String> scenes, String file) async {
   if (scenes.contains('mini')) {
     final c = await open(file);
     await pause(5500);
-    await window('truoc_thu_nho', const Duration(seconds: 10));
-    await windowManager.minimize();
-    await pause(1000);
-    say('BENCH-MINI ${WidgetsBinding.instance.lifecycleState} khung ${SchedulerBinding.instance.framesEnabled}');
-    await window('thu_nho', const Duration(seconds: 10));
-    await windowManager.restore();
-    await pause(1000);
-    say('BENCH-MINI ${WidgetsBinding.instance.lifecycleState} ở ${c.player.state.position.inSeconds} giây');
+    say('BENCH-MINI lúc đầu: có hình ${colourful()} vid=${await c.prop('vid')} hwdec=${await c.prop('hwdec-current')}');
+    await window('truoc_thu_nho', const Duration(seconds: 8));
+    for (var i = 0; i < 4; i++) {
+      await windowManager.minimize();
+      await pause(6500);
+      say('BENCH-MINI đã thu nhỏ: ${WidgetsBinding.instance.lifecycleState} vid=${await c.prop('vid')}');
+      if (i < 2) await window('thu_nho', const Duration(seconds: 8));
+      if (i == 3) await c.player.pause();
+      await pause(300);
+      final from = c.player.state.position, t = Stopwatch()..start();
+      await windowManager.restore();
+      int? back;
+      while (t.elapsedMilliseconds < 4000) {
+        if (colourful()) {
+          back = t.elapsedMilliseconds;
+          break;
+        }
+        await pause(10);
+      }
+      await pause(2000);
+      final gone = (c.player.state.position - from).inMilliseconds, wall = t.elapsedMilliseconds;
+      say('BENCH-MINI mở lại${i == 3 ? ' lúc đang dừng' : ''}: hình về sau ${back ?? 'KHÔNG VỀ'} ms, còn hình sau đó ${colourful()}, tiếng đi được $gone ms trong $wall ms, vid=${await c.prop('vid')} ${c.player.state.width}x${c.player.state.height}');
+      if (i == 3) await c.player.play();
+      await pause(1500);
+    }
     await PlayerScreen.closeOpen();
     await pause(1000);
   }

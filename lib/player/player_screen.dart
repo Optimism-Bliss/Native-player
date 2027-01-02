@@ -199,7 +199,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Pip.active.addListener(_onPip);
       if (MediaControls.needed && !c.isMedia3) _controls = MediaControls(c, onPlay: _onOutsidePlay);
       c.opening.addListener(_warmUp);
+      windowMinimised.addListener(_onMinimised);
     }, onError: (_) {});
+  }
+
+  Timer? _unseen;
+
+  /// Nobody sees the picture of a minimised window, yet it is decoded and drawn: after a moment mpv lets go of it and the
+  /// sound goes on alone. The picture is back with the window.
+  void _onMinimised() {
+    _unseen?.cancel();
+    if (!windowMinimised.value) return unawaited(c.soundOnly(false));
+    _unseen = Timer(const Duration(seconds: 5), () {
+      if (c.player.state.playing) unawaited(c.soundOnly(true));
+    });
   }
 
   /// The film is on: what the first sheet will need is made ready meanwhile.
@@ -371,6 +384,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(PlayerSettings.saveLast());
     }
     Pip.active.removeListener(_onPip);
+    windowMinimised.removeListener(_onMinimised);
+    _unseen?.cancel();
     _lifecycle?.dispose();
     unawaited(Pip.release());
     _controls?.close();
