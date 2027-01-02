@@ -169,6 +169,9 @@ class Downloads extends ChangeNotifier {
               it.path = inFolder(it.path, d.path);
               it.subPath = inFolder(it.subPath, d.path);
             }
+            // con số đã ghi chậm hơn file một đoạn
+            final part = File('${it.path}.part');
+            if (it.state == DownloadState.paused && await part.exists()) it.received = await part.length();
             items.add(it);
           }
         }
@@ -251,8 +254,9 @@ class Downloads extends ChangeNotifier {
       appLog('downloads: query: $e');
       return;
     }
-    var changed = false;
+    var changed = false; // tiến độ thì không cần ghi lại: mở app lần sau vẫn hỏi DownloadManager
     for (final it in active) {
+      final before = (it.state, it.size, it.error);
       Map? row;
       for (final r in rows) {
         if (r is Map && (r['id'] as num?)?.toInt() == it.nativeId) row = r;
@@ -283,12 +287,10 @@ class Downloads extends ChangeNotifier {
         default:
           it.error = '';
       }
-      changed = true;
+      if ((it.state, it.size, it.error) != before) changed = true;
     }
-    if (changed) {
-      notifyListeners();
-      _saveSoon();
-    }
+    notifyListeners();
+    if (changed) _saveSoon();
   }
 
   Future<void> _subAfterNative(DownloadItem it) async {
@@ -323,8 +325,14 @@ class Downloads extends ChangeNotifier {
     }
   }
 
-  void _saveSoon() {
-    _saveTimer ??= Timer(const Duration(seconds: 2), () {
+  DateTime _saveAt = DateTime(0);
+
+  void _saveSoon([Duration wait = const Duration(seconds: 2)]) {
+    final at = DateTime.now().add(wait);
+    if (_saveTimer != null && !at.isBefore(_saveAt)) return; // đã hẹn sớm hơn
+    _saveAt = at;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(wait, () {
       _saveTimer = null;
       unawaited(_save());
     });
@@ -526,7 +534,7 @@ class Downloads extends ChangeNotifier {
         it.received = received;
         if (size > 0) it.size = size;
         notifyListeners();
-        _saveSoon();
+        _saveSoon(const Duration(seconds: 15));
       },
     );
     try {

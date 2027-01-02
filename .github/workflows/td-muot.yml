@@ -3,7 +3,7 @@ on:
   push:
     branches: ['test/td-muot']
 permissions: { contents: read, actions: read }
-concurrency: { group: td-muot, cancel-in-progress: true }
+concurrency: { group: 'td-muot-${{ github.sha }}' }
 env: { CANH: 'idle,micro,disk,open,hidden,shown,toggle,drag,sheet,more,paused,multi,loop', LUOT: '2' }
 jobs:
   check:
@@ -17,7 +17,35 @@ jobs:
       - run: rm -rf tool/muot && flutter analyze
       - if: always()
         run: flutter test
+  dem:
+    if: contains(github.event.head_commit.message, '[dem]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: bash tool/muot/chuan-bi.sh
+      - name: Dem so lan dung lai
+        run: |
+          (cd ../goc && flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/GOC /') || true
+          flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/MOI /' || true
+      - name: So tung diem anh
+        run: cp tool/muot/tile_test.dart test/ && flutter test --no-pub test/tile_test.dart | grep -E "TILE|rror|xception" || true
+      - name: Ro ri
+        run: flutter test --no-pub test/leak_test.dart || true
+  tai:
+    if: contains(github.event.head_commit.message, '[tai]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: bash tool/muot/dl/chay-ci.sh
   linux:
+    if: contains(github.event.head_commit.message, '[gui]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,12 +57,6 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - run: bash tool/muot/chuan-bi.sh
-      - name: Dem so lan dung lai
-        run: |
-          (cd ../goc && flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/GOC /') || true
-          flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/MOI /' || true
-      - name: Ro ri
-        run: flutter test --no-pub test/leak_test.dart || true
       - run: |
           flutter build linux --profile --no-pub -t lib/bench_main.dart && cp -r build/linux/x64/profile/bundle ra-moi
           (cd ../goc && flutter build linux --profile --no-pub -t lib/bench_main.dart) && cp -r ../goc/build/linux/x64/profile/bundle ra-goc
@@ -46,6 +68,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: kq-linux, path: kq }
   windows:
+    if: contains(github.event.head_commit.message, '[win]')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults: { run: { shell: bash } }

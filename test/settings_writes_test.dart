@@ -40,14 +40,12 @@ void main() {
     await PlayerSettings.save();
     expect(disk.written, ['ps_seek_back']);
     await PlayerSettings.save();
-    PlayerSettings
-      ..seekBack = 10
-      ..debugOverlay = true;
+    PlayerSettings.seekBack = 10;
+    PlayerSettings.debugOverlay = true;
     await PlayerSettings.save();
     expect(disk.written, ['ps_seek_back', 'ps_seek_back', 'ps_debug']);
-    PlayerSettings
-      ..seekBack = 60
-      ..debugOverlay = false;
+    PlayerSettings.seekBack = 60;
+    PlayerSettings.debugOverlay = false;
     SharedPreferences.resetStatic();
     await PlayerSettings.load();
     expect((PlayerSettings.seekBack, PlayerSettings.debugOverlay), (10, true));
