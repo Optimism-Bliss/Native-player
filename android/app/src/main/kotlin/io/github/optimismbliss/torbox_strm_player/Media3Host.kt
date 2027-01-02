@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -119,7 +120,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
             "stop" -> { p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
             "play" -> { if (p!!.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play(); result.success(null) }
             "pause" -> { pause(); result.success(null) }
-            "seek" -> { p!!.seekTo((call.argument<Number>("ms") ?: 0).toLong().coerceAtLeast(0)); result.success(null) }
+            "seek" -> {
+                // rough: the key frame before it will do, a few seconds earlier but there much sooner
+                p!!.setSeekParameters(if (call.argument<Boolean>("rough") == true) SeekParameters.PREVIOUS_SYNC else SeekParameters.EXACT)
+                p.seekTo((call.argument<Number>("ms") ?: 0).toLong().coerceAtLeast(0))
+                result.success(null)
+            }
             "volume" -> { p!!.volume = ((call.argument<Number>("value") ?: 100).toFloat() / 100f).coerceIn(0f, 1f); result.success(null) }
             "rate" -> { p!!.playbackParameters = PlaybackParameters((call.argument<Number>("value") ?: 1).toFloat()); result.success(null) }
             "track" -> {

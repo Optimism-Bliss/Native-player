@@ -30,6 +30,12 @@ class FakeNative {
   /// Says nothing about a link that does not answer, not even that it waits.
   bool silent = false;
 
+  /// What came about the picture of the film after it was opened.
+  final dolbyVision = <Object?>[];
+
+  /// Jumps that may end at a key frame before the place asked for, in seconds.
+  final rough = <int>[];
+
   /// Subtitle the app draws itself, and where it was moved to (ms).
   String? subtitle;
   final subDelays = <int>[];
@@ -71,7 +77,10 @@ class FakeNative {
         at = (a as Map)['ms'] as int;
         ended = false;
         log.add('seek @${at ~/ 1000}');
+        if (a['rough'] == true) rough.add(at ~/ 1000);
         unawaited(tell());
+      case 'dv':
+        dolbyVision.add(a);
       case 'extSub':
         subtitle = (a as Map)['label'] as String?;
         unawaited(tell());

@@ -724,7 +724,9 @@ class NativePlayer extends PlatformPlayer {
 
   /// Seeks the currently playing [Media] in the [Player] by specified [Duration].
   @override
-  Future<void> seek(Duration duration, {bool synchronized = true}) {
+  ///
+  /// TorBox STRM: [exact] or nearer than [roughFrom]: to the very frame. Further away the key frame before it will do.
+  Future<void> seek(Duration duration, {bool synchronized = true, bool exact = false}) {
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -733,10 +735,12 @@ class NativePlayer extends PlatformPlayer {
       await waitForPlayerInitialization;
       await waitForVideoControllerInitializationIfAttached;
 
+      final from = roughFrom;
+      final rough = !exact && from != null && (duration - state.position).abs() >= from;
       await _command([
         'seek',
         (duration.inMilliseconds / 1000).toStringAsFixed(4),
-        'absolute'
+        rough ? 'absolute+keyframes' : 'absolute'
       ]);
 
       // It is self explanatory that PlayerState.completed & PlayerStream.completed must enter the false state if seek is called. Typically after EOF.
@@ -2931,6 +2935,10 @@ class NativePlayer extends PlatformPlayer {
 
   /// The methods which must execute synchronously before playback of a source can begin.
   final List<Future<void> Function()> onLoadHooks = [];
+
+  /// TorBox STRM: jumps of this length and more end at a key frame, a few seconds before the place asked for: the film
+  /// between the two is neither fetched nor decoded. Null: every jump is exact.
+  Duration? roughFrom;
 
   /// TorBox STRM: called when the tracks of a file are known and no decoder is open yet (mpv's `on_preloaded` hook).
   /// mpv waits for it; events go on being handled meanwhile. It has to end soon also when another file takes over.

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
@@ -540,6 +541,15 @@ class PlaybackController {
       // a film that breaks again and again is opened the plain way: every connection asks the server itself
       final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
       if (stale() || error.value != null) return;
+      await _exactSeeks(start <= Duration.zero);
+      if (stale()) return;
+      final native = player.platform;
+      if (native is NativePlayer) {
+        native.onTracksKnown = () async {
+          if (stale()) return;
+          await Future.wait([_hdr.tracksKnown(), _chooseTracks(native)]);
+        };
+      }
       _given = true;
       await player.open(
         Media(
@@ -564,6 +574,13 @@ class PlaybackController {
     if (local != null) unawaited(selectLocalSubtitle(local));
     final sub = item.subtitle;
     if (sub != null) unawaited(_addFileSubtitle(sub, generation));
+  }
+
+  /// Off while a film is opened in its middle: it then goes on from the key frame before the place it was left at, a few
+  /// seconds early, instead of fetching and decoding everything from there to that very frame first.
+  Future<void> _exactSeeks(bool on) async {
+    final native = player.platform;
+    if (native is NativePlayer) await native.setProperty('hr-seek', on ? 'yes' : 'no');
   }
 
   /// The film cannot be shown on this device in its colours.
@@ -673,6 +690,7 @@ class PlaybackController {
       opening.value = false;
       recovering.value = false;
       _point.pictureUp();
+      unawaited(_exactSeeks(true));
       appLog('play: picture after $_t');
       unawaited(_logStream());
       unawaited(_hdr.whenPictureUp());
@@ -886,6 +904,25 @@ class PlaybackController {
   void _saveSeries(SeriesTrackChoice c) {
     _series = c; // for the rest of this queue, even when the page did not say which show it belongs to
     if (_group.isNotEmpty) unawaited(SeriesTrackChoice.save(_group, c));
+  }
+
+  /// The same before mpv opens the first decoder, for the tracks inside the file: changed while it plays, the film has
+  /// to be fetched again from there on, after a moment in the wrong language. [_applySeries] sees to what is left.
+  Future<void> _chooseTracks(NativePlayer native) async {
+    final s = _series;
+    if (s == null || (!s.hasAudio && s.sub != 'off' && s.sub != 'embedded')) return;
+    try {
+      final all = [for (final t in jsonDecode(await native.getProperty('track-list')) as List) t as Map<String, Object?>];
+      String? text(Map<String, Object?> t, String k) => t[k] is String ? t[k] as String : null;
+      Object? pick(String type, String? lang, String? title, int? index) => SeriesTrackChoice.pick(
+        all.where((t) => t['type'] == type).toList(), (t) => text(t, 'lang'), (t) => text(t, 'title'), lang, title, index, //
+      )?['id'];
+      final audio = s.hasAudio ? pick('audio', s.audioLang, s.audioTitle, s.audioIndex) : null;
+      final sub = s.sub == 'off' ? 'no' : s.sub == 'embedded' ? pick('sub', s.subLang, s.subTitle, s.subIndex) : null;
+      await native.setProperties({if (audio != null) 'aid': '$audio', if (sub != null) 'sid': '$sub'});
+    } catch (e) {
+      appLog('series: $e');
+    }
   }
 
   /// After the file is loaded: the audio / embedded subtitle remembered for this show.
@@ -1512,6 +1549,13 @@ class PlaybackController {
     _say(on == 'no' ? 'Đã ẩn phụ đề' : 'Đã hiện phụ đề');
   }
 
+  /// To the very frame, however far away it is ([PlayerHost.roughFrom]).
+  Future<void> seekExactly(Duration to) => switch (player.platform) {
+    final NativePlayer p => p.seek(to, exact: true),
+    final Media3Player p => p.seek(to, exact: true),
+    _ => player.seek(to),
+  };
+
   Future<void> seekRelative(Duration delta) async {
     final duration = player.state.duration;
     var target = player.state.position + delta;
@@ -1643,6 +1687,7 @@ class PlaybackController {
       await player.setSubtitleTrack(SubtitleTrack.auto());
       final n = player.platform;
       if (n is NativePlayer) {
+        n.onTracksKnown = null;
         await n.setProperty('secondary-sid', 'no');
         if (_soundOnly) _pictureWhenSeen(n);
       }

@@ -58,6 +58,7 @@ class HdrSession {
 
   void _newFile(String key, bool Function() alive) {
     _alive = alive;
+    _tracksKnown = null;
     _iosTenBit = _iosSoftware = _large = _copy = false;
     _key = key;
     _decoderLost = 0;
@@ -83,7 +84,7 @@ class HdrSession {
   }
 
   /// The player is about to open the file: its header is read beside it, over a connection of its own. mpv waits
-  /// before it chooses a decoder ([_decide]), ExoPlayer only for the Dolby Vision streams where it matters
+  /// before it chooses a decoder ([tracksKnown]), ExoPlayer only for the Dolby Vision streams where it matters
   /// (DvPolicy.hint). [refused]: the film cannot be shown here in its colours.
   void begin({
     required String key,
@@ -98,8 +99,8 @@ class HdrSession {
       if (plan != null && plan.blocked && alive()) refused(plan);
     }
 
+    _tracksKnown = () async => tell(await _decide(header));
     final p = _host.player.platform;
-    if (p is NativePlayer) p.onTracksKnown = () async => tell(await _decide(header));
     if (p is Media3Player) {
       header.then((_) async {
         if (!alive()) return;
@@ -109,6 +110,11 @@ class HdrSession {
       }).ignore();
     }
   }
+
+  Future<void> Function()? _tracksKnown;
+
+  /// From mpv's hook before the first decoder is opened; mpv waits for it.
+  Future<void> tracksKnown() async => _tracksKnown?.call();
 
   Future<void> _readHeader(String key, Uri url, bool Function() alive) async {
     final caps = await HdrService.caps();
@@ -341,8 +347,7 @@ class HdrSession {
     await _setVoOverride(null);
     PlayerHost.onGpuNextFailed = null;
     if (PlayerHost.onDecoderLost == _onDecoderLost) PlayerHost.onDecoderLost = null;
-    final p = _host.player.platform;
-    if (p is NativePlayer) p.onTracksKnown = null;
+    _tracksKnown = null;
     await _setLightRender(const {});
     _large = _copy = false;
     final n = _host.player.platform;

@@ -14,4 +14,4 @@ meson setup bld --prefix=$P --buildtype=release -Dvulkan=disabled -Dopengl=disab
 ninja -C bld install >n.log 2>&1 || { tail -20 n.log; exit 1; }
 cd ../mpv && meson setup bld --prefix=$P --buildtype=release -Dlibmpv=true -Dcplayer=false -Dauto_features=disabled -Dgl=disabled -Dlua=disabled -Dmanpage-build=disabled >m.log 2>&1 || { tail -20 m.log; exit 1; }
 ninja -C bld >n.log 2>&1 || { tail -30 n.log; exit 1; }
-cp bld/libmpv.so.2* $P/lib/; rm -rf $B/ff $B/libplacebo $B/mpv; ls $P/lib | head -40
+find bld -maxdepth 1 -name "libmpv.so*" ! -name "*.p" -exec cp -a {} $P/lib/ \;; rm -rf $B/ff $B/libplacebo $B/mpv; ls $P/lib | head -40

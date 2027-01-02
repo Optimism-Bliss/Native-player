@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/log.dart';
+import 'player_host.dart';
 import 'subtitle_cues.dart';
 import 'subtitle_state.dart';
 
@@ -247,11 +248,12 @@ class Media3Player extends PlatformPlayer {
   Future<void> playOrPause() async => state.playing ? pause() : play();
 
   @override
-  Future<void> seek(Duration duration) async {
+  Future<void> seek(Duration duration, {bool exact = false}) async {
+    final rough = !exact && (duration - state.position).abs() >= PlayerHost.roughFrom;
     // the progress bar reads state.position right away
     state = state.copyWith(position: duration);
     if (!positionController.isClosed) positionController.add(duration);
-    await _call('seek', {'ms': duration.inMilliseconds});
+    await _call('seek', {'ms': duration.inMilliseconds, 'rough': rough});
   }
 
   @override

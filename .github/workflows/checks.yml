@@ -1,0 +1,22 @@
+name: Checks
+
+# Test branch only
+on:
+  push:
+    branches: ['test/td-phim']
+    paths: ['lib/**', 'test/**', 'third_party/**', '.github/workflows/checks.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze
+      - if: always()
+        run: flutter test -r failures-only

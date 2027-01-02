@@ -137,6 +137,9 @@ class HdrService {
   }
 
   @visibleForTesting
+  static void rememberForTest(String key, DoviConfig? record) => _dovi[key] = record;
+
+  @visibleForTesting
   static void resetForTest() {
     _caps = null;
     _dovi.clear();
