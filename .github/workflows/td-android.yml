@@ -1,5 +1,5 @@
 name: Android start-up timing
-on: { push: { branches: ['test/td-android'] } }
+on: { push: { branches: ['test/td-android'], paths: ['tool/td_android/plan.json'] } }
 permissions: { contents: read }
 concurrency: { group: 'td-android-${{ github.sha }}' }
 jobs:

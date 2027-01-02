@@ -121,7 +121,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/app':
             from urllib.parse import parse_qs
             self.note(200 if new else 302); nx = parse_qs(q).get('next', ['/'])[0]
-            ck1 = 'tbs_app=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=315360000; Secure'
+            ck1 = 'tbs_app=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=315360000' + ('' if self.headers.get('x-td-http') else '; Secure')
             if new and nx.split('?')[0] == '/' and STATE.get('login', True):
                 h, tag = html(True); return self.out(200, h, 'text/html; charset=utf-8', etag=f'W/"{tag}"', cache_control='private, max-age=2592000' if nx == '/' else 'no-cache', vary='accept-encoding', set_cookie=ck1)
             return self.out(302, b'', location=nx, set_cookie=ck1)

@@ -16,7 +16,7 @@ for v, a in apps.items():
     os.makedirs(c + '/Library/Preferences', exist_ok=True); ids[v + ':c'] = c
 def prefs(v, port):
     d = f'{ids[v + ":c"]}/Library/Preferences/{ids[v]}'
-    subprocess.run(['xcrun', 'simctl', 'spawn', U, 'defaults', 'write', d, 'flutter.server_url', '-string', f'https://127.0.0.1:{port}/'])
+    subprocess.run(['xcrun', 'simctl', 'spawn', U, 'defaults', 'write', d, 'flutter.server_url', '-string', f'http://127.0.0.1:{port}/'])
     subprocess.run(['xcrun', 'simctl', 'spawn', U, 'defaults', 'write', d, 'flutter.update_last_check', '-int', str(int(time.time() * 1000) + 86400000)])
 time.sleep(15); rows = []
 def one(v, rid):
