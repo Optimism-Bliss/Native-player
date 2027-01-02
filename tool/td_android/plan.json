@@ -8,6 +8,12 @@
   },
   {
    "name": "moi",
+   "ref": "fd54ceddcb3413e21dcdade294658da70986318f",
+   "args": "",
+   "env": ""
+  },
+  {
+   "name": "cu",
    "ref": "6a5bc5990249bb417484e245906d20ad9b576111",
    "args": "",
    "env": ""
@@ -15,29 +21,12 @@
  ],
  "runs": [
   {
-   "name": "a16",
-   "api": 36,
-   "cold": 10,
-   "warm": 4,
-   "apps": "goc moi",
+   "name": "a14",
+   "api": 34,
+   "cold": 11,
+   "warm": 0,
+   "apps": "goc cu moi",
    "trace": "1"
-  },
-  {
-   "name": "a14-2nhan",
-   "api": 34,
-   "cores": 2,
-   "ram": "2048M",
-   "cold": 9,
-   "warm": 0,
-   "apps": "goc moi"
-  },
-  {
-   "name": "kiem",
-   "api": 34,
-   "cold": 1,
-   "warm": 0,
-   "apps": "moi",
-   "check": "moi"
   }
  ]
 }
