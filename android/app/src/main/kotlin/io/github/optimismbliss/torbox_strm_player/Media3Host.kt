@@ -71,6 +71,10 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     private var matchFrameRate = false
     private var matchedFps = 0f
     private var headerFps = 0f
+
+    /// Where the film is to go on, until it can jump there: to the key frame before it. Given as the start of the film
+    /// instead, ExoPlayer decodes everything from that key frame to the very frame first, which takes a TV box seconds.
+    private var resumeAt: Long? = null
     private var originalModeId: Int? = null
     private var videoDecoder = ""
     private var dropped = 0L
@@ -113,7 +117,8 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 val hint = dvHint(call.argument<Map<String, Any?>>("dv"))
                 dvPolicy?.reset(hintLater = hint == null && call.argument<Boolean>("dvLater") == true)
                 if (hint != null) dvPolicy?.give(hint)
-                p!!.setMediaItem(MediaItem.Builder().setUri(u).build(), (call.argument<Number>("startMs") ?: 0).toLong())
+                resumeAt = (call.argument<Number>("startMs") ?: 0).toLong().takeIf { it > 0 }
+                p!!.setMediaItem(MediaItem.Builder().setUri(u).build())
                 p.prepare()
                 p.playWhenReady = call.argument<Boolean>("play") != false
                 result.success(null)
@@ -124,11 +129,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 matchRate()
                 result.success(null)
             }
-            "stop" -> { p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
+            "stop" -> { resumeAt = null; p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
             "play" -> { if (p!!.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play(); result.success(null) }
             "pause" -> { pause(); result.success(null) }
             "seek" -> {
                 // rough: the key frame before it will do, a few seconds earlier but there much sooner
+                resumeAt = null
                 p!!.setSeekParameters(if (call.argument<Boolean>("rough") == true) SeekParameters.PREVIOUS_SYNC else SeekParameters.EXACT)
                 p.seekTo((call.argument<Number>("ms") ?: 0).toLong().coerceAtLeast(0))
                 result.success(null)
@@ -330,6 +336,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
         override fun onTracksChanged(tracks: Tracks) {
             val pending = pendingTextId
             val p = player ?: return
+            // the key frames of the film are known from here on
+            if (!tracks.isEmpty) resumeAt?.let {
+                resumeAt = null
+                p.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                p.seekTo(it)
+            }
             reportUndecodable(tracks)
             if (pending != null) {
                 for (g in tracks.groups) {
@@ -452,7 +464,7 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
         channel.invokeMethod(
             "state",
             mapOf(
-                "position" to p.currentPosition.coerceAtLeast(0),
+                "position" to (resumeAt ?: p.currentPosition.coerceAtLeast(0)),
                 "duration" to duration,
                 "buffered" to p.bufferedPosition.coerceAtLeast(0),
                 "playing" to playing,
