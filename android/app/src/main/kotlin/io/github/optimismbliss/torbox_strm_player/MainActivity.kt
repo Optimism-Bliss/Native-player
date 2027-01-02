@@ -15,7 +15,6 @@ import android.util.Rational
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
-import com.abandoft.webview_all_android.WebViewFlutterAndroidExternalApi
 import java.io.File
 import org.json.JSONObject
 import io.flutter.embedding.android.FlutterActivity
@@ -102,17 +101,9 @@ class MainActivity : FlutterActivity() {
             }
         }
         // the first load of the server's page (PageStart.kt)
-        val pageChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/page")
-        pageChannel.setMethodCallHandler { call, result ->
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/page").setMethodCallHandler { call, result ->
             when (call.method) {
-                "use" -> {
-                    val view = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, call.argument<Number>("id")!!.toLong())
-                    result.success(view != null && PageStart.use(this, view, call.argument<String>("url")!!) { pageChannel.invokeMethod("outdated", null) })
-                }
-                "forget" -> {
-                    PageStart.forget(this)
-                    result.success(null)
-                }
+                "known" -> result.success(PageStart.known(call.arguments as String))
                 // how long this process has been there, for the line about the start in the log
                 "age" -> result.success(SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
                 else -> result.notImplemented()

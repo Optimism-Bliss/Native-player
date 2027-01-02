@@ -83,8 +83,8 @@ enum AppLinks {
 enum PageStart {
   static func attach(messenger: FlutterBinaryMessenger) {
     FlutterMethodChannel(name: "torboxstrm/page", binaryMessenger: messenger).setMethodCallHandler { call, result in
-      guard call.method == "use" else { return result(FlutterMethodNotImplemented) }
-      let host = ((call.arguments as? [String: Any])?["url"] as? String).flatMap { URL(string: $0)?.host?.lowercased() }
+      guard call.method == "known" else { return result(FlutterMethodNotImplemented) }
+      let host = (call.arguments as? String).flatMap { URL(string: $0)?.host?.lowercased() }
       var answered = false
       let answer = { (known: Bool) in
         if !answered { result(known) }
