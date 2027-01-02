@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:ui' show FrameTiming;
 
 import 'package:ffi/ffi.dart';
@@ -236,6 +237,7 @@ Future<PlaybackController> open(String file) async {
 final micro = ValueNotifier<Widget?>(null);
 
 Future<void> microBench() async {
+  await (FontLoader('BeVN')..addFont(rootBundle.load('assets/fonts/BeVietnamPro-SemiBold.ttf'))).load();
   Widget list(int n, Widget Function(int) one) => Column(children: [for (var i = 0; i < n; i++) one(i)]);
   final cases = <String, Widget Function()>{
     'rong': () => const SizedBox(),
@@ -245,6 +247,7 @@ Future<void> microBench() async {
     'viet20_khongthieu': () => list(20, (i) => Text('Phu đê đa chon: Tiêng Viêt, đuoc tai vê tu máy chu $i', maxLines: 1, overflow: TextOverflow.ellipsis)),
     'viet20_kephong': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamilyFallback: [Platform.isWindows ? 'Segoe UI' : 'DejaVu Sans']))),
     'viet20_phonghe': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: Platform.isWindows ? 'Segoe UI' : 'DejaVu Sans'))),
+    'viet20_bevn': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'BeVN'))),
     'dam20': () => list(20, (i) => Text('Ban.Phat.Hanh $i', style: const TextStyle(fontWeight: FontWeight.w500))),
     'listtile20': () => list(20, (i) => ListTile(
       dense: true, visualDensity: VisualDensity.compact, minLeadingWidth: 20, contentPadding: const EdgeInsets.symmetric(horizontal: 12),
@@ -283,26 +286,34 @@ Future<void> microBench() async {
   }
   // phông do hệ điều hành chọn có đúng là phông kê sẵn không
   final key = GlobalKey();
-  Future<List<int>> shot(TextStyle st) async {
-    micro.value = RepaintBoundary(key: key, child: ColoredBox(color: Colors.black, child: Text('Phụ đề ơưƠƯ ạảẩẫậằẳẵắặ ẻẽẹềểễếệ ỉịỏọồổỗốộờởỡớợ ủụừửữứự ỷỹỵ ₫', style: st)));
-    await pause(700);
+  Future<List<int>> shot(String text, TextStyle st, [String? file]) async {
+    micro.value = RepaintBoundary(key: key, child: ColoredBox(color: Colors.black, child: Text(text, style: st)));
+    await pause(500);
     final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage(pixelRatio: 2);
-    final b = (await img.toByteData())!.buffer.asUint8List();
-    say('BENCH-PHONG cỡ ảnh ${img.width}x${img.height}');
-    return b;
+    final to = Platform.environment['BENCH_OUT'];
+    if (file != null && to != null) {
+      File('$to.$file.png').writeAsBytesSync((await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
+    }
+    return (await img.toByteData())!.buffer.asUint8List();
   }
 
-  final auto = await shot(const TextStyle(fontSize: 20));
-  for (final f in Platform.isWindows ? ['Segoe UI', 'Arial', 'Calibri', 'Tahoma', 'Verdana', 'Microsoft Sans Serif'] : ['DejaVu Sans', 'Noto Sans', 'Liberation Sans', 'Ubuntu']) {
-    final b = await shot(TextStyle(fontSize: 20, fontFamilyFallback: [f]));
-    var diff = b.length == auto.length ? 0 : -1;
-    if (diff == 0) {
-      for (var i = 0; i < b.length; i++) {
-        if (b[i] != auto[i]) diff++;
+  for (final text in ['Phụ đề ơưƠƯ ạảẩẫậằẳẵắặ ẻẽẹềểễếệ ỉịỏọồổỗốộờởỡớợ ủụừửữứự ỷỹỵ ₫', 'a → b ✓ đúng bản', '▶ ◀', '▦ ⬇ ⋯ − ‹ › ☰', 'Hạng ★ ☆ ♥ ● ■', '花木兰 字幕', 'ゼロから 始める', '한국어 자막', 'ภาษาไทย', 'Русский Ελληνικά עברית العربية', '🎬 🔨', '× ÷ ≥ ≤ ½ ² °']) {
+    for (final w in const [FontWeight.w400, FontWeight.w600]) {
+      final auto = await shot(text, TextStyle(fontSize: 20, fontWeight: w));
+      final f = Platform.isWindows ? 'Segoe UI' : 'DejaVu Sans';
+      final b = await shot(text, TextStyle(fontSize: 20, fontWeight: w, fontFamilyFallback: [f]));
+      var diff = b.length == auto.length ? 0 : -1;
+      if (diff == 0) {
+        for (var i = 0; i < b.length; i++) {
+          if (b[i] != auto[i]) diff++;
+        }
       }
+      say('BENCH-PHONG kê $f, w${w.value}: "$text" ${diff == 0 ? 'giống hệt' : diff < 0 ? 'KHÁC CỠ' : 'KHÁC $diff byte'}');
     }
-    say('BENCH-PHONG $f: khác $diff byte trên ${auto.length}');
   }
+  const sample = 'Kết thúc lúc 23:45 · Phụ đề: Tiếng Việt · Đổi bản / nguồn phát · Được tải về từ máy chủ';
+  await shot(sample, const TextStyle(fontSize: 22), 'rubik');
+  await shot(sample, const TextStyle(fontSize: 22, fontFamily: 'BeVN'), 'bevn');
   nav.currentState!.pop();
   await pause(600);
 }
