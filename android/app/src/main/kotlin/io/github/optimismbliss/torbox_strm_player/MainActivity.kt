@@ -15,6 +15,7 @@ import android.util.Rational
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
+import com.abandoft.webview_all_android.WebViewFlutterAndroidExternalApi
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.RenderMode
@@ -39,6 +40,11 @@ class MainActivity : FlutterActivity() {
 
     override fun getTransparencyMode(): TransparencyMode =
         if (tvSurface) TransparencyMode.transparent else super.getTransparencyMode()
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        PageStart.warmUp(this)
+        super.onCreate(savedInstanceState)
+    }
 
     override fun onDestroy() {
         watchScreen(false)
@@ -83,6 +89,23 @@ class MainActivity : FlutterActivity() {
                     "enter" -> result.success(enterPip())
                     else -> result.notImplemented()
                 }
+            }
+        }
+        // the first load of the server's page (PageStart.kt)
+        val pageChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/page")
+        pageChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "use" -> {
+                    val view = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, call.argument<Number>("id")!!.toLong())
+                    result.success(view != null && PageStart.use(this, view, call.argument<String>("url")!!) { pageChannel.invokeMethod("outdated", null) })
+                }
+                "forget" -> {
+                    PageStart.forget(this)
+                    result.success(null)
+                }
+                // how long this process has been there, for the line about the start in the log
+                "age" -> result.success(SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+                else -> result.notImplemented()
             }
         }
         // "Tải về máy": DownloadManager của hệ thống (tải nền, kể cả khi app đã tắt) — SystemDownloads.kt

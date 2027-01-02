@@ -31,12 +31,13 @@ Future<void> detectTv() async {
     return;
   }
   if (!Platform.isAndroid) return;
+  final prefs = SharedPreferences.getInstance(); // asked for together
   try {
     looksLikeTv = await appChannel.invokeMethod<bool>('isTv') ?? false;
   } catch (_) {
     looksLikeTv = false;
   }
-  final role = (await SharedPreferences.getInstance()).getString(_roleKey);
+  final role = (await prefs).getString(_roleKey);
   roleUnset = role == null;
   isTvDevice = role == null ? looksLikeTv : role == 'tv';
 }
