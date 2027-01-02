@@ -8,7 +8,7 @@
   },
   {
    "name": "moi",
-   "ref": "4bfb7a33cca1d2e7d530bb29a4a8b082d73abfa3",
+   "ref": "7a4c1e6cd4d67c9f5b875ad284ba8fceb1f30379",
    "args": "",
    "env": ""
   }
@@ -23,10 +23,17 @@
    "video": "1"
   },
   {
-   "name": "a11",
-   "api": 30,
+   "name": "a16",
+   "api": 36,
    "cold": 10,
-   "warm": 5,
+   "warm": 4,
+   "apps": "goc moi"
+  },
+  {
+   "name": "a17",
+   "api": "37.0",
+   "cold": 10,
+   "warm": 4,
    "apps": "goc moi"
   },
   {

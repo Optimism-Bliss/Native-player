@@ -1,7 +1,7 @@
 name: Android start-up timing
 on: { push: { branches: ['test/td-android'] } }
 permissions: { contents: read }
-concurrency: { group: td-android, cancel-in-progress: false }
+concurrency: { group: 'td-android-${{ github.sha }}' }
 jobs:
   plan:
     runs-on: ubuntu-24.04
