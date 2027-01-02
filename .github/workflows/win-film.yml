@@ -1,0 +1,48 @@
+name: Windows film probe
+on:
+  push:
+    branches: ['test/mo-nhieu-app']
+permissions: { contents: read }
+concurrency: { group: win-film, cancel-in-progress: true }
+jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          ffmpeg -v error -f lavfi -i "color=c=0xC800C8:s=1920x1080:r=24:d=600" -f lavfi -i "sine=d=600" -vf "noise=alls=14:allf=t" -c:v libx264 -preset ultrafast -b:v 6M -maxrate 8M -bufsize 12M -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac film.mkv
+          ls -la film.mkv
+      - uses: actions/upload-artifact@v4
+        with: { name: film, path: film.mkv, compression-level: 0 }
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with: { name: app-film, path: build/windows/x64/runner/Release }
+  probe:
+    needs: [clips, build]
+    strategy: { fail-fast: false, matrix: { may: [1, 2] } }
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app-film, path: moi }
+      - uses: actions/download-artifact@v4
+        with: { name: film, path: . }
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $env:PYTHONUTF8 = 1; pip install -q pillow
+          gh release download v2.6.7 -p '*portable.zip' -D dl; Expand-Archive dl/*.zip cu
+          $cu = (Get-ChildItem cu -Recurse -Filter TorBoxSTRM.exe)[0].FullName; $moi = (Resolve-Path moi/TorBoxSTRM.exe).Path
+          python tool/win_film/drive.py shots "cu=$cu" "moi=$moi"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'film-${{ matrix.may }}', path: shots }
