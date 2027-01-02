@@ -18,6 +18,14 @@ for i in range(N):
     r['mở xong tệp'] = time.time() - t0
     pl.wait([p.RESTART]); r['khung đầu'] = time.time() - t0
     time.sleep(0.3); r['_pos'] = pl.get('time-pos'); r['_tracks'] = pl.get('track-list/count')
+    for a in os.environ.get('TRACKS', '').split():
+        # đổi tiếng / phụ đề giữa phim: tới khi tiếng / hình chạy lại đều
+        time.sleep(2); k, v = a.split('='); lq = logpos(); t1 = time.time(); pl.set(k, v); last = None; gap = 0; prev = time.time()
+        while time.time() - t1 < 4:
+            x = pl.get('audio-pts') if k == 'aid' else pl.get('time-pos'); now = time.time()
+            if x != last: gap = max(gap, now - prev); last = x; prev = now
+            time.sleep(0.005)
+        r['đứng khi ' + a] = gap; r['_yc ' + a] = sum(1 for l in open(LOGS).read()[lq:].splitlines() if '"m"' in l) if LOGS else ''
     for s in os.environ.get('SEEKS', '').split():
         # tua khi đã phát được một chút
         time.sleep(float(os.environ.get('GAP', '1.0')))

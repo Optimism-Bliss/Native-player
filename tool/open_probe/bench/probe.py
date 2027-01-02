@@ -23,7 +23,7 @@ class P:
         s.h = m.mpv_create(); s.logf = log
         for k, v in opts.items():
             r = m.mpv_set_option_string(s.h, k.encode(), str(v).encode())
-            if r < 0: print('opt', k, v, r, file=sys.stderr)
+            if r < 0 and k not in ('osc', 'load-scripts', 'ytdl'): print('opt', k, v, r, file=sys.stderr)
         assert m.mpv_initialize(s.h) >= 0
         if log: m.mpv_request_log_messages(s.h, b'v')
         else: m.mpv_request_log_messages(s.h, b'warn')

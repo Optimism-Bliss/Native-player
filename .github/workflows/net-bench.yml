@@ -25,7 +25,7 @@ jobs:
         with: { path: mpvbuild/out, key: mpv042-ff91-v1 }
       - if: steps.mpv.outputs.cache-hit != 'true'
         run: bash tool/open_probe/bench/build.sh $PWD/mpvbuild
-      - run: SIZE=1920x1080 RATE=10M bash tool/open_probe/clips.sh media && (cd media && ffmpeg -loglevel error -i film-end.mp4 -map 0 -c copy -movflags +faststart film-fast.mp4)
+      - run: REAL=1 bash tool/open_probe/clips.sh media
       - run: |
           sudo bash tool/open_probe/net.sh
           ROOT=$PWD/media ORIGIN_IP=127.0.0.1 CDN_IP=127.0.0.1 LOG=$PWD/req.log python3 tool/open_probe/srv.py & sleep 2
