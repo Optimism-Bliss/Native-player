@@ -37,3 +37,22 @@ ThemeData buildTheme() {
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
 }
+
+bool _warm = false;
+
+/// Lays out a line in each text style of the player's sheets, one at a time: the first text in a weight of the font has
+/// to load that one, and the first sheet that opens then does not wait for it.
+Future<void> warmUpText(TextTheme t) async {
+  if (_warm) return;
+  _warm = true;
+  for (final style in [t.bodyMedium, t.labelLarge, t.titleMedium, t.labelSmall, t.bodySmall, t.bodyLarge, t.titleSmall, t.titleLarge]) {
+    // (a task of the scheduler at idle priority would spin for as long as anything on the screen moves)
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    TextPainter(
+        text: TextSpan(text: 'Tiếng Việt ơưạảầẩẫậắằẳẵặẹẻẽềểễếệỉịọỏồổỗốộờởỡớợụủừửữứựỳỷỹỵ +0123456789', style: style),
+        textDirection: TextDirection.ltr,
+      )
+      ..layout()
+      ..dispose();
+  }
+}
