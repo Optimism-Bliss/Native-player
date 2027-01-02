@@ -333,6 +333,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (mounted) await show();
     } finally {
       _over--;
+      _window?.remember(); // a setting may have changed
       await _place();
       final said = _said;
       _said = null;
@@ -999,7 +1000,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _changeServer() async {
     unawaited(EpisodeNews.forget());
-    StartUp.forgetPage();
+    _window?.forget();
     await ServerStore.clear();
     // the web window closes with this screen: from here on the app's own window is all there is
     _over++;
@@ -1220,7 +1221,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           await _quitMobile();
         }
       case 'web-window':
-        StartUp.forgetPage();
+        _window?.forget();
         await WebWindow.setEnabled(!_external);
         if (mounted) _snack('Đã lưu — mở lại app để áp dụng');
       case 'tv-remote':
