@@ -10,15 +10,21 @@ adb install -r "$1" >/dev/null; adb reverse tcp:8766 tcp:8766; adb shell pm gran
 adb shell am start -n $A >/dev/null; sleep 12
 adb shell dumpsys jobscheduler $P | tr -d '\r' > out/job.txt
 ok "đã đặt lịch, sống qua khởi động lại" "grep -q 'EpisodeNewsJob' out/job.txt && grep -qi 'PERSISTED' out/job.txt"
-adb shell input keyevent HOME; sleep 2; adb shell am kill $P; sleep 2
+adb shell input keyevent HOME; for i in 1 2 3 4 5 6; do sleep 3; adb shell am kill $P; sleep 1; [ -z "$(adb shell pidof $P)" ] && break; done
 ok "app đã tắt" "[ -z \"\$(adb shell pidof $P)\" ]"
 cp tool/news_probe/items.json out/items; b=$(asks); job; n 1
 ok "có hỏi máy chủ kèm token" "[ \$(asks) -gt $b ] && tail -1 out/host.log | grep -q 'token=w2.0.0.1.abc'"
 ok "hai thông báo đúng chữ" "grep -q 'Tập 205–206 đã có để xem' out/noti-1.txt && grep -q 'Mùa 2 tập 3 đã có để xem' out/noti-1.txt && grep -q 'Phàm Nhân Tu Tiên' out/noti-1.txt"
 adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > out/thong-bao.png
-adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml out/u.xml >/dev/null
-xy=$(python3 -c "
-import re;s=open('out/u.xml',encoding='utf-8').read();m=re.search(r'text=\"Tiên Nghịch\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s);print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None")
+at() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml out/u.xml >/dev/null; python3 - "$1" <<'PY'
+import re,sys
+s=open('out/u.xml',encoding='utf-8').read(); m=re.search(r'text="'+sys.argv[1]+r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s)
+if m: print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2)
+PY
+}
+# Android 14+ gộp hai thông báo: mở nhóm ra
+g=$(at 2); [ -n "$g" ] && { adb shell input tap $g; sleep 2; adb exec-out screencap -p > out/mo-nhom.png; }
+xy=$(at "Tiên Nghịch")
 echo "chạm $xy"; adb shell input tap $xy; sleep 10; adb exec-out screencap -p > out/sau-khi-cham.png
 ok "chạm thông báo mở app đúng bộ" "grep -q 'LINK lúc mở: tv|凡人 & a|2026' out/host.log"
 n 2; ok "chạm rồi thì thông báo đó mất" "! grep -q 'Mùa 2 tập 3 đã' <(grep -v -i 'history\|archive' out/noti-2.txt | sed '/NotificationRecord/,\$!d' | sed '/mArchive/,\$d')"
@@ -31,6 +37,6 @@ ok "máy chủ từ chối thì thôi hỏi" "[ \$(asks) -eq $b ]"
 echo 200 > out/status; adb shell am force-stop $P; adb shell am start -n $A >/dev/null; sleep 10; b=$(asks); job
 ok "mở lại app thì hỏi tiếp" "[ \$(asks) -gt $b ]"
 echo off > out/mode; adb shell am force-stop $P; adb shell am start -n $A >/dev/null; sleep 10; adb shell dumpsys jobscheduler $P | tr -d '\r' > out/job2.txt
-ok "tắt thì bỏ lịch" "! sed -n '/Registered/,/Connectivity:/p' out/job2.txt | grep -q 'EpisodeNewsJob'"
+ok "tắt thì bỏ lịch" "grep -q 'JOB #.*/4711' out/job.txt && ! grep -q 'JOB #.*/4711' out/job2.txt"
 adb logcat -d | grep -i "EpisodeNews\|FATAL\|AndroidRuntime" | tail -30 > out/logcat.txt; cat out/host.log out/ket-qua.txt out/logcat.txt
 grep -q HỎNG out/ket-qua.txt && exit 1 || exit 0
