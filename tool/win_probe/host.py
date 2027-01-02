@@ -42,6 +42,7 @@ def note(m):
 
 life = ''
 page_cmd = ''
+page_size = ''
 
 # simulators in CI need many seconds to change apps: go by what the app reports, not by the clock
 def until(test, seconds=45):
@@ -97,6 +98,22 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'page.html'), 'rb').read()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        elif u.path in ('/size', '/pixel'):
+            global page_size
+            if 'set' in q:
+                page_size = q['set'][0]
+                return self.ok()
+            if u.path == '/pixel':
+                from PIL import ImageGrab
+                body = ' '.join(map(str, ImageGrab.grab().convert('RGB').getpixel((int(q['x'][0]), int(q['y'][0]))))).encode()
+            else:
+                body = page_size.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)

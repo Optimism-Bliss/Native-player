@@ -9,6 +9,6 @@ const call=m=>window.webviewAll?webviewAll.callHandler('torboxStrm',m).then(r=>l
 const cmd={multi:()=>call({v:1,type:'multiplay',items:['wide0000001','scop0000002','smal0000003','tenb0000004'].map(it)}),
   pick:()=>call({v:1,type:'play',queue:[it('scop0000009')],index:0,start:20}),
   state:()=>log('cỡ '+innerWidth+'x'+innerHeight+' dpr '+devicePixelRatio+' focus='+document.hasFocus()+' ô="'+q.value+'"')};
-const tick=()=>{s.textContent=innerWidth+' x '+innerHeight};addEventListener('resize',tick);tick();
+const tick=()=>{s.textContent=innerWidth+' x '+innerHeight;fetch('/size?set='+innerWidth+'x'+innerHeight)};addEventListener('resize',tick);tick();
 setInterval(async()=>{try{const c=await(await fetch('/page')).text();if(c&&cmd[c])cmd[c]()}catch{}},250);
 </script>

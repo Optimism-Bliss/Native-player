@@ -34,7 +34,34 @@ Future<void> shot(String n) async {
 
 Future<void> page(String cmd) => host('page', {'set': cmd});
 
+Future<String> ask(String path, [Map<String, String> q = const {}]) async {
+  final r = await (await _http.getUrl(Uri.parse('$base/$path').replace(queryParameters: q.isEmpty ? null : q))).close();
+  return (await r.transform(const SystemEncoding().decoder).join()).trim();
+}
+
 final _u = DynamicLibrary.open('user32.dll');
+final _client = _u.lookupFunction<Int32 Function(IntPtr, Pointer<Int32>), int Function(int, Pointer<Int32>)>('GetClientRect');
+final _toScreen = _u.lookupFunction<Int32 Function(IntPtr, Pointer<Int32>), int Function(int, Pointer<Int32>)>('ClientToScreen');
+
+/// Client area on the screen: left, top, width, height.
+List<int> client(int h) {
+  final r = calloc<Int32>(4), p = calloc<Int32>(2);
+  _client(h, r);
+  _toScreen(h, p);
+  final v = [p[0], p[1], r[2], r[3]];
+  calloc.free(r);
+  calloc.free(p);
+  return v;
+}
+
+/// The page fills [h] below [top], and is really drawn there: its red heading at the top, its blue box in the corner.
+Future<void> drawn(String what, int h, int top) async {
+  final c = client(h);
+  await wait(500);
+  final size = await ask('size'), head = await ask('pixel', {'x': '${c[0] + c[2] - 40}', 'y': '${c[1] + top + 8}'});
+  final corner = await ask('pixel', {'x': '${c[0] + c[2] - 6}', 'y': '${c[1] + c[3] - 6}'});
+  await check(what, size == '${c[2]}x${c[3] - top}' && head == '204 34 34' && corner == '34 102 204', 'vùng ${c[2]}x${c[3]}, trang $size, đầu [$head], góc [$corner]');
+}
 final _find = _u.lookupFunction<IntPtr Function(IntPtr, IntPtr, Pointer<Utf16>, Pointer<Utf16>), int Function(int, int, Pointer<Utf16>, Pointer<Utf16>)>('FindWindowExW');
 final _visible = _u.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsWindowVisible');
 final _rect = _u.lookupFunction<Int32 Function(IntPtr, Pointer<Int32>), int Function(int, Pointer<Int32>)>('GetWindowRect');
@@ -106,6 +133,10 @@ Future<void> run() async {
   await until(() => find('WebviewWindow', mainWindow) != 0, 30000);
   await wait(4000);
   await log('cửa sổ app ${rect(mainWindow)}');
+  await drawn('trang nằm ngay dưới thanh tiêu đề', mainWindow, 32);
+  final bar = client(mainWindow);
+  final colour = await ask('pixel', {'x': '${bar[0] + 700}', 'y': '${bar[1] + 16}'});
+  await check('thanh tiêu đề cùng màu nền trang', colour == '10 10 12', colour);
   await page('state');
   await shot('p1_trang');
   await page('multi');
@@ -116,6 +147,7 @@ Future<void> run() async {
 
   await openPicker('lần 1');
   final first = rect(picker);
+  await drawn('lần 1: trang vẽ đầy cửa sổ chọn phim', picker, 0);
   await key(0x58); // x: typed into the page
   await wait(300);
   await page('state');
@@ -133,6 +165,7 @@ Future<void> run() async {
   await wait(900);
   await page('state');
   await wait(600);
+  await drawn('kéo nhỏ: trang theo cỡ mới', picker, 0);
   await shot('p5_thu_nho');
   await page('pick');
   await until(() => !out);
@@ -155,8 +188,19 @@ Future<void> run() async {
   await until(() => !multi);
   await wait(2000);
   await check('đóng 4 ô: trang hiện lại đầy cửa sổ app', !multi && where == 'app' && _visible(find('WebviewWindow', mainWindow)) != 0);
-  await page('state');
+  await drawn('trang về đúng chỗ dưới thanh tiêu đề', mainWindow, 32);
   await shot('p7_ve_trang');
+  // the window restored, made smaller by its edge, and maximised again through the app's own buttons
+  await windowManager.unmaximize();
+  await wait(900);
+  await drawn('cửa sổ thường: trang vừa khít', mainWindow, 32);
+  await shot('p8_cua_so_thuong');
+  await windowManager.setSize(const Size(900, 600));
+  await wait(900);
+  await drawn('thu nhỏ cửa sổ app: trang theo', mainWindow, 32);
+  await windowManager.maximize();
+  await wait(900);
+  await drawn('phóng to lại', mainWindow, 32);
 
   await page('multi');
   await until(() => multi, 10000);
