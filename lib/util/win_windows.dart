@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-
 final class _MonitorInfo extends Struct {
   @Uint32()
   external int cbSize;

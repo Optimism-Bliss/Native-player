@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "WebView2EnvironmentOptions.h"
 #include "progress.h"
 #include "strconv.h"
 #include "utils.h"
@@ -153,15 +152,8 @@ void WebView::Create(std::function<void(HRESULT)> callback) {
   // WebView2 completions may arrive after the native window has closed. Each
   // callback holds only a weak reference, and promotes it on the platform thread.
   auto weak = weak_from_this();
-  ComPtr<ICoreWebView2EnvironmentOptions> made;  // EXPERIMENT
-  wchar_t flags[512] = L"";
-  if (GetEnvironmentVariableW(L"TBS_CO", flags, 512) != 0) {
-    auto options = Make<CoreWebView2EnvironmentOptions>();
-    options->put_AdditionalBrowserArguments(flags);
-    made = options;
-  }
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, user_data_folder_.c_str(), made.Get(),
+      nullptr, user_data_folder_.c_str(), nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [weak](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             auto self = weak.lock();

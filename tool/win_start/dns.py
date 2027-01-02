@@ -4,7 +4,7 @@ import ctypes, http.server, json, os, re, socket, statistics, struct, subprocess
 from ctypes import wintypes as w
 import psutil
 
-exe, runs = os.path.abspath(sys.argv[1]), int(sys.argv[2]); DELAY, UP = float(os.environ.get('DELAY', '.08')), os.environ['UPSTREAM']; asked, hits = [], []; wpad = ['answer']
+exe, runs = os.path.abspath(sys.argv[1]), int(sys.argv[2]); DELAY, UP = float(os.environ.get('DELAY', '.08')), os.environ['UPSTREAM']; asked, hits = [], []; wpad = ['answer']; known, near = {}, [False]  # near: the resolver remembers, as a router's or a provider's does
 NAME = 'may.nha-thu.net'
 
 
@@ -13,7 +13,8 @@ def one(s, data, peer):
     while data[i]: q.append(data[i + 1:i + 1 + data[i]].decode('latin1')); i += data[i] + 1
     kind = struct.unpack('>H', data[i + 1:i + 3])[0]; name = '.'.join(q).lower(); question = data[12:i + 5]; asked.append((time.time(), name, kind, peer[1]))
     if name == NAME:
-        time.sleep(DELAY); a = b'\xc0\x0c\0\1\0\1\0\0\0\2\0\4\x7f\0\0\1' if kind == 1 else b''
+        if not near[0] or time.time() - known.get(kind, 0) > 2: time.sleep(DELAY); known[kind] = time.time()
+        a = b'\xc0\x0c\0\1\0\1\0\0\0\2\0\4\x7f\0\0\1' if kind == 1 else b''
         return s.sendto(data[:2] + struct.pack('>HHHHH', 0x8180, 1, 1 if a else 0, 0, 0) + question + a, peer)
     if name.startswith('wpad'):
         if wpad[0] == 'silent': return
@@ -25,7 +26,7 @@ def one(s, data, peer):
 
 
 def serve():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 53)); s.ioctl(0x9800000C, False)  # a client that went away is no error
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 53)); print('name server is up', flush=True)
     while True:
         try: data, peer = s.recvfrom(4096); threading.Thread(target=one, args=(s, data, peer), daemon=True).start()
         except OSError as e: print('dns', e)
@@ -44,7 +45,7 @@ ps = lambda c: subprocess.run(['powershell', '-NoProfile', '-c', c], capture_out
 print(ps("Get-DnsClientServerAddress -AddressFamily IPv4 | ft InterfaceAlias,ServerAddresses | Out-String")); nic = ps("(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias"); print('nic', nic)
 ps(f"Set-DnsClientServerAddress -InterfaceAlias '{nic}' -ServerAddresses 127.0.0.1; Clear-DnsClientCache"); time.sleep(2)
 try: print('resolves', socket.getaddrinfo(NAME, 1)[0][4], [a[1:] for a in asked])
-except OSError as e: print('does not resolve', e)
+except OSError as e: print('does not resolve', e, flush=True); ps(f"Set-DnsClientServerAddress -InterfaceAlias '{nic}' -ResetServerAddresses"); sys.exit(1)
 pref = os.path.join(os.environ['APPDATA'], 'io.github.optimismbliss', 'TorBox STRM', 'shared_preferences.json'); os.makedirs(os.path.dirname(pref), exist_ok=True); json.dump({'flutter.server_url': f'http://{NAME}:18321/'}, open(pref, 'w'))
 u = ctypes.WinDLL('user32')
 
@@ -70,11 +71,11 @@ def start(env, tell=False):
 
 try:
     for _ in range(2): start({})
-    for state in ('answer', 'silent'):
-        wpad[0] = state; r = {'': [], '1': []}
-        for i in range(runs if state == 'answer' else 4):
+    for state in ('answer', 'near', 'silent'):
+        wpad[0] = 'silent' if state == 'silent' else 'answer'; near[0] = state == 'near'; r = {'': [], '1': []}
+        for i in range(runs if state != 'silent' else 3):
             for v in (('', '1') if i % 2 else ('1', '')): r[v].append(start({'TBS_DNS': v} if v else {}, i < 3))
-        for v, x in r.items(): print(f'KQ wpad={state} tra tên trước={"có" if v else "không"}:', 'hỏi trang', statistics.median(a for a, _ in x if a), [a for a, _ in x], 'vẽ', statistics.median(b for _, b in x if b), flush=True)
+        for v, x in r.items(): print(f'KQ {state} tra tên trước={"có" if v else "không"}:', 'hỏi trang', statistics.median(a for a, _ in x if a), [a for a, _ in x], 'vẽ', statistics.median(b for _, b in x if b), flush=True)
 finally:
     ps(f"Set-DnsClientServerAddress -InterfaceAlias '{nic}' -ResetServerAddresses")
 log = os.path.join(os.environ['LOCALAPPDATA'], 'TorBoxSTRM', 'torbox-strm.log'); print('\n'.join([l for l in open(log, encoding='utf8') if 'start-up' in l][-6:]))
