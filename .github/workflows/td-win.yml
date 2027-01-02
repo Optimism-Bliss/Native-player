@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: goc, ref: f1e5e32 }
+          - { name: goc, ref: f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05 }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
