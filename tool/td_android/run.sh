@@ -6,7 +6,7 @@ python3 tool/td_android/host.py out > out/host.log 2>&1 & H=$!
 sudo systemctl stop nginx apache2 2>/dev/null; nginx -c /tmp/td-nginx.conf; sleep 1
 bash tool/td_android/net.sh "$RTT"
 curl -sk -o /dev/null -w 'bat tay tcp %{time_connect} tls %{time_appconnect} tong %{time_total} h%{http_version}\n' https://127.0.0.1:8443/health || { cat /tmp/td-nginx.err; exit 1; }
-adb root; sleep 3; adb wait-for-device; adb shell settings put global package_verifier_enable 0; adb shell settings put secure immersive_mode_confirmations confirmed
+adb root; sleep 3; adb wait-for-device; for i in $(seq 60); do adb shell pm path android 2>/dev/null | grep -q package: && adb shell cmd activity help >/dev/null 2>&1 && break; sleep 5; done; sleep ${CALM:-0}; adb shell pm path android; adb shell settings put global package_verifier_enable 0; adb shell settings put secure immersive_mode_confirmations confirmed
 for v in "$@"; do ls -l apk/$v.apk; adb install -r -g "apk/$v.apk"; done
 sleep ${SETTLE:-20}
 python3 -u tool/td_android/drive.py "$COLD" "$WARM" "$@"

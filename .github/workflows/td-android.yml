@@ -89,7 +89,7 @@ jobs:
           which nginx || { sudo apt-get update -q; sudo apt-get install -yq nginx; }
           if [ -n "${{ matrix.r.video }}" ]; then sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null; fi
       - uses: reactivecircus/android-emulator-runner@v2
-        env: { VIDEO: '${{ matrix.r.video }}', CHECK: '${{ matrix.r.check }}', TRACE: '${{ matrix.r.trace }}', TD_SERVERS: "${{ matrix.r.servers || 'cũ' }}", TD_DEXOPT: '${{ matrix.r.dexopt }}' }
+        env: { VIDEO: '${{ matrix.r.video }}', CHECK: '${{ matrix.r.check }}', TRACE: '${{ matrix.r.trace }}', CALM: '${{ matrix.r.calm || 0 }}', TD_SERVERS: "${{ matrix.r.servers || 'cũ' }}", TD_DEXOPT: '${{ matrix.r.dexopt }}' }
         with:
           api-level: ${{ matrix.r.api }}
           target: google_apis
