@@ -93,6 +93,17 @@ elif scenario == 'quyen-1':
     start(); time.sleep(20); look('1'); start(True); time.sleep(20); look('2')
 elif scenario == 'quyen-2':
     start(True); time.sleep(20); look('1'); start(); time.sleep(20); look('2')
+elif scenario == 'an':  # the first copy shows no window (closing slowly)
+    start(); time.sleep(15); look('1')
+    for h, c, t, p, v in windows(): u.ShowWindow(h, 0)
+    start(); time.sleep(25); look('2')
+elif scenario == 'khoa-cam':  # the lock cannot be opened (the first copy has other rights)
+    k = ctypes.WinDLL('kernel32', use_last_error=True); a = ctypes.WinDLL('advapi32')
+    class SA(ctypes.Structure): _fields_ = [('n', w.DWORD), ('sd', ctypes.c_void_p), ('i', w.BOOL)]
+    sd = ctypes.c_void_p(); a.ConvertStringSecurityDescriptorToSecurityDescriptorW('D:(D;;GA;;;WD)', 1, ctypes.byref(sd), None)
+    sa = SA(ctypes.sizeof(SA), sd, False); k.CreateMutexW.restype = ctypes.c_void_p
+    m = k.CreateMutexW(ctypes.byref(sa), False, 'Local\\TorBoxSTRM.running'); print('lock', bool(m))
+    start(); time.sleep(15); look('1'); start(); time.sleep(20); look('2'); start(); time.sleep(20); look('3')
 for root in (os.environ['LOCALAPPDATA'], os.environ['APPDATA'], os.environ['TEMP']):
     for d, _, fs in os.walk(root):
         for f in fs:
