@@ -100,16 +100,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: 'do-${{ matrix.mode }}', path: 'out*' }
   ten:
+    needs: build
     strategy: { fail-fast: false, matrix: { may: [1, 2] } }
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-ten, path: app, run-id: 53349014495, github-token: '${{ github.token }}' }
+        with: { name: app-moi, path: app }
       - shell: pwsh
         run: |
           $env:PYTHONUTF8 = 1; pip install -q psutil
           $env:UPSTREAM = (Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses } | Select-Object -First 1).ServerAddresses[0]; "upstream $env:UPSTREAM"
           reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /s | Select-String 'Auto|Proxy|DefaultConnection'
-          python tool/win_start/dns.py app/TorBoxSTRM.exe 7
+          python tool/win_start/dns.py app/TorBoxSTRM.exe 6

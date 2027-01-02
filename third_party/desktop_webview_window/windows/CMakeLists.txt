@@ -57,7 +57,7 @@ set_target_properties(dww_webview2 PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${WEBVIEW2_SDK_DIR}/build/native/include"
         INTERFACE_LINK_LIBRARIES version)
 
-target_link_libraries(${PLUGIN_NAME} PRIVATE dww_webview2 uxtheme dwmapi advapi32 comctl32 uiautomationcore)
+target_link_libraries(${PLUGIN_NAME} PRIVATE dww_webview2 uxtheme dwmapi advapi32 comctl32 uiautomationcore winhttp)
 
 # List of absolute paths to libraries that should be bundled with the plugin
 set(desktop_webview_window_bundled_libraries

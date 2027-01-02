@@ -1,7 +1,11 @@
+#include <winsock2.h>  // before windows.h
+#include <ws2tcpip.h>
+
 #include "start_up.h"
 
 #include <desktop_webview_window/early_browser.h>
 
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -91,6 +95,40 @@ bool Parse(const std::string& text, Note* note) {
          !note->field[Note::kProfile].empty() && !note->field[Note::kUrl].empty();
 }
 
+DWORD WINAPI LookUp(void* param) {
+  const std::unique_ptr<std::wstring> host(static_cast<std::wstring*>(param));
+  WSADATA data;
+  if (::WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+    return 0;
+  }
+  ADDRINFOW* found = nullptr;
+  if (::GetAddrInfoW(host->c_str(), nullptr, nullptr, &found) == 0) {
+    ::FreeAddrInfoW(found);
+  }
+  ::WSACleanup();
+  Mark("name");
+  return 0;
+}
+
+// Asks for the address of the page's server while the browser starts. Hardly
+// anybody else asks for it, so the name server at hand (the router's, the
+// provider's) has to go and fetch it. The browser asks that one itself, never
+// Windows, and has the answer at once then.
+void LookUpServer(const std::string& url) {
+  const size_t scheme = url.find("://");
+  if (scheme == std::string::npos) {
+    return;
+  }
+  const size_t from = scheme + 3;
+  const std::string name = url.substr(from, url.find_first_of(":/?#", from) - from);
+  auto host = std::make_unique<std::wstring>(name.begin(), name.end());
+  HANDLE thread = ::CreateThread(nullptr, 0, LookUp, host.get(), 0, nullptr);
+  if (thread != nullptr) {
+    host.release();
+    ::CloseHandle(thread);
+  }
+}
+
 // Of a library the pages it runs from, of another file what the cache holds.
 void Fetch(const std::wstring& path, bool library) {
   HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
@@ -177,6 +215,9 @@ bool OpenPage(HWND window, int top) {
     return false;
   }
   Write(NotePath(), std::string(1, kTried));
+  if (::GetEnvironmentVariableW(L"TBS_KHONG_TEN", nullptr, 0) == 0) {  // EXPERIMENT
+    LookUpServer(note.field[Note::kUrl]);
+  }
   const DWWEarlyBrowser browser = {window,
                                    top,
                                    kPage,

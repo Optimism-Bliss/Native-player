@@ -7,6 +7,7 @@
 #include <tchar.h>
 #include <windows.h>
 #include <shobjidl.h>
+#include <winhttp.h>
 
 #include <cassert>
 #include <map>
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "WebView2EnvironmentOptions.h"
 #include "progress.h"
 #include "strconv.h"
 #include "utils.h"
@@ -82,6 +84,28 @@ constexpr wchar_t kTellPainted[] = LR"(
     post('@painted');
   }).observe({type: 'paint', buffered: true});
 })";
+
+// Unless told otherwise, Windows has programs look for a proxy on the network by
+// themselves. The browser does so at every start and holds back its first
+// request meanwhile, a whole second where nobody answers; nothing else in the
+// application would use such a proxy. One that somebody has set is used.
+const std::wstring& BrowserArguments() {
+  // Once: browsers of one profile must be started alike.
+  static const std::wstring arguments = []() -> std::wstring {
+    wchar_t forced[256] = L"";  // EXPERIMENT
+    if (GetEnvironmentVariableW(L"TBS_CO", forced, 256) != 0) return forced;
+    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG proxy{};
+    if (!WinHttpGetIEProxyConfigForCurrentUser(&proxy)) return L"";
+    const bool only_search =
+        proxy.fAutoDetect && !proxy.lpszAutoConfigUrl && !proxy.lpszProxy;
+    for (HGLOBAL text : {proxy.lpszAutoConfigUrl, proxy.lpszProxy,
+                         proxy.lpszProxyBypass}) {
+      if (text) GlobalFree(text);
+    }
+    return only_search ? L"--no-proxy-server" : L"";
+  }();
+  return arguments;
+}
 
 // 0 when no response arrived.
 int HttpStatus(ICoreWebView2NavigationCompletedEventArgs* args) {
@@ -152,8 +176,13 @@ void WebView::Create(std::function<void(HRESULT)> callback) {
   // WebView2 completions may arrive after the native window has closed. Each
   // callback holds only a weak reference, and promotes it on the platform thread.
   auto weak = weak_from_this();
+  auto environment_options = Make<CoreWebView2EnvironmentOptions>();
+  if (environment_options) {
+    environment_options->put_AdditionalBrowserArguments(
+        BrowserArguments().c_str());
+  }
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, user_data_folder_.c_str(), nullptr,
+      nullptr, user_data_folder_.c_str(), environment_options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [weak](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             auto self = weak.lock();
