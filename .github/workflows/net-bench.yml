@@ -1,0 +1,36 @@
+name: Net bench
+
+# Test branch only: libmpv (0.42, FFmpeg 9.1) opening and seeking over a slow network, setting by setting.
+on:
+  push:
+    branches: ['test/td-phim']
+    paths: ['tool/open_probe/bench/**', '.github/workflows/net-bench.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ffmpeg ethtool nasm ninja-build libass-dev libssl-dev pkg-config python3-pip >/dev/null
+          pip install --break-system-packages -q meson jinja2
+          (cd tool/open_probe; openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null)
+      - uses: actions/cache@v4
+        id: mpv
+        with: { path: mpvbuild/out, key: mpv042-ff91-v1 }
+      - if: steps.mpv.outputs.cache-hit != 'true'
+        run: bash tool/open_probe/bench/build.sh $PWD/mpvbuild
+      - run: SIZE=1920x1080 RATE=10M bash tool/open_probe/clips.sh media && (cd media && ffmpeg -loglevel error -i film-end.mp4 -map 0 -c copy -movflags +faststart film-fast.mp4)
+      - run: |
+          sudo bash tool/open_probe/net.sh
+          ROOT=$PWD/media ORIGIN_IP=127.0.0.1 CDN_IP=127.0.0.1 LOG=$PWD/req.log python3 tool/open_probe/srv.py & sleep 2
+          export LD_LIBRARY_PATH=$PWD/mpvbuild/out/lib:$PWD/mpvbuild/out/lib/x86_64-linux-gnu LIBMPV=$PWD/mpvbuild/out/lib/libmpv.so.2 LOG=$PWD/req.log
+          bash tool/open_probe/bench/batch.sh 2>&1 | tee bench.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: bench, path: bench.txt }

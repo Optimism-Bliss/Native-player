@@ -3,7 +3,7 @@
 set -e
 D=$1; mkdir -p "$D"; cd "$D"
 F="ffmpeg -hide_banner -loglevel error -y"
-$F -f lavfi -i "testsrc2=s=1280x720:r=24:d=30,noise=alls=18:allf=t" -f lavfi -i "sine=f=440:r=48000:d=30" -c:v libx264 -preset ultrafast -b:v 6M -maxrate 7M -bufsize 12M \
+$F -f lavfi -i "testsrc2=s=${SIZE:-1280x720}:r=24:d=30,noise=alls=18:allf=t" -f lavfi -i "sine=f=440:r=48000:d=30" -c:v libx264 -preset ${PRESET:-ultrafast} -b:v ${RATE:-6M} -maxrate ${RATE:-6M} -bufsize 20M \
   -x264-params "keyint=120:min-keyint=120:scenecut=0" -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a aac -b:a 128k base.mkv
 for l in vi en ja; do for i in $(seq 0 299); do t=$((i*3)); printf '%d\n%02d:%02d:%02d,000 --> %02d:%02d:%02d,500\n%s câu %d\n\n' $((i+1)) $((t/3600)) $((t/60%60)) $((t%60)) $((t/3600)) $((t/60%60)) $((t%60+2)) $l $i; done > $l.srt; done
 $F -stream_loop 29 -i base.mkv -i vi.srt -i en.srt -i ja.srt -map 0:v -map 0:a -map 0:a -map 1 -map 2 -map 3 -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn \
