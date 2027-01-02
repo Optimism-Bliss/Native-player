@@ -3,6 +3,8 @@ package io.github.optimismbliss.torbox_strm_player
 import android.app.ActivityManager
 import android.app.Application
 import com.alexmercerind.media_kit_libs_android_video.MediaKitLibsAndroidVideoPlugin
+import com.alexmercerind.mediakitandroidhelper.MediaKitAndroidHelper
+import com.github.dart_lang.jni.JniPlugin
 import io.flutter.FlutterInjector
 import kotlin.concurrent.thread
 
@@ -15,9 +17,14 @@ class App : Application() {
         if (state.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
         FlutterInjector.instance().flutterLoader().startInitialization(this)
         thread {
-            // The first object of this class loads libmpv (19 MB); Flutter makes one in a moment, on the main thread.
-            // One after the other: libraries are loaded one at a time, and the main thread waits for Flutter's.
-            MediaKitLibsAndroidVideoPlugin()
+            // Each of these classes loads a library when it is first touched, libmpv (19 MB) among them, and Flutter
+            // touches them in a moment on the main thread. Libraries are loaded one at a time: the big ones of the
+            // browser engine come after them, or the main thread would wait for those too.
+            runCatching {
+                JniPlugin()
+                MediaKitLibsAndroidVideoPlugin()
+                MediaKitAndroidHelper.setApplicationContextJava(this)
+            }
             PageStart.warmUp(this)
         }
     }
