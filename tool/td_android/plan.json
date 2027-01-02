@@ -8,25 +8,38 @@
   },
   {
    "name": "moi",
-   "ref": "fd54ceddcb3413e21dcdade294658da70986318f",
-   "args": "",
-   "env": ""
-  },
-  {
-   "name": "cu",
-   "ref": "6a5bc5990249bb417484e245906d20ad9b576111",
+   "ref": "ed1d6cf2f93d781b3894c0ebe96311e10095ade9",
    "args": "",
    "env": ""
   }
  ],
  "runs": [
   {
-   "name": "a14",
+   "name": "a16",
+   "api": 36,
+   "cold": 9,
+   "warm": 3,
+   "apps": "goc moi",
+   "trace": "1",
+   "servers": "c\u0169 m\u1edbi"
+  },
+  {
+   "name": "a14-2nhan",
    "api": 34,
-   "cold": 11,
+   "cores": 2,
+   "ram": "2048M",
+   "cold": 8,
    "warm": 0,
-   "apps": "goc cu moi",
-   "trace": "1"
+   "apps": "goc moi",
+   "servers": "c\u0169 m\u1edbi"
+  },
+  {
+   "name": "kiem",
+   "api": 34,
+   "cold": 1,
+   "warm": 0,
+   "apps": "moi",
+   "check": "moi"
   }
  ]
 }
