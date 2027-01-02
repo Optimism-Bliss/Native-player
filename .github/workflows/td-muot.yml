@@ -92,7 +92,7 @@ jobs:
           flutter build windows --release --no-pub -t lib/bench_main.dart && cp -r build/windows/x64/runner/Release ra-moi
           (cd ../goc && flutter build windows --release --no-pub -t lib/bench_main.dart) && cp -r ../goc/build/windows/x64/runner/Release ra-goc
       - run: |
-          for i in $(seq 1 40); do gh run download ${{ github.run_id }} -n film 2>/dev/null && break; sleep 15; done; ls -la film.mkv
+          gh run download 53336085813 -n film; ls -la film.mkv
         env: { GH_TOKEN: '${{ github.token }}' }
       - shell: pwsh
         run: |
