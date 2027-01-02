@@ -239,7 +239,7 @@ class PlaybackController {
           final jump = _point.update(p);
           if (opening.value && _point.running && _shown) opening.value = false;
           if (_reopens > 0 && _playsWell) _reopens = 0;
-          if (_lastDuration > Duration.zero && _lastDuration - p < const Duration(minutes: 9)) unawaited(_openNextAhead(p));
+          if (_lastDuration > Duration.zero && _lastDuration - p < const Duration(minutes: 9)) _openNextAhead(p);
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -476,54 +476,23 @@ class PlaybackController {
     );
   }
 
-  /// The next episode is open in mpv already, behind this one.
-  bool _nextOpen = false;
-  bool _openingNext = false;
+  late final NextInMpv? _nextInMpv = switch (player.platform) {
+    final NativePlayer mpv when !Platform.isIOS => NextInMpv(prop: prop, setAll: mpv.setProperties, command: mpv.command),
+    _ => null,
+  };
 
-  /// From here on to the end, in time as watched.
-  static const _nextOpenFrom = Duration(minutes: 2);
-
-  /// Towards the end, once mpv has all of this episode, it opens the next one behind it and reads the first half minute:
-  /// [_open] then finds it ready (mpv's `prefetch-playlist`). Whatever else is opened instead, mpv lets it go.
-  Future<void> _openNextAhead(Duration position) async {
-    final left = (_lastDuration - position) * (1 / max(player.state.rate, .25));
-    // gone back to an earlier scene: this film is the one to read ahead again
-    if (_nextOpen && left > _nextOpenFrom * 2) _nextTaken();
-    if (left > _nextOpenFrom || left <= Duration.zero || _nextOpen || _openingNext || !hasNext || !_shown) return;
-    final native = player.platform;
-    if (native is! NativePlayer || Platform.isIOS || !PlayerSettings.autoNext || WatchGuard.instance.sleepAtEnd.value) return;
-    final url = _urlOf(request.queue[index.value + 1]);
-    if (!url.path.contains('/s/')) return; // asking an addon for a source may start a download there
-    _openingNext = true;
+  void _openNextAhead(Duration position) {
     final generation = _openGeneration;
-    bool stale() => _disposed || generation != _openGeneration;
-    try {
-      final cached = double.tryParse(await prop('demuxer-cache-time')) ?? 0;
-      if (stale() || _lastDuration - Duration(seconds: cached.round()) > const Duration(seconds: 3)) return;
-      if (await prop('demuxer-cache-idle') != 'yes' || stale()) return;
-      final link = await FilmLinks.instance.forPlayer(url, ahead: true);
-      if (stale()) return;
-      _nextOpen = true;
-      // it stays there until it is asked for: [_onCompleted] decides what comes at the end
-      await native.setProperties({'keep-open': 'always', 'cache-secs': '30', 'prefetch-playlist': 'yes'});
-      if (!stale()) await native.command(['loadfile', link, 'append']);
-      appLog('next: mở sẵn trong trình phát');
-    } catch (e) {
-      appLog('next: $e');
-    } finally {
-      // not yet: looked at again in a moment, not with every picture
-      Timer(const Duration(seconds: 2), () => _openingNext = false);
-    }
-  }
-
-  /// This film is over or left: mpv goes back to how it reads a film by itself.
-  void _nextTaken() {
-    if (!_nextOpen) return;
-    _nextOpen = false;
-    final native = player.platform;
-    if (native is NativePlayer) {
-      unawaited(native.setProperties({'keep-open': 'yes', 'cache-secs': PlayerHost.cacheSecs, 'prefetch-playlist': 'no'}));
-    }
+    final next = hasNext && _shown && PlayerSettings.autoNext && !WatchGuard.instance.sleepAtEnd.value ? _urlOf(request.queue[index.value + 1]) : null;
+    unawaited(
+      _nextInMpv?.onPosition(
+        left: (_lastDuration - position) * (1 / max(player.state.rate, .25)),
+        length: _lastDuration,
+        // not from an addon: asking it for a source may start a download there
+        address: next == null || !next.path.contains('/s/') ? null : () => FilmLinks.instance.forPlayer(next, ahead: true),
+        stale: () => _disposed || generation != _openGeneration,
+      ),
+    );
   }
 
   /// Position the current file was asked to start at.
@@ -598,7 +567,7 @@ class PlaybackController {
         await _leavePreviousFile();
         if (stale()) return;
       }
-      _nextTaken();
+      unawaited(_nextInMpv?.release());
       if (again) FilmLinks.instance.forget(url);
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
       bool alive() => !stale();
@@ -1786,9 +1755,7 @@ class PlaybackController {
       final n = player.platform;
       if (n is NativePlayer) {
         n.onTracksKnown = null;
-        // mpv keeps what it has opened ahead until it opens something else
-        if (_nextOpen) await n.command(['loadfile', 'memory://', 'replace']);
-        _nextTaken();
+        await _nextInMpv?.drop();
         await n.setProperty('secondary-sid', 'no');
         if (_soundOnly) _pictureWhenSeen(n);
       }
