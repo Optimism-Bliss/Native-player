@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
@@ -361,6 +362,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideTimer?.cancel();
     _seekFlashTimer?.cancel();
     _levelTimer?.cancel();
+    _pressTimer?.cancel();
     for (final s in [_playingSub, _shapeSub, _volumeSub, _rateSub]) {
       s?.cancel();
     }
@@ -1164,8 +1166,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         onSeek: c.player.seek,
         onHold: _onHold,
         onTap: () => _showOverlay(!_overlay),
-        onDoubleTapDown: (d) {
-          if (!PlayerSettings.doubleTapSeek) return;
+        // null: a tap need not wait to see whether it becomes a double one
+        onDoubleTapDown: !PlayerSettings.doubleTapSeek ? null : (d) {
           final width = MediaQuery.sizeOf(context).width;
           final x = d.localPosition.dx;
           if (x < width * 0.4) {
@@ -1186,13 +1188,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        c.player.playOrPause();
-        _showOverlay();
-        _focus.requestFocus();
-      },
-      onDoubleTap: _toggleFullscreen,
+      onTapDown: (d) => _onPress(d.localPosition),
+      onTapUp: (_) => _awaitSecondPress(),
     );
+  }
+
+  /// The last press of the mouse on the picture, for as long as another one would make it a double click, and whether
+  /// the film was playing before it.
+  ({Offset at, bool playing})? _press;
+  Timer? _pressTimer;
+
+  /// A press on the picture stops or starts the film at once: waiting for a second one first, as a recognizer of both
+  /// has to, costs 0.3 s every time. When it does come, the film goes back to what it was doing before the first one.
+  void _onPress(Offset at) {
+    final first = _press;
+    if (first != null && (at - first.at).distance < kDoubleTapSlop) {
+      _press = null;
+      unawaited(first.playing ? c.player.play() : c.player.pause());
+      unawaited(_toggleFullscreen());
+      return;
+    }
+    _press = (at: at, playing: c.player.state.playing);
+    _awaitSecondPress();
+    unawaited(c.player.playOrPause());
+    _showOverlay();
+    _focus.requestFocus();
+  }
+
+  void _awaitSecondPress() {
+    _pressTimer?.cancel();
+    _pressTimer = Timer(kDoubleTapTimeout, () => _press = null);
   }
 
   Widget _centerStatus() {
@@ -1727,9 +1752,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final text = Theme.of(context).textTheme;
     // as fine as the bar can be seen to move
     final pixels = View.of(context).physicalSize.width;
+    final chapters = _skip?.chapters;
     return FilmClock(
       player: c.player,
       shown: _shown,
+      also: chapters,
       builder: (context, clock) {
         PlayerState film() => c.player.state;
         return Column(
@@ -1759,13 +1786,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 final s = film();
                 final step = s.duration.inMilliseconds / pixels;
                 int pixel(Duration d) => step > 0 ? d.inMilliseconds ~/ step : 0;
-                return (s.position.inSeconds, pixel(s.position), pixel(s.buffer), s.duration, s.buffering);
+                return (s.position.inSeconds, pixel(s.position), pixel(s.buffer), s.duration, s.buffering, chapters?.value);
               },
               builder: (context, _) => PlayerProgressBar(
                 position: film().position,
                 duration: film().duration,
                 buffer: film().buffer,
                 buffering: film().buffering,
+                chapters: chapters?.value ?? const [],
                 onSeek: (d) {
                   c.player.seek(d);
                   _restartHideTimer();
