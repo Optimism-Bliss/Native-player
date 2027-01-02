@@ -18,3 +18,17 @@ for lim in 0 40 12; do
   [ $lim = 40 ] || for i in 1 2 3; do inroot $PWD/relay_bench https://127.0.0.1:18443/s/film; done
   kill $P; wait $P 2>/dev/null
 done
+# ước lượng: một kết nối so với nhiều kết nối khi đường xa và rớt gói (100 ms đi về, rớt 0,3% mỗi chiều)
+node srv.js 18080 0 300 0 > srv.log 2>&1 & P=$!; sleep 1
+sudo tc qdisc add dev lo root netem delay 50ms loss 0.3% limit 100000 || exit 0
+sudo sysctl -q net.ipv4.tcp_congestion_control; sysctl net.ipv4.tcp_rmem
+for cc in cubic bbr; do
+  sudo modprobe tcp_bbr 2>/dev/null; sudo sysctl -q -w net.ipv4.tcp_congestion_control=$cc || continue
+  kill $P; wait $P 2>/dev/null; node srv.js 18080 0 300 0 > srv.log 2>&1 & P=$!; sleep 1
+  for n in 1 2 4 8; do
+    S=$((300*1048576)); K=$((S/n)); T0=$(date +%s.%N); PIDS=
+    for i in $(seq 0 $((n-1))); do timeout 40 curl -s -o /dev/null -w '%{size_download}\n' -r $((i*K))-$(((i+1)*K-1)) --max-time 15 http://127.0.0.1:18080/cdn/film >> n.$cc.$n & PIDS="$PIDS $!"; done; wait $PIDS
+    T1=$(date +%s.%N); echo "== $cc, $n kết nối: $(awk -v a=$T0 -v b=$T1 '{s+=$1} END {printf "%.1f MB/s", s/1048576/(b-a)}' n.$cc.$n)"
+  done
+done
+sudo tc qdisc del dev lo root; kill $P; true
