@@ -97,7 +97,10 @@ Future<Session> open(String name, List<String> files, {int start = 0, bool tls =
     }
     // the certificate of the test server is its own
     final p = (await PlayerHost.existing!).player.platform;
-    if (p is NativePlayer) unawaited(p.setProperty('tls-verify', 'no'));
+    if (p is NativePlayer) {
+      unawaited(p.setProperty('tls-verify', 'no'));
+      unawaited(p.setProperty('log-file', '${(await getApplicationSupportDirectory()).path}/mpv.log'));
+    }
   }
   while (!c.initialized) {
     await wait(5);
@@ -107,14 +110,23 @@ Future<Session> open(String name, List<String> files, {int start = 0, bool tls =
   return Session(c, remote, watch);
 }
 
-/// The film plays from about [from].
+/// The film plays from about [from]: mpv is done seeking and its clock moves on (it tells the place asked for long
+/// before there is a picture).
 Future<void> moving(PlaybackController c, Duration from) async {
   final limit = Stopwatch()..start();
+  var last = '';
   while (limit.elapsed < const Duration(seconds: 40)) {
     final s = c.player.state;
-    if (!c.opening.value && !s.buffering && s.position > Duration.zero && (s.position - from).inSeconds.abs() < 15) return;
     if (c.error.value != null) return say('!! ${c.error.value}');
-    await wait(5);
+    final near = s.position > Duration.zero && (s.position - from).inSeconds.abs() < 15;
+    if (c.isMedia3) {
+      if (!c.opening.value && !s.buffering && near) return;
+    } else if (near && await c.prop('seeking') == 'no') {
+      final now = await c.prop('time-pos');
+      if (last.isNotEmpty && now != last) return;
+      last = now;
+    }
+    await wait(4);
   }
   await say('!! no picture');
 }
@@ -193,9 +205,9 @@ Future<void> run() async {
     final v = e.value.toList()..sort();
     await say('RESULT ${e.key.padRight(26)} ${v[v.length ~/ 2]} ms  ($v)');
   }
-  final log = File(logFilePath);
-  if (await log.exists()) {
-    final req = await _http.postUrl(Uri.parse('http://127.0.0.1:8765/upload?name=app.log'));
+  for (final (name, log) in [('app.log', File(logFilePath)), ('mpv.log', File('${(await getApplicationSupportDirectory()).path}/mpv.log'))]) {
+    if (!await log.exists()) continue;
+    final req = await _http.postUrl(Uri.parse('http://127.0.0.1:8765/upload?name=$name'));
     req.add(await log.readAsBytes());
     await (await req.close()).drain<void>();
   }
