@@ -49,4 +49,33 @@ void main() {
     await const SkipMarks().save('bo-a');
     expect((await SkipMarks.load('bo-a')).introStart, isNull);
   });
+
+  group('times from the server', () {
+    const d = Duration(minutes: 20);
+    List<SkipSegment> of(List<Object?> raw) => segmentsFromServer(raw, d);
+    Map<String, Object?> part(String kind, num start, num? end) => {'kind': kind, 'start': start, 'end': end};
+
+    test('an ending where endings are: the times fit this file', () {
+      final s = of([part('recap', 0, 30.5), part('intro', 0, 127), part('outro', 1068, null)]);
+      expect(s.map((x) => '$x'), ['recap 0-30', 'intro 0-127', 'outro 1068-1200']);
+      expect(s.every((x) => x.sure), isTrue);
+    });
+
+    test('made for another cut, or no ending to check with: a button, no jump', () {
+      expect(of([part('intro', 0, 90), part('outro', 300, null)]).map((x) => '$x ${x.sure}'), ['intro 0-90 false']);
+      expect(of([part('intro', 0, 90), part('outro', 1400, null)]).map((x) => '$x ${x.sure}'), ['intro 0-90 false']);
+      expect(of([part('intro', 0, 90)]).single.sure, isFalse);
+    });
+
+    test('nonsense is dropped', () {
+      expect(of([part('intro', 900, 990), part('intro', 9, 5), part('preview', 0, 9), {'kind': 'intro'}, 'x', null]), isEmpty);
+      expect(segmentsFromServer(null, d), isEmpty);
+      expect(segmentsFromServer([part('intro', 0, 90)], Duration.zero), isEmpty);
+    });
+
+    test('marks set by hand win, part by part', () {
+      const marks = SkipMarks(introEnd: Duration(seconds: 60));
+      expect(marks.apply(of([part('intro', 0, 127), part('outro', 1068, null)]), d).map((x) => '$x'), ['outro 1068-1200', 'intro 0-60']);
+    });
+  });
 }

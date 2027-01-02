@@ -25,6 +25,29 @@ class WatchTarget {
   }
 
   Map<String, Object?> toJson() => {'url': url.toString(), 'token': token};
+
+  /// One request with the player's token; [body] = POST. null = network error. Never throws.
+  Future<({int status, Object? json})?> call(Uri to, {Object? body, bool read = false}) async {
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await (body == null ? http.getUrl(to) : http.postUrl(to)).timeout(const Duration(seconds: 8));
+      req.headers.set('X-Watch-Token', token);
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final res = await req.close().timeout(const Duration(seconds: 12));
+      if (!read || res.statusCode >= 300) {
+        await res.drain<void>();
+        return (status: res.statusCode, json: null);
+      }
+      return (status: res.statusCode, json: jsonDecode(await utf8.decodeStream(res).timeout(const Duration(seconds: 12))));
+    } catch (_) {
+      return null;
+    } finally {
+      http.close(force: true);
+    }
+  }
 }
 
 /// Platform name for the server's statistics.
@@ -138,22 +161,10 @@ class WatchSync {
 
   /// true = accepted, false = rejected (bad token…: dropped), null = network / server error (retry later).
   static Future<bool?> _post(WatchTarget t, Map<String, Object?> body) async {
-    final http = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    try {
-      final req = await http.postUrl(t.url).timeout(const Duration(seconds: 8));
-      req.headers.contentType = ContentType.json;
-      req.headers.set('X-Watch-Token', t.token);
-      req.add(utf8.encode(jsonEncode(body)));
-      final res = await req.close().timeout(const Duration(seconds: 8));
-      await res.drain<void>();
-      if (res.statusCode >= 500) return null;
-      if (res.statusCode >= 400) appLog('watch report: HTTP ${res.statusCode}');
-      return res.statusCode < 300;
-    } catch (_) {
-      return null;
-    } finally {
-      http.close(force: true);
-    }
+    final res = await t.call(t.url, body: body);
+    if (res == null || res.status >= 500) return null;
+    if (res.status >= 400) appLog('watch report: HTTP ${res.status}');
+    return res.status < 300;
   }
 
   static Future<void> _enqueue(WatchTarget t, Map<String, Object?> body) async {

@@ -109,7 +109,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
           ),
           _switch(
             'Tự bỏ qua mở đầu / kết phim',
-            'Theo tên chương trong file hoặc mốc đã đánh dấu cho bộ (nút ⋯ trong trình phát). Tắt: chỉ hiện nút để bấm',
+            'Theo mốc đã đánh dấu cho bộ (nút ⋯ trong trình phát), tên chương trong file, hoặc mốc cộng đồng khi khớp với file. Tắt: chỉ hiện nút để bấm',
             PlayerSettings.autoSkip,
             (v) => _set(() => PlayerSettings.autoSkip = v),
             icon: IconsaxPlusLinear.forward,

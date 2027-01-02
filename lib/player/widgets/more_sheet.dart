@@ -115,6 +115,14 @@ class _MoreSheetState extends State<_MoreSheet> {
       if (m.introEnd != null) 'mở đầu tới ${formatDuration(m.introEnd!)}',
       if (m.outroLeft != null) 'kết phim ${formatDuration(m.outroLeft!)} cuối',
     ].join(' · ');
+    final given = [
+      for (final s in skip.community)
+        switch (s.kind) {
+          SkipKind.recap => 'tóm tắt tới ${formatDuration(s.end)}',
+          SkipKind.intro => 'mở đầu ${formatDuration(s.start)}–${formatDuration(s.end)}',
+          SkipKind.outro => 'kết phim từ ${formatDuration(s.start)}',
+        },
+    ].join(' · ');
     final early = now >= const Duration(seconds: 5) && now <= const Duration(minutes: 15) && now < total;
     final late = total > Duration.zero && now > total * 0.5 && now < total;
     return [
@@ -124,7 +132,9 @@ class _MoreSheetState extends State<_MoreSheet> {
         child: Text(
           known.isNotEmpty
               ? 'Đã đánh dấu cho cả bộ: $known'
-              : 'File có tên chương thì nút tự hiện. Nếu không, đánh dấu một lần ở đây để dùng cho mọi tập của bộ này.',
+              : given.isNotEmpty
+              ? 'Mốc có sẵn của tập này (TheIntroDB): $given. Không đúng thì đánh dấu lại ở đây, dùng cho cả bộ.'
+              : 'Chưa có mốc cho tập này. Đánh dấu một lần ở đây để dùng cho mọi tập của bộ, trên mọi thiết bị.',
         ),
       ),
       _chips([
