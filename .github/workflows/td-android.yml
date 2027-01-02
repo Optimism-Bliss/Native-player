@@ -97,6 +97,7 @@ jobs:
           profile: Galaxy Nexus
           cores: ${{ matrix.r.cores || 4 }}
           ram-size: ${{ matrix.r.ram || '4096M' }}
+          disk-size: ${{ matrix.r.disk || '6144M' }}
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash tool/td_android/run.sh ${{ matrix.r.rtt || 90 }} ${{ matrix.r.cold }} ${{ matrix.r.warm }} ${{ matrix.r.apps }} 2>&1 | tee run.log
