@@ -58,7 +58,7 @@ class PictureSession {
   @visibleForTesting
   void place(Size pixels, {required bool small}) {
     // the window is announced before the page is laid out in its size, and so is its end: wait for that size
-    if (small != _small && pixels == _area) return;
+    if (pixels.isEmpty || small != _small && pixels == _area) return; // empty: the window is minimised
     _small = small;
     _area = pixels;
     final next = small ? Size.zero : pixels;
@@ -71,8 +71,9 @@ class PictureSession {
   /// Drawn on a 720p picture and enlarged with it they are blurred, whatever the font. iOS: mpv's layer does so by itself.
   static bool get _drawsForScreen => isDesktop || Platform.isAndroid;
 
-  /// What to ask of mpv for a picture area of [box]; null = the size of the film.
-  static (int, int)? outputSize(Size box) => box.isEmpty ? null : (_even(box.width), _even(box.height));
+  /// What to ask of mpv for a picture area of [box]; null = the size of the film. To the pixel, odd sizes too: one more or
+  /// less and Flutter scales the whole picture by a hair, which takes the edge off the subtitles.
+  static (int, int)? outputSize(Size box) => box.isEmpty ? null : (box.width.round(), box.height.round());
 
   /// One change at a time, over sessions too: the last film's settings are taken back before the next one's are made.
   static Future<void> _last = Future.value();
@@ -126,9 +127,6 @@ class PictureSession {
     _shaders = names.join();
     appLog('picture: ${mode.name}, ${p.w}x${p.h} -> ${_box?.width.round()}x${_box?.height.round()}, ${names.length} shaders');
   }
-
-  // even sizes: some GPU drivers dislike odd surface sizes
-  static int _even(double v) => (v.round() + 1) & ~1;
 
   /// mpv reads shaders from files.
   static final Future<String?> _unpacked = _unpack();
