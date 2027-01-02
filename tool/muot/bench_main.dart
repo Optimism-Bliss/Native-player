@@ -436,6 +436,31 @@ Future<void> run(List<String> scenes, String file) async {
     await PlayerScreen.closeOpen();
     await pause(1000);
   }
+  if (scenes.contains('mini4')) {
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
+      items: [for (var i = 0; i < 4; i++) QueueItem(key: 'bench-m-$i', url: Uri.file(file), title: 'Ô $i')],
+      onProgress: (_, _, _) {},
+      onClosed: (_) {},
+    ))));
+    await pause(6000);
+    say('BENCH-MINI 4 ô, lúc đầu: có hình ${colourful()}');
+    await window('o4_truoc', const Duration(seconds: 8));
+    for (var i = 0; i < 2; i++) {
+      await windowManager.minimize();
+      await pause(6500);
+      await window('o4_thu_nho', const Duration(seconds: 8));
+      final t = Stopwatch()..start();
+      await windowManager.restore();
+      while (t.elapsedMilliseconds < 4000 && !colourful()) {
+        await pause(10);
+      }
+      say('BENCH-MINI 4 ô mở lại: hình ${colourful() ? 'về sau ${t.elapsedMilliseconds} ms' : 'KHÔNG VỀ'}');
+      await pause(2500);
+      say('BENCH-MINI 4 ô sau đó: có hình ${colourful()}');
+    }
+    nav.currentState!.pop();
+    await pause(2500);
+  }
   // tải một phim trong lúc app đang mở
   final url = Platform.environment['BENCH_DL'];
   if (scenes.contains('tai') && url != null) {
