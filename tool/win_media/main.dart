@@ -15,6 +15,7 @@ import 'package:torbox_strm_player/player/player_settings.dart';
 import 'package:torbox_strm_player/player/subtitle_style.dart';
 import 'package:torbox_strm_player/theme.dart';
 import 'package:torbox_strm_player/util/log.dart';
+import 'package:torbox_strm_player/util/quit.dart';
 
 final nav = GlobalKey<NavigatorState>();
 final dir = Platform.environment['PROBE_DIR']!;
@@ -65,6 +66,9 @@ Future<void> run() async {
       case 'quit':
         File(logFilePath).copySync('$dir/log.txt');
         await windowManager.destroy();
+      case 'x':
+        File(logFilePath).copySync('$dir/log.txt');
+        await windowManager.close();
     }
   }
 }
@@ -74,6 +78,8 @@ Future<void> main() async {
   await windowManager.ensureInitialized();
   await SubtitleStyle.load();
   await PlayerSettings.load();
+  PlayerSettings.lockControls = Platform.environment['PROBE_OFF'] == '1' ? LockControls.off : LockControls.full;
+  await AppQuit.watchCloseButton();
   MpvLibrary.ensureInitialized();
   unawaited(windowManager.waitUntilReadyToShow(const WindowOptions(title: 'TorBox STRM', size: Size(1000, 700), center: true), () async {
     await windowManager.show();
