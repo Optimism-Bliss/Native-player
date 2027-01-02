@@ -57,6 +57,7 @@ void main() {
     req.followRedirects = false;
     final res = await req.close();
     await res.drain<void>();
+    if (res.statusCode == 302) expect(res.headers.value('accept-ranges'), 'bytes', reason: 'or FFmpeg never uses a connection twice');
     return (res.statusCode, res.headers.value('location'), res.headers.value('cache-control'));
   }
 

@@ -230,6 +230,8 @@ class FilmLinks {
       res
         ..statusCode = HttpStatus.found
         ..headers.set(HttpHeaders.locationHeader, to)
+        // without it FFmpeg takes the film for a stream, and asks for all of it in one go (PlayerHost.connections)
+        ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes')
         // FFmpeg remembers a redirect only when told for how long ("max-age" has to come first)
         ..headers.set(HttpHeaders.cacheControlHeader, goodFor > 0 ? 'max-age=$goodFor' : 'no-store');
     } finally {

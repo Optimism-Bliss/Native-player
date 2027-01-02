@@ -12,12 +12,12 @@ class Local(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         found['ev'].wait(20)
-        self.send_response(302); self.send_header('Location', found['url']); self.send_header('Cache-Control', 'max-age=2400'); self.send_header('Content-Length', '0'); self.end_headers()
+        self.send_response(302); self.send_header('Location', found['url']); self.send_header('Cache-Control', 'max-age=2400'); os.environ.get('AR') != '0' and self.send_header('Accept-Ranges', 'bytes'); self.send_header('Content-Length', '0'); self.end_headers()
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Local); threading.Thread(target=srv.serve_forever, daemon=True).start()
 def ask(c):
     c.request('GET', '/s/' + f, headers={'Range': 'bytes=0-0', 'User-Agent': 'libmpv'}); r = c.getresponse(); r.read(); found['url'] = r.getheader('Location'); found['ev'].set()
 new = mode != 'cũ'; opts = dict(BASE)
-if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300'})
+if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
 for a in sys.argv[4:]: k, v = a.split('=', 1); opts[k] = v
 for i in range(N):
     pl = p.P(opts); found['ev'].clear(); c = None
