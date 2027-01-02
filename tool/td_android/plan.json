@@ -8,50 +8,46 @@
   },
   {
    "name": "moi",
-   "ref": "61ebdb32c7f94aeb188cd93a1194598dce788e9a",
+   "ref": "816f90e35698dc691e9286f21d2d141877e6f9d9",
    "args": "",
    "env": ""
-  },
-  {
-   "name": "gon",
-   "ref": "61ebdb32c7f94aeb188cd93a1194598dce788e9a",
-   "args": "--split-debug-info=build/sym",
-   "env": ""
-  },
-  {
-   "name": "nen",
-   "ref": "61ebdb32c7f94aeb188cd93a1194598dce788e9a",
-   "args": "",
-   "env": "TD_NEN=1"
   }
  ],
  "runs": [
-  {
-   "name": "a14",
-   "api": 34,
-   "cold": 12,
-   "warm": 0,
-   "apps": "moi gon nen",
-   "servers": "m\u1edbi",
-   "trace": "1"
-  },
-  {
-   "name": "tv",
-   "api": 34,
-   "cores": 2,
-   "ram": "2048M",
-   "cold": 10,
-   "warm": 0,
-   "apps": "goc moi",
-   "role": "tv"
-  },
   {
    "name": "a16",
    "api": 36,
    "cold": 10,
    "warm": 4,
    "apps": "goc moi",
-   "servers": "m\u1edbi"
+   "servers": "c\u0169 m\u1edbi",
+   "trace": "1"
+  },
+  {
+   "name": "a14-2nhan",
+   "api": 34,
+   "cores": 2,
+   "ram": "2048M",
+   "cold": 9,
+   "warm": 0,
+   "apps": "goc moi",
+   "servers": "c\u0169 m\u1edbi"
+  },
+  {
+   "name": "kiem",
+   "api": 34,
+   "cold": 1,
+   "warm": 0,
+   "apps": "moi",
+   "check": "moi"
+  },
+  {
+   "name": "kiem-goc",
+   "api": 34,
+   "cold": 1,
+   "warm": 0,
+   "apps": "goc",
+   "check": "goc"
   }
  ]
 }
