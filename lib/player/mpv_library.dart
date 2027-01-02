@@ -6,7 +6,9 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../util/log.dart';
+import 'film_links.dart';
 import 'hdr/renderer.dart';
+import 'player_host.dart';
 import 'player_settings.dart';
 
 /// Which libmpv this run of the app uses. iOS can ship two: MpvNext (mpv 0.42, tool/ios_mpv/build.sh: pictures from
@@ -38,6 +40,11 @@ class MpvLibrary {
   /// Call after [PlayerSettings.load].
   static void ensureInitialized() {
     MediaKit.ensureInitialized(libmpv: next ? _nextPath : null);
+    if (FilmLinks.onWanted == null) {
+      FilmLinks.onWanted = PlayerHost.warmUp;
+      // once the app has come up, and before most viewers have found their film
+      Timer(const Duration(seconds: 6), PlayerHost.warmUp);
+    }
     if (hasNext) {
       appLog('mpv: ${direct ? 'libmpv mới, hình đi thẳng ra màn hình' : next ? 'libmpv mới, GPU Next (Metal)' : 'GPU cũ (OpenGL ES)'}');
     }
