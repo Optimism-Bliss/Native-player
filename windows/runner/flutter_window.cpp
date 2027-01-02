@@ -4,6 +4,7 @@
 
 #include <desktop_webview_window/early_browser.h>
 
+#include <string>
 #include <string_view>
 
 #include "cover_window.h"
@@ -20,10 +21,17 @@ DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
 
 bool g_answered = false;
 
+std::wstring Try(const wchar_t* name) {  // EXPERIMENT
+  wchar_t value[64] = L"";
+  ::GetEnvironmentVariableW(name, value, 64);
+  return value;
+}
+
 void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
-  g_answered = true;
+  static const std::wstring wait = Try(L"TBS_WAIT");
+  if (wait == L"navigate" ? at == "navigate" || at == "failed" : wait == L"controller" ? at == "controller" || at == "failed" : true) g_answered = true;
   if (at == "painted" || at == "failed") {
     HideCover();
   } else if (at == "loaded") {
@@ -70,7 +78,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
-  HANDLE read = ReadAhead();
+  HANDLE read = Try(L"TBS_READ") == L"0" ? nullptr : ReadAhead();
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
+  dww_on_progress(OnProgress);
+  const bool first = Try(L"TBS_ORDER") == L"page";
+  bool opened = first && OpenPage(GetHandle(), 32);
   if (HasPage()) {
     shown_ = true;
     ShowCover(GetHandle(), GetPageArea());
@@ -79,10 +92,8 @@ bool FlutterWindow::OnCreate() {
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     Mark("window");
   }
-  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
-  dww_set_composer(&composer);
-  dww_on_progress(OnProgress);
-  AwaitStart(OpenPage(GetHandle(), GetPageArea().top), read);
+  if (!first) opened = OpenPage(GetHandle(), GetPageArea().top);
+  AwaitStart(opened && Try(L"TBS_WAIT") != L"none", read);
   if (read != nullptr) {
     CloseHandle(read);
   }

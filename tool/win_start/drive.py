@@ -181,6 +181,7 @@ def run(name, exe, env, i):
     ram = lambda ps: round(sum(q.memory_full_info().uss for q in ps) / 1048576)
     try: m['tien_trinh'], m['ram_app'], m['ram_web'] = len(fam), ram([psutil.Process(p.pid)]), ram(web)
     except psutil.Error as e: print('ram', e)
+    m['tt_web'] = ' '.join(f"{(re.search(r'--type=([a-z-]+)(?:.*--utility-sub-type=([a-zA-Z_.]+))?', ' '.join(q.cmdline())) or [0, 'browser'])[1][:8]}+{round((q.create_time() - wall) * 1000)}" for q in sorted(web, key=lambda q: q.create_time())) if i <= 2 else ''
     profiles = {}
     for q in web:
         try: a = ' '.join(q.cmdline())
@@ -191,6 +192,10 @@ def run(name, exe, env, i):
     ws = windows(p.pid); t1 = now()
     for h, c, r in ws:
         if c.startswith('FLUTTER'): u.PostMessageW(h, 0x10, 0, 0)
+    if mode == 'reopen':  # and open again at once
+        print(f'{mode} {name} #{i}', json.dumps(m), json.dumps(ok, ensure_ascii=False), flush=True)
+        time.sleep((.03, .15, .4, .8)[i % 4])
+        return m
     gone = None
     while now() - t1 < 25:
         if gone is None and not windows(p.pid): gone = round((now() - t1) * 1000)
@@ -221,7 +226,7 @@ def run(name, exe, env, i):
 print(f'{mode}: screen {W}x{H}, {psutil.cpu_count()} cores, {round(psutil.virtual_memory().total/2**30)} GB, RTT {RTT*1000:.0f} ms', flush=True)
 results = open(os.path.join(out, f'{mode}.jsonl'), 'a', encoding='utf8')
 table = {n: [] for n, _, _ in variants}
-for i in range(0 if mode == 'warm' else 1, runs + 1):  # warm: the first round only fills the caches
+for i in range(0 if mode in ('warm', 'reopen') else 1, runs + 1):  # warm: the first round only fills the caches
     for v in (variants if i % 2 else variants[::-1]):
         m = run(*v, i)
         if i: table[v[0]].append(m)
@@ -234,4 +239,6 @@ for n, ms in table.items():
         cell.append(f'**{statistics.median(v):.0f}** [{min(v)}–{max(v)}]' + ('' if len(v) == len(ms) else f' ({len(v)}/{len(ms)})') if v else '—')
     text += f'| {n} | ' + ' | '.join(cell) + ' |\n'
 print(text)
+if mode == 'reopen':
+    time.sleep(5); left = [q.pid for q in psutil.process_iter(['name']) if q.info['name'] in ('TorBoxSTRM.exe',)]; print('left over:', left)
 if os.environ.get('GITHUB_STEP_SUMMARY'): open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8').write(text + '\n')
