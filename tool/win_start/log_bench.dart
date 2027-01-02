@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 // A line in the log: forced onto the disk each time (before) and written through an open file (now). dart run log_bench.dart
 import 'dart:convert';
 import 'dart:io';

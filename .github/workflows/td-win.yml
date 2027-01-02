@@ -22,7 +22,7 @@ jobs:
       - run: flutter config --no-analytics --enable-windows-desktop
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: app-moi3, path: build/windows/x64/runner/Release, retention-days: 5 }
+        with: { name: app-moi, path: build/windows/x64/runner/Release, retention-days: 5 }
   kiem:
     needs: build
     runs-on: windows-latest
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-moi3, path: app }
+        with: { name: app-moi, path: app }
       - shell: pwsh
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
@@ -40,6 +40,9 @@ jobs:
         with: { name: kiem, path: shots }
   probe:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix: { mode: [nho, mang, boot, slow] }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -47,12 +50,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
-        with: { name: app-moi3, path: app/moi3 }
+        with: { name: app-moi, path: app/moi }
       - shell: pwsh
+        env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          python tool/win_start/drive.py out reopen 8 'goc=app/goc/TorBoxSTRM.exe'
-          python tool/win_start/drive.py out2 reopen 8 'moi3=app/moi3/TorBoxSTRM.exe'
+          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe'
+          switch ($env:KIND) {
+            'nho' { $env:UI = 'nho'; python tool/win_start/drive.py out warm 15 $v }
+            'mang' { python tool/win_start/drive.py out warm 15 $v }
+            'boot' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 9 $v }
+            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 2 $v[1]; python tool/win_start/drive.py out2 reopen 10 $v[0]; python tool/win_start/drive.py out2 reopen 10 $v[1] }
+          }
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: do-reopen, path: 'out*' }
+        with: { name: 'do-${{ matrix.mode }}', path: 'out*' }

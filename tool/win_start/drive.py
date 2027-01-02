@@ -244,7 +244,7 @@ def run(name, exe, env, i):
         with open(log, encoding='utf8', errors='replace') as f: f.seek(seen); lines = f.read().splitlines()
     marks = []
     for l in lines:
-        try: marks.append((round((time.mktime(time.strptime(l[:19], '%Y-%m-%dT%H:%M:%S')) + float('0' + l[19:26]) - wall) * 1000), l[27:150]))
+        try: marks.append((round((time.mktime(time.strptime(l[:19], '%Y-%m-%dT%H:%M:%S')) + float('0' + l[19:26]) - wall) * 1000), l[27:420]))
         except ValueError: pass
     json.dump({'mode': mode, 'name': name, 'i': i, 'ms': m, 'ok': ok, 'story': story, 'log': marks}, results, ensure_ascii=False); results.write('\n'); results.flush()
     print(f'{mode} {name} #{i}', json.dumps(m), json.dumps(ok, ensure_ascii=False), flush=True)
