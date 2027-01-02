@@ -2,8 +2,10 @@
 - **Nhớ độ lệch phụ đề:** chỉnh phụ đề khớp một lần, lần sau mở lại phim đó với phụ đề đó là khớp sẵn. Phụ đề khác và tập khác bắt đầu lại từ 0.
 - **Khớp theo câu đang nghe dùng được với phụ đề nằm trong file phim:** danh sách là các câu quanh đoạn đang xem. Phụ đề dạng hình ảnh (PGS, thường ở bản Blu-ray) thì không dùng được.
 - **Windows – phím media:** phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim, kể cả khi app thu nhỏ. Ẩn tên phim hoặc tắt ở Cài đặt trình phát → **Phím media và bảng âm lượng**.
-- **Báo tập mới (Android, iPhone / iPad; cần máy chủ bản mới):** bộ bạn theo dõi hoặc xem gần đây có tập mới trong kho thì điện thoại hiện thông báo, kể cả khi app đang đóng. Android hỏi máy chủ khoảng 3 giờ một lần; trên iPhone do iOS quyết định nên có thể trễ hơn nhiều. Tắt ở Cài đặt trình phát → **Báo tập mới**.
+- **Báo tập mới (Android, iPhone / iPad; cần máy chủ từ 2.6.0):** bộ bạn theo dõi hoặc xem gần đây có tập mới trong kho thì điện thoại hiện thông báo, kể cả khi app đang đóng. Android hỏi máy chủ khoảng 3 giờ một lần; trên iPhone do iOS quyết định nên có thể trễ hơn nhiều. Tắt ở Cài đặt trình phát → **Báo tập mới**.
 - Android: khoá máy khi đang xem cửa sổ nhỏ thì phim dừng ngay, trước đây trên Android 12 chạy thêm vài giây.
+
+Đã thử trên Android giả lập (9, 12, 14, 16), iPhone giả lập và Windows; chưa thử trên máy thật. Trên iPhone chưa thử được phần hỏi máy chủ lúc app đang đóng, vì iOS tự quyết định khi nào cho chạy.
 
 **Có gì mới trong 2.6.6**
 - **Windows:** thanh tiêu đề của app giờ màu tối, liền với trang, thay cho thanh theo màu của Windows. Kéo, thu nhỏ, phóng to và đóng vẫn như cũ.

@@ -44,7 +44,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 - Phát lên TV qua **DLNA** (tuỳ chọn, mặc định tắt; bật ở Cài đặt trình phát → Phát lên TV): tìm TV trong mạng nhà, chỉnh âm lượng và phụ đề trên TV. TV không phát được bản đang chọn thì app đề xuất bản khác. Chi tiết: [`docs/dlna.md`](docs/dlna.md).
 - Tự chuyển tập kế khi hết tập. Tiến độ được gửi thẳng về máy chủ, có hàng chờ khi mất mạng.
 - Điều khiển ngoài màn hình khoá, trong thông báo và bằng nút tai nghe (Android, iPhone / iPad); bằng phím media và bảng cạnh thanh âm lượng (Windows): dừng / phát, tua, đổi tập. Trên điện thoại, phát từ ngoài thì chỉ có tiếng, mở app là có hình lại; có thể ẩn tên phim.
-- **Báo tập mới** (Android, iPhone / iPad): bộ đang theo dõi hoặc xem gần đây có tập mới trong kho thì điện thoại hiện thông báo, kể cả khi app đóng. Cần máy chủ có `/api/watch/news`.
+- **Báo tập mới** (Android, iPhone / iPad): bộ đang theo dõi hoặc xem gần đây có tập mới trong kho thì điện thoại hiện thông báo, kể cả khi app đóng. Cần máy chủ từ 2.6.0.
 - Nhớ tiếng và phụ đề đã chọn theo từng bộ; nhớ độ sáng, âm lượng và tốc độ giữa các lần mở.
 - Chương phim, hình trong hình (PiP) trên Android và iPhone / iPad (iOS 15 trở lên; phần iOS mới chạy trên máy ảo, chưa thử trên máy thật), khớp tần số quét màn hình với phim, ba kiểu khung hình (vừa / lấp đầy / kéo giãn) kèm phóng to và kéo hình trên màn cảm ứng.
 
