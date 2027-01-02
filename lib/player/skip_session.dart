@@ -43,6 +43,9 @@ class SkipSession {
   static const offerAt = Duration(seconds: 30);
   final ValueNotifier<NextOffer?> next = ValueNotifier(null);
 
+  /// Chapters of the file, in order; empty when it has none.
+  final ValueNotifier<List<Chapter>> chapters = ValueNotifier(const []);
+
   SkipMarks marks = const SkipMarks();
   List<SkipSegment> _chapters = const [], _segments = const [];
   Object? _server;
@@ -126,6 +129,7 @@ class SkipSession {
     _load0++;
     _auto.clear();
     _chapters = _segments = const [];
+    chapters.value = const [];
     _server = null;
     _duration = Duration.zero;
     current.value = null;
@@ -140,15 +144,17 @@ class SkipSession {
     // told between two files: what comes next is another file, even when it is just as long
     if (duration <= Duration.zero) {
       _chapters = _segments = const [];
+      chapters.value = const [];
       return;
     }
     final n = (int.tryParse(await c.prop('chapters')) ?? 0).clamp(0, 200);
     final values = n < 2 ? const <String>[] : await c.props([for (var i = 0; i < n; i++) ...['chapter-list/$i/title', 'chapter-list/$i/time']]);
     if (_closed || turn != _load0) return;
-    _chapters = segmentsFromChapters([
+    chapters.value = [
       for (var i = 0; i + 1 < values.length; i += 2)
         (title: values[i], start: Duration(milliseconds: ((double.tryParse(values[i + 1]) ?? 0) * 1000).round())),
-    ], duration);
+    ];
+    _chapters = segmentsFromChapters(chapters.value, duration);
     _apply();
     if (_segments.isNotEmpty) appLog('skip: $_segments');
   }
@@ -222,5 +228,6 @@ class SkipSession {
     }
     current.dispose();
     next.dispose();
+    chapters.dispose();
   }
 }

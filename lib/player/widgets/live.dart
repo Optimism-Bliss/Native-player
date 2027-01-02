@@ -8,11 +8,14 @@ import 'package:media_kit/media_kit.dart';
 /// times a second: what hangs on it is a [Live], not the whole panel. Silent while [shown] is false: nobody sees the
 /// controls then, and a frame drawn for them costs as much as one that is seen.
 class FilmClock extends StatefulWidget {
-  const FilmClock({super.key, required this.player, this.shown, required this.builder});
+  const FilmClock({super.key, required this.player, this.shown, this.also, required this.builder});
   final Player player;
 
   /// null = as long as it is there.
   final ValueListenable<bool>? shown;
+
+  /// Something else whose changes are to be told.
+  final Listenable? also;
   final Widget Function(BuildContext context, Listenable clock) builder;
 
   @override
@@ -27,12 +30,17 @@ class _FilmClockState extends State<FilmClock> {
   void initState() {
     super.initState();
     widget.shown?.addListener(_turn);
+    widget.also?.addListener(_clock.tick);
     _turn();
   }
 
   @override
   void didUpdateWidget(FilmClock old) {
     super.didUpdateWidget(old);
+    if (old.also != widget.also) {
+      old.also?.removeListener(_clock.tick);
+      widget.also?.addListener(_clock.tick);
+    }
     if (old.player == widget.player && old.shown == widget.shown) return;
     old.shown?.removeListener(_turn);
     widget.shown?.addListener(_turn);
@@ -43,6 +51,7 @@ class _FilmClockState extends State<FilmClock> {
   @override
   void dispose() {
     widget.shown?.removeListener(_turn);
+    widget.also?.removeListener(_clock.tick);
     _stop();
     _clock.dispose();
     super.dispose();

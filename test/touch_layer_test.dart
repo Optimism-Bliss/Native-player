@@ -26,7 +26,7 @@ void main() {
     late int taps, vertical, pinches;
     var playing = true;
 
-    Future<void> pump(WidgetTester t, {bool swipeSeek = true}) async {
+    Future<void> pump(WidgetTester t, {bool swipeSeek = true, bool doubleTap = true}) async {
       seeks = [];
       holds = [];
       taps = vertical = pinches = 0;
@@ -39,11 +39,25 @@ void main() {
           onSeek: seeks.add,
           onHold: holds.add,
           onTap: () => taps++,
-          onDoubleTapDown: (_) {},
+          onDoubleTapDown: doubleTap ? (_) {} : null,
           onScaleUpdate: (d) => d.pointerCount > 1 ? pinches++ : vertical++,
         ),
       ));
     }
+
+    testWidgets('a tap waits for a second one only where a double tap means something', (t) async {
+      await pump(t);
+      await t.tapAt(const Offset(300, 300));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(taps, 0);
+      await settle(t);
+      expect(taps, 1);
+      await pump(t, doubleTap: false);
+      await t.tapAt(const Offset(300, 300));
+      await t.idle(); // no time passes
+      expect(taps, 1);
+      await settle(t);
+    });
 
     testWidgets('horizontal swipe: shows the time, jumps once when the finger lifts', (t) async {
       await pump(t);
