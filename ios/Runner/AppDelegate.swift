@@ -4,6 +4,7 @@ import Flutter
 import MediaPlayer
 import UIKit
 import UserNotifications
+import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -23,6 +24,7 @@ import UserNotifications
       SoundFocus.attach(messenger: registrar.messenger())
       NowPlaying.attach(messenger: registrar.messenger())
       EpisodeNews.attach(messenger: registrar.messenger())
+      PageStart.attach(messenger: registrar.messenger())
     }
   }
 }
@@ -72,6 +74,20 @@ enum AppLinks {
       ch.invokeMethod("link", arguments: link)
     } else {
       pending.append(link)
+    }
+  }
+}
+
+/// The first load of the server's page (lib/screens/embedded_page.dart): whether the server knows this device as the app
+/// already, by the cookie it gave it. Then the page is opened directly, without the detour through `/app`.
+enum PageStart {
+  static func attach(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "torboxstrm/page", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "use" else { return result(FlutterMethodNotImplemented) }
+      let host = ((call.arguments as? [String: Any])?["url"] as? String).flatMap { URL(string: $0)?.host?.lowercased() }
+      WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+        result(cookies.contains { $0.name == "tbs_app" && $0.value == "1" && $0.domain.lowercased() == host })
+      }
     }
   }
 }

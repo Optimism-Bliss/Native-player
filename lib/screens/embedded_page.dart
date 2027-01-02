@@ -129,8 +129,10 @@ class EmbeddedPage {
         ),
       ),
       step('navigation', _watchNavigation),
+      if (Platform.isIOS) step('first page', _prepare),
     ]);
-    if (platform is AndroidWebViewController) await step('first page', () => _prepare(platform));
+    // after the navigation delegate, which it stands in front of
+    if (platform is AndroidWebViewController) await step('first page', () => _prepare(platform.webViewIdentifier));
     StartMarks.add('gọi trang');
     try {
       await go(next);
@@ -217,12 +219,14 @@ class EmbeddedPage {
 
   static const _native = MethodChannel('torboxstrm/page');
 
-  /// Android (PageStart.kt): the page may come from the copy kept last time; then it says when that one is outdated.
-  Future<void> _prepare(AndroidWebViewController web) async {
+  /// Asks whether the server knows this device. Android (PageStart.kt): the page may come from the copy kept last time;
+  /// then it is said when that one turns out to be outdated.
+  Future<void> _prepare([int? webView]) async {
     _native.setMethodCallHandler((call) async {
-      if (call.method == 'outdated') _host == null ? await this.web.reload() : _host!.onPageOutdated();
+      if (call.method == 'outdated') _host == null ? await web.reload() : _host!.onPageOutdated();
     });
-    _known = await _native.invokeMethod<bool>('use', {'id': web.webViewIdentifier, 'url': server.toString()}) ?? false;
+    final known = _native.invokeMethod<bool>('use', {'id': ?webView, 'url': server.toString()});
+    _known = await known.timeout(const Duration(milliseconds: 500), onTimeout: () => false) ?? false;
   }
 
   /// Opens [next], a path on the server (with its query); without one its start page.

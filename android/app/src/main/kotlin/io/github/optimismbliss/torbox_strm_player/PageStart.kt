@@ -63,7 +63,8 @@ object PageStart {
     }
 
     fun warmUp(context: Context) {
-        if (warmed) return
+        // Android 7 and 8: the web view plugin has to see the first web view being made
+        if (warmed || Build.VERSION.SDK_INT < 28) return
         warmed = true
         val c = context.applicationContext
         worker.execute {
