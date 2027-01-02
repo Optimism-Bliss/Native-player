@@ -7,6 +7,7 @@ import 'dart:ui' show FrameTiming;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -238,6 +239,12 @@ Future<void> microBench() async {
   final cases = <String, Widget Function()>{
     'rong': () => const SizedBox(),
     'chu20': () => list(20, (i) => Text('Ban.Phat.Hanh.Rat.Dai.S01E0$i.1080p.WEB-DL.DDP5.1.H.264-NHOM', maxLines: 1, overflow: TextOverflow.ellipsis)),
+    // Rubik thiếu 48 chữ tiếng Việt: chữ thiếu do hệ điều hành chọn phông khác
+    'viet20': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis)),
+    'viet20_khongthieu': () => list(20, (i) => Text('Phu đê đa chon: Tiêng Viêt, đuoc tai vê tu máy chu $i', maxLines: 1, overflow: TextOverflow.ellipsis)),
+    'viet20_kephong': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamilyFallback: [Platform.isWindows ? 'Segoe UI' : 'DejaVu Sans']))),
+    'viet20_phonghe': () => list(20, (i) => Text('Phụ đề đã chọn: Tiếng Việt, được tải về từ máy chủ $i', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: Platform.isWindows ? 'Segoe UI' : 'DejaVu Sans'))),
+    'dam20': () => list(20, (i) => Text('Ban.Phat.Hanh $i', style: const TextStyle(fontWeight: FontWeight.w500))),
     'listtile20': () => list(20, (i) => ListTile(
       dense: true, visualDensity: VisualDensity.compact, minLeadingWidth: 20, contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)), leading: const Icon(Icons.circle_outlined, size: 20),
@@ -272,6 +279,28 @@ Future<void> microBench() async {
   for (final e in res.entries) {
     final v = [...e.value]..sort();
     say('BENCH-MICRO ${e.key}: giữa ${v[v.length ~/ 2]} ms, lần đầu ${e.value.first} ms');
+  }
+  // phông do hệ điều hành chọn có đúng là phông kê sẵn không
+  final key = GlobalKey();
+  Future<List<int>> shot(TextStyle st) async {
+    micro.value = RepaintBoundary(key: key, child: ColoredBox(color: Colors.black, child: Text('Phụ đề ơưƠƯ ạảẩẫậằẳẵắặ ẻẽẹềểễếệ ỉịỏọồổỗốộờởỡớợ ủụừửữứự ỷỹỵ ₫', style: st)));
+    await pause(700);
+    final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage(pixelRatio: 2);
+    final b = (await img.toByteData())!.buffer.asUint8List();
+    say('BENCH-PHONG cỡ ảnh ${img.width}x${img.height}');
+    return b;
+  }
+
+  final auto = await shot(const TextStyle(fontSize: 20));
+  for (final f in Platform.isWindows ? ['Segoe UI', 'Arial', 'Calibri', 'Tahoma', 'Verdana', 'Microsoft Sans Serif'] : ['DejaVu Sans', 'Noto Sans', 'Liberation Sans', 'Ubuntu']) {
+    final b = await shot(TextStyle(fontSize: 20, fontFamilyFallback: [f]));
+    var diff = b.length == auto.length ? 0 : -1;
+    if (diff == 0) {
+      for (var i = 0; i < b.length; i++) {
+        if (b[i] != auto[i]) diff++;
+      }
+    }
+    say('BENCH-PHONG $f: khác $diff byte trên ${auto.length}');
   }
   nav.currentState!.pop();
   await pause(600);
@@ -426,7 +455,13 @@ Future<void> main() async {
   await PlayerSettings.load();
   MpvLibrary.ensureInitialized();
   SchedulerBinding.instance.addTimingsCallback(frames.addAll);
-  runApp(MaterialApp(navigatorKey: nav, debugShowCheckedModeBanner: false, theme: buildTheme(), home: const Home()));
+  final sw = Stopwatch()..start();
+  ColorScheme.fromSeed(seedColor: const Color(0xFF6E56CF), brightness: Brightness.dark, surface: const Color(0xFF121016));
+  final seed = sw.elapsedMicroseconds;
+  sw.reset();
+  final theme = buildTheme();
+  say('BENCH-THEME fromSeed $seed µs, buildTheme ${sw.elapsedMicroseconds} µs');
+  runApp(MaterialApp(navigatorKey: nav, debugShowCheckedModeBanner: false, theme: theme, home: const Home()));
   final scenes = (Platform.environment['BENCH'] ?? 'idle,hidden,shown,toggle,drag,sheet,paused').split(',');
   unawaited(run(scenes, Platform.environment['BENCH_FILE']!).catchError((Object e, StackTrace s) {
     say('BENCH-ERROR $e\n$s');

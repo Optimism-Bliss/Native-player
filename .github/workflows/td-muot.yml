@@ -4,7 +4,7 @@ on:
     branches: ['test/td-muot']
 permissions: { contents: read, actions: read }
 concurrency: { group: 'td-muot-${{ github.sha }}' }
-env: { CANH: 'idle,micro,disk,open,hidden,shown,toggle,drag,sheet,more,paused,multi,loop', LUOT: '2' }
+env: { TIN: '${{ github.event.head_commit.message }}' }
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -63,7 +63,7 @@ jobs:
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc=size=640x360:rate=24" -f lavfi -i "sine=frequency=300:sample_rate=48000" -t 600 -c:v libx264 -preset veryfast -crf 35 -g 48 -pix_fmt yuv420p -c:a aac -b:a 64k film.mkv; ls -la film.mkv
       - uses: actions/upload-artifact@v4
         with: { name: film, path: film.mkv }
-      - run: bash tool/muot/chay.sh "$CANH" "$LUOT"
+      - run: bash tool/muot/chay.sh "$(sed -n 's/.*\[canh=\([^]]*\)\].*/\1/p' <<<"$TIN")" "$(sed -n 's/.*\[luot=\([^]]*\)\].*/\1/p' <<<"$TIN")"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: kq-linux, path: kq }
@@ -86,7 +86,9 @@ jobs:
           for i in $(seq 1 40); do gh run download ${{ github.run_id }} -n film 2>/dev/null && break; sleep 15; done; ls -la film.mkv
         env: { GH_TOKEN: '${{ github.token }}' }
       - shell: pwsh
-        run: ./tool/muot/chay.ps1 $env:CANH $env:LUOT
+        run: |
+          $null = $env:TIN -match '\[canh=([^\]]*)\]'; $c = $Matches[1]
+          $null = $env:TIN -match '\[luot=([^\]]*)\]'; ./tool/muot/chay.ps1 $c ([int]$Matches[1])
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: kq-windows, path: kq }
