@@ -168,6 +168,16 @@ void main() {
     await stop(t);
   });
 
+  test('a film larger than its tile is drawn at the size it is seen in, a smaller one at its own', () {
+    (int, int)? size(int w, int h, double roomW, double roomH) => MultiViewScreen.drawSize(w, h, Size(roomW, roomH));
+    expect(size(3840, 2160, 1280, 720), (1280, 720));
+    expect(size(1920, 804, 1276, 716), (1276, 534));
+    expect(size(1920, 1080, 1276, 716), (1272, 716)); // 1273 would sit half a pixel off the middle
+    expect(size(1080, 1920, 1280, 720), (404, 720)); // held upright
+    expect(size(1280, 720, 1280, 720), isNull);
+    expect(size(640, 360, 1280, 720), isNull);
+  });
+
   testWidgets('the time bar of a tile follows the finger, the film only now and then', (t) async {
     await start(t, tiles: 1);
     players[0]

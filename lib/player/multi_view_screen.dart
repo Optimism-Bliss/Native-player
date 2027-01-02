@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
@@ -60,10 +60,27 @@ class _Tile extends ChangeNotifier {
     super.dispose();
   }
 
+  Size _area = Size.zero;
+
+  /// Chỗ của hình trên ô, tính bằng điểm ảnh màn hình. Khung của ô đang chọn dày hơn 1 điểm: chừng đó thì để nguyên.
+  void place(Size area) {
+    if ((area.width - _area.width).abs() < 6 && (area.height - _area.height).abs() < 6) return;
+    _area = area;
+    _draw();
+  }
+
+  void _draw([Object? _]) {
+    final p = player.state.videoParams;
+    final (w, h) = (p.rotate ?? 0) % 180 == 0 ? (p.dw ?? 0, p.dh ?? 0) : (p.dh ?? 0, p.dw ?? 0);
+    if (_closed || _area.isEmpty || w <= 0 || h <= 0) return;
+    unawaited(video?.setOutputSize(MultiViewScreen.drawSize(w, h, _area)).catchError((Object e) => appLog('multiview: cỡ hình: $e')));
+  }
+
   Future<void> open() async {
     final native = player.platform;
     player.stream.playing.listen(look);
     player.stream.buffering.listen(look);
+    player.stream.videoParams.listen(_draw);
     if (video == null) {
       if (native is! NativePlayer) return player.open(Media(url.toString())); // test
       try {
@@ -153,6 +170,21 @@ class MultiViewScreen extends StatefulWidget {
 
   @visibleForTesting
   static Player Function()? testPlayer;
+
+  /// Cỡ mpv vẽ hình của một phim nằm trọn trong [area]; null = cỡ của phim, khi phim không to hơn chỗ đó. Vẽ ở cỡ phim rồi để
+  /// Flutter thu lại thì bốn phim 4K là bốn khung 4K mỗi lần, mà hình thu nhỏ còn răng cưa.
+  @visibleForTesting
+  static (int, int)? drawSize(int width, int height, Size area) {
+    final k = min(area.width / width, area.height / height);
+    if (k >= 1) return null;
+    // lẻ một điểm so với ô thì hình nằm giữa lệch nửa điểm, nhoè
+    int side(double of, double room) {
+      final n = of.round();
+      return max(2, (room.round() - n).isOdd ? n - 1 : n);
+    }
+
+    return (side(width * k, area.width), side(height * k, area.height));
+  }
 
   @override
   State<MultiViewScreen> createState() => _MultiViewScreenState();
@@ -647,7 +679,14 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (t.picture case final picture? when _videoVisible) picture,
+              if (t.picture case final picture? when _videoVisible)
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final area = box.biggest * MediaQuery.devicePixelRatioOf(context);
+                    WidgetsBinding.instance.addPostFrameCallback((_) => t.place(area));
+                    return picture;
+                  },
+                ),
               if (t.error != null)
                 Center(
                   child: Padding(

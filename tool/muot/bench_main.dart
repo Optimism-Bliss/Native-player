@@ -691,6 +691,54 @@ Future<void> run(List<String> scenes, String file) async {
     nav.currentState!.pop();
     await pause(3000);
   }
+  // xem 4 ô, phim to hơn ô
+  if (scenes.contains('o4')) {
+    final big = Platform.environment['BENCH_BIG'] ?? file;
+    final incoming = StreamController<Object>.broadcast();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
+      items: [for (var i = 0; i < 4; i++) QueueItem(key: 'bench-q-$i', url: Uri.file(big), title: 'Ô $i')],
+      page: page(incoming),
+      onProgress: (_, _, _) {},
+      onClosed: (_) {},
+    ))));
+    await pause(6000);
+    Future<String> tiles() async {
+      final s = StringBuffer();
+      for (final v in videos()) {
+        final n = v.controller.player.platform! as NativePlayer;
+        for (final p in ['estimated-frame-number', 'frame-drop-count', 'decoder-frame-drop-count', 'dwidth', 'dheight']) {
+          s.write('${await n.getProperty(p)} ');
+        }
+        final r = v.controller.rect.value;
+        s.write('vẽ ${r?.width.round()}x${r?.height.round()} | ');
+      }
+      return '$s';
+    }
+
+    say('BENCH-TILES đầu: có hình ${colourful()} ${await tiles()}');
+    await window('o4', const Duration(seconds: 12));
+    say('BENCH-TILES cuối: ${await tiles()}');
+    final g = GestureBinding.instance;
+    Future<void> doubleClick(Offset at) async {
+      for (var i = 0; i < 2; i++) {
+        g.handlePointerEvent(PointerDownEvent(pointer: 90 + i, position: at, kind: PointerDeviceKind.mouse, buttons: kPrimaryButton));
+        await pause(30);
+        g.handlePointerEvent(PointerUpEvent(pointer: 90 + i, position: at, kind: PointerDeviceKind.mouse));
+        await pause(70);
+      }
+    }
+
+    for (var i = 0; i < 3; i++) {
+      await doubleClick(Offset(size.width * (i.isEven ? .25 : .5), size.height * .25));
+      await pause(1500);
+      say('BENCH-TILES phóng to / thu lại $i: có hình ${colourful()} ${await tiles()}');
+    }
+    if (videos().length == 1) await doubleClick(Offset(size.width * .5, size.height * .25));
+    await pause(1500);
+    say('BENCH-TILES sau cùng: có hình ${colourful()} ${await tiles()}');
+    nav.currentState!.pop();
+    await pause(3000);
+  }
   if (scenes.contains('multi')) {
     final incoming = StreamController<Object>.broadcast();
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
