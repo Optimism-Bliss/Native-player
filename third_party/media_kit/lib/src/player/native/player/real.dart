@@ -298,6 +298,7 @@ class NativePlayer extends PlatformPlayer {
         await Future.wait(sent);
       }
       await _dropSubtitleFiles();
+      _heading = null;
 
       // Reset the remaining attributes.
       state = PlayerState().copyWith(
@@ -739,16 +740,31 @@ class NativePlayer extends PlatformPlayer {
   ///
   /// TorBox STRM: further away than [roughFrom] the key frame before it will do.
   @override
-  Future<void> seek(Duration duration, {bool synchronized = true}) {
-    final from = roughFrom;
-    final rough = from != null && (duration - state.position).abs() >= from;
-    return _seek(duration, rough: rough, synchronized: synchronized);
-  }
+  Future<void> seek(Duration duration, {bool synchronized = true}) =>
+      _seek(duration, synchronized: synchronized);
 
   /// TorBox STRM: to the very frame, however far away it is.
-  Future<void> seekExactly(Duration duration) => _seek(duration, rough: false);
+  Future<void> seekExactly(Duration duration) => _seek(duration, exact: true);
 
-  Future<void> _seek(Duration duration, {required bool rough, bool synchronized = true}) {
+  /// TorBox STRM: where a jump is going, null when none is under way. Until it is done that is the position: mpv goes on
+  /// telling the old one while it waits for data, and pressing "10 seconds on" again would count from there.
+  Duration? _heading;
+
+  /// Where the film was before the first of the jumps under way.
+  Duration _jumpedFrom = Duration.zero;
+
+  /// Jumps mpv has not taken yet.
+  int _jumpsAsked = 0;
+
+  Future<void> _seek(Duration duration, {bool exact = false, bool synchronized = true}) {
+    if (_heading == null) _jumpedFrom = state.position;
+    final far = roughFrom;
+    final rough = !exact && far != null && (duration - _jumpedFrom).abs() > far;
+    _heading = duration;
+    _jumpsAsked++;
+    state = state.copyWith(position: duration);
+    if (!positionController.isClosed) positionController.add(duration);
+
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -757,11 +773,14 @@ class NativePlayer extends PlatformPlayer {
       await waitForPlayerInitialization;
       await waitForVideoControllerInitializationIfAttached;
 
-      await _command([
+      final taken = await _command([
         'seek',
         (duration.inMilliseconds / 1000).toStringAsFixed(4),
         rough ? 'absolute+keyframes' : 'absolute'
       ]);
+      _jumpsAsked--;
+      // nothing to jump in (no film open): nobody will say that it is done
+      if (taken < 0 && _jumpsAsked == 0) _heading = null;
 
       // It is self explanatory that PlayerState.completed & PlayerStream.completed must enter the false state if seek is called. Typically after EOF.
       // https://github.com/media-kit/media-kit/issues/221
@@ -1094,7 +1113,14 @@ class NativePlayer extends PlatformPlayer {
           trackController.add(state.track);
         }
       } else {
-        await _setPropertyString('aid', track.id);
+        final sent = [_setPropertyString('aid', track.id)];
+        // TorBox STRM: for another track mpv throws away all it has fetched and reads it again from here on. With a jump
+        // on the spot, sent along, the film goes on with the first picture; by itself mpv would first wait for a few
+        // seconds of film (cache-pause-wait).
+        if (track.id != 'no' && state.duration > Duration.zero) {
+          sent.add(_command(['seek', '0', 'relative+exact']));
+        }
+        await Future.wait(sent);
         state = state.copyWith(
           track: state.track.copyWith(
             audio: track,
@@ -1546,19 +1572,20 @@ class NativePlayer extends PlatformPlayer {
   /// VideoOutput.setSoftware). A film without sound has nothing left to play then, and mpv reports `eof-reached`
   /// although the film goes on.
   bool get _betweenRenderers {
-    String get(String name) {
-      final n = name.toNativeUtf8();
-      final value = mpv.mpv_get_property_string(ctx, n.cast());
-      calloc.free(n);
-      if (value == nullptr) return '';
-      final text = value.cast<Utf8>().toDartString();
-      mpv.mpv_free(value.cast());
-      return text;
-    }
-
     // the message may arrive during the change or after it
     // (mpv puts text from user-data in quotes)
-    return get('user-data/torbox/changing-renderer').contains('yes') || get('eof-reached') == 'no';
+    return _get('user-data/torbox/changing-renderer').contains('yes') || _get('eof-reached') == 'no';
+  }
+
+  /// TorBox STRM: read while an event is handled, when no answer can be waited for.
+  String _get(String name) {
+    final n = name.toNativeUtf8();
+    final value = mpv.mpv_get_property_string(ctx, n.cast());
+    calloc.free(n);
+    if (value == nullptr) return '';
+    final text = value.cast<Utf8>().toDartString();
+    mpv.mpv_free(value.cast());
+    return text;
   }
 
   /// TorBox STRM: events being handled. Hooks and observers are awaited there, and the next event (such as a reply)
@@ -1688,6 +1715,20 @@ class NativePlayer extends PlatformPlayer {
       'event:${event.ref.event_id} ${event.ref.data.cast<Uint8>()}',
     );
 
+    // TorBox STRM: a jump is done, unless another one is on its way already.
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART &&
+        _heading != null &&
+        _jumpsAsked == 0 &&
+        _get('seeking') == 'no') {
+      _heading = null;
+      final at = double.tryParse(_get('time-pos'));
+      if (at != null) {
+        state = state.copyWith(position: Duration(microseconds: at * 1e6 ~/ 1));
+        if (!positionController.isClosed) {
+          positionController.add(state.position);
+        }
+      }
+    }
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_START_FILE) {
       if (isPlayingStateChangeAllowed) {
         state = state.copyWith(
@@ -1786,7 +1827,8 @@ class NativePlayer extends PlatformPlayer {
         }
       }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'time-pos' &&
-          prop.ref.format == generated.mpv_format.MPV_FORMAT_DOUBLE) {
+          prop.ref.format == generated.mpv_format.MPV_FORMAT_DOUBLE &&
+          _heading == null) {
         final position = Duration(
           microseconds: prop.ref.data.cast<Double>().value * 1e6 ~/ 1,
         );
@@ -2862,7 +2904,8 @@ class NativePlayer extends PlatformPlayer {
   /// TorBox STRM: no command was sent since those of [stop].
   bool _stopped = false;
 
-  Future<void> _command(List<String> args) async {
+  /// Completes with mpv's error code, negative when it refused.
+  Future<int> _command(List<String> args) async {
     _stopped = false;
     final pointers = args.map<Pointer<Utf8>>((e) => e.toNativeUtf8()).toList();
     final arr = calloc<Pointer<Utf8>>(128);
@@ -2880,11 +2923,13 @@ class NativePlayer extends PlatformPlayer {
           // Sending failed, so no reply event will remove this request.
           _commandRequests.remove(requestNumber);
           _logError(immediate, text);
-          return;
+          return immediate;
         }
-        _logError(await completer.future, text);
+        final error = await completer.future;
+        _logError(error, text);
+        return error;
       } else {
-        mpv.mpv_command(ctx, arr.cast());
+        return mpv.mpv_command(ctx, arr.cast());
       }
     } finally {
       calloc.free(arr);
@@ -2960,7 +3005,7 @@ class NativePlayer extends PlatformPlayer {
   /// The methods which must execute synchronously before playback of a source can begin.
   final List<Future<void> Function()> onLoadHooks = [];
 
-  /// TorBox STRM: jumps of this length and more end at a key frame, a few seconds before the place asked for: the film
+  /// TorBox STRM: jumps longer than this end at a key frame, a few seconds before the place asked for: the film
   /// between the two is neither fetched nor decoded. Null: every jump is exact.
   Duration? roughFrom;
 

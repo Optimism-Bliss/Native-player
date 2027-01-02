@@ -34,6 +34,11 @@ class HdrService {
   /// What the header of a file read before says about its picture; null when it was not read or not understood.
   static VideoConfig? video(String key) => _video[key];
 
+  static final Map<String, double> _rates = {};
+
+  /// Pictures per second of a Matroska file read before, which ExoPlayer does not find out by itself.
+  static double? frameRate(String key) => _rates[key];
+
   /// Android, and iOS with GPU Next: the platform tells us what it can do. iOS with media-kit's libmpv (mpv 0.36, no
   /// libplacebo, OpenGL ES into an 8-bit texture): one fixed behaviour, SDR output and no Dolby Vision reshaping.
   static bool get enabled =>
@@ -96,7 +101,7 @@ class HdrService {
         film = Uri.parse(found.url);
       }
       src = HttpRangeSource(film, timeout: budget);
-      final r = await probeDolbyVision(src, onVideo: (v) => _video[key] ??= v)
+      final r = await probeDolbyVision(src, onVideo: (v) => _video[key] ??= v, onRate: (fps) => _rates[key] ??= fps)
           .timeout(budget + const Duration(milliseconds: 500));
       _dovi[key] = r;
       return r;
@@ -151,6 +156,7 @@ class HdrService {
     _caps = null;
     _dovi.clear();
     _video.clear();
+    _rates.clear();
     _reading.clear();
   }
 }

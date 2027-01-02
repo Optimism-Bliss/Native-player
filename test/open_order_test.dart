@@ -118,10 +118,49 @@ void main() {
     final c = await open(t);
     await native.playTo(100);
     await c.seekRelative(const Duration(seconds: 10));
+    await t.pump(const Duration(seconds: 1));
     await c.player.seek(const Duration(seconds: 900));
+    await t.pump(const Duration(seconds: 1));
     await c.seekExactly(const Duration(seconds: 1000));
     expect(native.log.where((l) => l.startsWith('seek')), ['seek @110', 'seek @900', 'seek @1000']);
     expect(native.rough, [900]);
+    await close(t, c);
+  });
+
+  testWidgets('"10 seconds on" pressed six times in a row goes a minute on, in two jumps', (t) async {
+    final c = await open(t);
+    await native.playTo(100);
+    native.buffering = true; // nothing comes in meanwhile
+    for (var i = 1; i <= 6; i++) {
+      await c.seekRelative(const Duration(seconds: 10));
+      expect(c.player.state.position, Duration(seconds: 100 + i * 10));
+      await t.pump(const Duration(milliseconds: 40));
+      await native.tell(); // the player tells where it is now and then
+      expect(c.player.state.position, Duration(seconds: 100 + i * 10), reason: 'the progress bar does not fall back');
+    }
+    await t.pump(const Duration(seconds: 1));
+    expect(native.log.where((l) => l.startsWith('seek')), ['seek @110', 'seek @160']);
+    expect(native.rough, isEmpty);
+    await close(t, c);
+  });
+
+  testWidgets('the key held down: the place it was let go at, and only then may it be a key frame', (t) async {
+    final c = await open(t);
+    await native.playTo(100);
+    native.buffering = true;
+    for (var i = 0; i < 31; i++) {
+      await c.seekRelative(const Duration(seconds: 5));
+      await t.pump(const Duration(milliseconds: 48));
+    }
+    await t.pump(const Duration(seconds: 1));
+    expect(native.at, 255000);
+    expect(native.log.where((l) => l.startsWith('seek')).length, lessThan(6));
+    expect(native.rough.last, 255);
+    // another film starts anew
+    await c.seekRelative(const Duration(seconds: 5));
+    await c.next();
+    await t.pump(const Duration(seconds: 1));
+    expect(native.log.last, 'open ep2 @0');
     await close(t, c);
   });
 }

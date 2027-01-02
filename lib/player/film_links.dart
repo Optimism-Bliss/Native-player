@@ -164,9 +164,7 @@ class FilmLinks {
     if (!isStable(url)) return url.toString();
     look(url);
     _played(url);
-    if (Platform.isIOS) return _address(url);
-    // FFmpeg would send even this through a proxy set for the whole system
-    if ((Platform.environment['http_proxy'] ?? '').isNotEmpty) return url.toString();
+    if (Platform.isIOS || _proxied) return _address(url);
     final server = _server ?? await (_starting ??= _start());
     if (server == null) return url.toString();
     final name = url.pathSegments.last, dot = name.lastIndexOf('.');
@@ -176,6 +174,11 @@ class FilmLinks {
     if (_given.length > 24) _given.remove(_given.keys.first);
     return 'http://127.0.0.1:${server.port}$path';
   }
+
+  /// FFmpeg and curl would send even the request to this device through a proxy set for the whole system.
+  static final bool _proxied = const ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'].any(
+    (name) => (Platform.environment[name] ?? '').isNotEmpty,
+  );
 
   Future<String> _address(Uri stable) async {
     try {

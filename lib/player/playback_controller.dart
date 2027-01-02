@@ -560,11 +560,13 @@ class PlaybackController {
         if (stale()) return;
       }
       // a film that breaks again and again is opened the plain way: every connection asks the server itself
-      final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
+      final plain = again && _reopens > 1;
+      final from = plain ? url.toString() : await FilmLinks.instance.forPlayer(url);
       if (stale() || error.value != null) return;
-      unawaited(_exactSeeks(start <= Duration.zero));
       final native = player.platform;
       if (native is NativePlayer) {
+        unawaited(native.setProperty('stream-lavf-o', PlayerHost.connections(plain: plain)));
+        unawaited(_exactSeeks(start <= Duration.zero));
         native.onTracksKnown = () async {
           if (stale()) return;
           await Future.wait([_hdr.tracksKnown(), _chooseTracks(native)]);

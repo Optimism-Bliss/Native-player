@@ -105,7 +105,7 @@ class HdrSession {
       header.then((_) async {
         if (!alive()) return;
         final plan = current.value = _planWith(_signalInHeader);
-        if (!plan.blocked) await p.dolbyVision(dovi?.toMap());
+        if (!plan.blocked) await p.header(dolbyVision: dovi?.toMap(), fps: HdrService.frameRate(key));
         tell(plan);
       }).ignore();
     }
