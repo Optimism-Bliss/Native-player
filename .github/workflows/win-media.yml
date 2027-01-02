@@ -1,0 +1,36 @@
+name: Windows media keys probe
+on:
+  push:
+    branches: ['test/phim-media-win']
+permissions: { contents: read }
+concurrency: { group: win-media, cancel-in-progress: true }
+jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          mkdir media; for f in a b; do ffmpeg -v error -f lavfi -i testsrc2=s=640x360:r=24:d=240 -f lavfi -i sine=d=240 -c:v libx264 -preset ultrafast -crf 35 -c:a aac media/$f.mkv; done
+      - uses: actions/upload-artifact@v4
+        with: { name: clips, path: media }
+  probe:
+    needs: clips
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release -t tool/win_media/main.dart
+      - uses: actions/download-artifact@v4
+        with: { name: clips, path: work/media }
+      - shell: pwsh
+        run: |
+          $env:PROBE_DIR = (Resolve-Path work).Path; $env:PYTHONUTF8 = 1
+          pip install -q winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams winrt-Windows.Media
+          $exe = (Get-ChildItem build/windows/x64/runner/Release -Filter *.exe | Where-Object Name -notmatch 'crash|unins')[0].FullName
+          python tool/win_media/drive.py $exe
+          $c = $LASTEXITCODE
+          if (Test-Path work/log.txt) { Get-Content work/log.txt -Encoding utf8 | Select-Object -Last 60 }
+          exit $c
