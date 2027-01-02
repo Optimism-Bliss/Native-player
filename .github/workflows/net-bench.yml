@@ -13,6 +13,8 @@ jobs:
   bench:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { files: [thuc.mkv, nang.mkv], ttfb: ['0', '0.1'] } }
+    env: { FILES: '${{ matrix.files }}', TTFBS: '${{ matrix.ttfb }}' }
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -33,4 +35,4 @@ jobs:
           bash tool/open_probe/bench/batch.sh 2>&1 | tee bench.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: bench, path: bench.txt }
+        with: { name: 'bench-${{ matrix.files }}-${{ matrix.ttfb }}', path: bench.txt }
