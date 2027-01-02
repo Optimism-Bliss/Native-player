@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'bridge.dart';
+import 'download/downloads.dart';
 import 'player/mpv_library.dart';
 import 'player/multi_view_screen.dart';
 import 'player/page_link.dart';
@@ -347,6 +348,64 @@ Future<void> run(List<String> scenes, String file) async {
     }
     await dead.close();
   }
+  // lần đầu mở từng bảng trong một lần chạy app
+  if (scenes.contains('lan1')) {
+    final c = await open(file);
+    await pause(6500);
+    Future<void> first(String name, Future<Object?> Function() show) async {
+      frames.clear();
+      unawaited(show());
+      await pause(1000);
+      await pause(1100);
+      final f = [...frames];
+      nav.currentState!.pop();
+      await pause(800);
+      if (f.isEmpty) return;
+      double most(Duration Function(FrameTiming) of) => f.map((x) => of(x).inMicroseconds).reduce((a, b) => a > b ? a : b) / 1000;
+      say('BENCH-LAN $name: khung nặng nhất dựng ${most((x) => x.buildDuration)} ms, vẽ ${most((x) => x.rasterDuration)} ms, tổng dựng ${(f.fold(0, (a, x) => a + x.buildDuration.inMicroseconds) / 1000).toStringAsFixed(1)} ms');
+    }
+
+    final ctx = nav.currentContext!;
+    await first('phụ đề', () => showSubtitleSheet(ctx, c));
+    await first('âm thanh', () => showAudioSheet(ctx, c.player, c.active));
+    await first('kiểu chữ', () => showSubtitleStyleSheet(ctx, c.player));
+    await first('cài đặt', () => PlayerSettingsScreen.open(ctx, player: c.player));
+    await first('phụ đề lần hai', () => showSubtitleSheet(ctx, c));
+    await PlayerScreen.closeOpen();
+    await pause(1000);
+  }
+  // thu nhỏ cửa sổ lúc đang phát
+  if (scenes.contains('mini')) {
+    final c = await open(file);
+    await pause(5500);
+    await window('truoc_thu_nho', const Duration(seconds: 10));
+    await windowManager.minimize();
+    await pause(1000);
+    say('BENCH-MINI ${WidgetsBinding.instance.lifecycleState} khung ${SchedulerBinding.instance.framesEnabled}');
+    await window('thu_nho', const Duration(seconds: 10));
+    await windowManager.restore();
+    await pause(1000);
+    say('BENCH-MINI ${WidgetsBinding.instance.lifecycleState} ở ${c.player.state.position.inSeconds} giây');
+    await PlayerScreen.closeOpen();
+    await pause(1000);
+  }
+  // tải một phim trong lúc app đang mở
+  final url = Platform.environment['BENCH_DL'];
+  if (scenes.contains('tai') && url != null) {
+    final dl = Downloads.instance;
+    for (var i = 0; i < 3; i++) {
+      await dl.add(id: '$i' * 32, url: Uri.parse(url), title: 'Phim tải $i', fileName: 'a.mkv');
+      final t = Stopwatch()..start();
+      await pause(700);
+      await window('tai', const Duration(seconds: 6));
+      for (var k = 0; k < 600 && dl.items.first.state != DownloadState.done && dl.items.first.state != DownloadState.error; k++) {
+        await pause(100);
+      }
+      final it = dl.items.first;
+      say('BENCH-TAI ${it.state.name} ${(it.received / 1048576 / t.elapsedMilliseconds * 1000).toStringAsFixed(0)} MB/s ${it.error}');
+      await dl.remove(it);
+    }
+  }
   if (scenes.any(const {'hidden', 'shown', 'paused', 'toggle', 'sheet', 'drag'}.contains)) {
     final c = await open(file);
     var ticks = 0;
@@ -446,6 +505,8 @@ Future<void> run(List<String> scenes, String file) async {
     await window('multi_idle', const Duration(seconds: 15));
     hover(Offset(size.width * .25, size.height * .25));
     await pause(500);
+    final bar = rectOf((w) => w is Slider);
+    say('BENCH-BAR thanh của ô đang trỏ: ${bar == null ? 'không có' : bar.left.round()}');
     await window('multi_hover', const Duration(seconds: 15));
     leave();
     nav.currentState!.pop();

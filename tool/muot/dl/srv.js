@@ -15,4 +15,4 @@ function serve(req,res){
   req.on('close',()=>{at=SIZE});push();
 }
 http.createServer(serve).listen(+p1,'127.0.0.1');
-https.createServer({key:fs.readFileSync('key.pem'),cert:fs.readFileSync('cert.pem')},serve).listen(+p2,'127.0.0.1',()=>console.log('sẵn sàng'));
+if(+p2)https.createServer({key:fs.readFileSync('key.pem'),cert:fs.readFileSync('cert.pem')},serve).listen(+p2,'127.0.0.1',()=>console.log('sẵn sàng'));
