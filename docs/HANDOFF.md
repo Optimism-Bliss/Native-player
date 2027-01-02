@@ -117,7 +117,7 @@ Có hình sau 2,7 s (tập đang xem dở, đã xin sẵn link) / 6,0 s / 9,8 s 
 
 - Admin: Cài đặt → Tài khoản → "📱 Mã máy chủ cho app" (`GET /api/admin/app-code`) hiện mã `TBS1-…` và QR (`torboxstrm://connect?c=…`). Mã dựng từ `STRM_BASE_URL`.
 - Cấu trúc mã: base32 Crockford của `[1][địa chỉ][CRC-16/CCITT]`, XOR khoá cố định (`lib/connect_code.dart`, `src/appcode.rs`, có test vector chung). Mã chỉ làm rối địa chỉ, **không phải mã hoá**; ai cố tình vẫn tìm ra được, vì app phải kết nối tới địa chỉ đó và chứng chỉ HTTPS được công bố công khai.
-- App: ô "Địa chỉ hoặc mã máy chủ" nhận mã (gõ thường, dấu cách, nhầm O/0, I/1 vẫn đọc được; sai một ký tự thì báo lỗi). QR mở app qua intent filter `torboxstrm://connect`. Đã thêm bằng mã thì app không hiện địa chỉ: thanh công cụ, menu, lỗi và tiêu đề cửa sổ web đều hiện "Máy chủ riêng"; nhật ký thay host bằng `[máy chủ]`.
+- App: ô "Địa chỉ hoặc mã máy chủ" nhận mã (gõ thường, dấu cách, nhầm O/0, I/1 vẫn đọc được; sai một ký tự thì báo lỗi). QR mở app qua intent filter `torboxstrm://connect`. App **không bao giờ** hiện địa chỉ máy chủ, thêm bằng mã hay bằng địa chỉ cũng vậy (user, 03/01/2027): thanh công cụ, menu, trang báo lỗi, nhật ký và màn TV không in ra; chữ lấy từ lỗi hay nhật ký phải đi qua `ServerStore.redact`; đổi máy chủ thì ô nhập điền sẵn mã thay cho địa chỉ. Hộp `confirm` / `prompt` / `alert` của WebView luôn in tên miền nên trang web không dùng nữa.
 
 ## TV không có camera: TV hiện QR, điện thoại quét
 
