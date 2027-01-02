@@ -1,0 +1,61 @@
+name: Player probe
+
+# Test branch only: the real player screen on an Android emulator / Linux, picture mode + rotation + PiP, measured.
+# "old" = the last release (v2.5.3), "new" = this branch.
+on:
+  push:
+    branches: ['khong-chay']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { rev: [new] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, fetch-tags: true }
+      - if: matrix.rev == 'old'
+        run: git checkout 7642fe6 -- lib third_party android pubspec.yaml pubspec.lock
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: |
+          for i in 1 2 3; do flutter build apk --release --dart-define=EMULATOR_HWDEC=true --target-platform android-x64 -t tool/player_probe/lock.dart && exit 0; sleep 20; done; exit 1
+      - uses: actions/upload-artifact@v4
+        with: { name: 'apk-${{ matrix.rev }}', path: build/app/outputs/flutter-apk/app-release.apk }
+
+  android:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy: { fail-fast: false, matrix: { include: [{rev: new, api: 34, renderer: copy}, {rev: new, api: 34, renderer: auto}, {rev: new, api: 36, renderer: copy}, {rev: new, api: 31, renderer: copy}, {rev: new, api: 31, renderer: auto}] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'apk-${{ matrix.rev }}', path: apk }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null
+          mkdir -p out; bash tool/player_probe/clips.sh work; echo ${{ matrix.renderer }} > work/renderer.txt
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tool/player_probe/android.sh apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'probe-${{ matrix.rev }}${{ matrix.api }}-${{ matrix.renderer }}', path: out }
+
