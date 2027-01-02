@@ -53,13 +53,8 @@ Future<Uri?> startMobile() async {
 
 /// The page asked for by what opened the app: a notification of a new episode, or the login code of a TV.
 String? _wanted() {
-  for (final l in AppLinks.take((l) => showFromLink(l) != null)) {
-    return Uri(path: '/', queryParameters: {'g': showFromLink(l)!}).toString();
-  }
-  for (final l in AppLinks.take((l) => deviceLoginCode(l) != null)) {
-    return Uri(path: '/device', queryParameters: {'c': deviceLoginCode(l)!}).toString();
-  }
-  return null;
+  final links = AppLinks.take((l) => pageOfLink(l) != null);
+  return links.isEmpty ? null : pageOfLink(links.last);
 }
 
 Future<void> _logFolder() async {
