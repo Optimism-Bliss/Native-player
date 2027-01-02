@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import '../util/log.dart';
+import '../util/server_line.dart';
 
 /// Where the server's stable links (`/s/<key>`) lead right now.
 ///
@@ -90,23 +91,16 @@ class FilmLinks {
     }
   }
 
-  static HttpClient _client() => HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15)
-    ..idleTimeout = const Duration(seconds: 55)
-    ..userAgent = 'libmpv'; // as the player itself, for the server's statistics
-
-  /// Kept open between films: the next question costs one round trip instead of three.
-  static final _http = _client();
-
   static Future<FilmSource> _overHttp(Uri stable, bool guess) async {
-    final first = _once(_http, stable, guess);
+    final line = ServerLine.client;
+    final first = _once(line, stable, guess);
     try {
       return await first.timeout(const Duration(seconds: 4));
     } on Object {
-      // The connection kept from before may be dead without anybody having said so (another network, a nap of the
-      // device); or the server takes its time. A second question over a new one: whoever answers first.
-      final fresh = _client();
-      return _firstAnswer([first, _once(fresh, stable, guess).whenComplete(fresh.close)]);
+      // The connection from before may be dead, or the server takes its time. A second question over a new one: whoever
+      // answers first.
+      ServerLine.drop(line);
+      return _firstAnswer([first, _once(ServerLine.client, stable, guess)]);
     }
   }
 
@@ -126,6 +120,7 @@ class FilmLinks {
   static Future<FilmSource> _once(HttpClient client, Uri stable, bool guess) async {
     final req = await client.getUrl(stable);
     req.followRedirects = false;
+    req.headers.set(HttpHeaders.userAgentHeader, 'libmpv'); // as the player itself, for the server's statistics
     req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
     if (guess) req.headers.set('sec-purpose', 'prefetch'); // for a server that counts films played
     // the server may have to fetch a lost file again first

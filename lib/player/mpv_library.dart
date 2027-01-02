@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../util/log.dart';
+import '../util/server_line.dart';
 import 'film_links.dart';
 import 'hdr/renderer.dart';
 import 'player_host.dart';
@@ -43,7 +44,10 @@ class MpvLibrary {
     if (FilmLinks.onWanted == null) {
       FilmLinks.onWanted = PlayerHost.warmUp;
       // once the app has come up, and before most viewers have found their film
-      Timer(const Duration(seconds: 6), PlayerHost.warmUp);
+      Timer(const Duration(seconds: 6), () {
+        PlayerHost.warmUp();
+        ServerLine.greet();
+      });
     }
     if (hasNext) {
       appLog('mpv: ${direct ? 'libmpv mới, hình đi thẳng ra màn hình' : next ? 'libmpv mới, GPU Next (Metal)' : 'GPU cũ (OpenGL ES)'}');
