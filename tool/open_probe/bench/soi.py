@@ -14,20 +14,20 @@ class Local(http.server.BaseHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Local); threading.Thread(target=srv.serve_forever, daemon=True).start()
 def ask(c):
     c.request('GET', '/s/' + f, headers={'Range': 'bytes=0-0', 'User-Agent': 'libmpv'}); r = c.getresponse(); r.read(); found['url'] = r.getheader('Location'); found['ev'].set()
-opts = dict(BASE); opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
+OLD = os.environ.get('OLD') == '1'; opts = dict(BASE); OLD or opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
 for a in sys.argv[3:]: k, v = a.split('=', 1); opts[k] = v
 class Lines:
     def write(s, x):
         t, l = x.rstrip('\n').split(' ', 1); out.append((float(t), 'mpv', l))
 pl = p.P(opts, log=Lines()); c = http.client.HTTPSConnection(*O.split(':'), context=S); ask(c); found['ev'].clear(); time.sleep(.3); out.clear()
-t0 = time.time(); threading.Thread(target=ask, args=(c,), daemon=True).start()
-if start != '0': pl.set('hr-seek', 'no'); pl.set('start', start)
-pl.cmd('loadfile', f'http://127.0.0.1:{srv.server_port}/{f}'); pl.wait([p.RESTART]); t1 = time.time(); pl.set('hr-seek', 'yes')
-time.sleep(1.5); t2 = time.time(); out.append((t2, 'app', 'TUA 600')); pl.cmd('seek', '600', 'absolute+keyframes'); pl.wait([p.RESTART]); t3 = time.time()
+t0 = time.time(); OLD or threading.Thread(target=ask, args=(c,), daemon=True).start()
+if start != '0': OLD or pl.set('hr-seek', 'no'); pl.set('start', start)
+pl.cmd('loadfile', f'https://{O}/s/{f}' if OLD else f'http://127.0.0.1:{srv.server_port}/{f}'); pl.wait([p.RESTART]); t1 = time.time(); pl.set('hr-seek', 'yes')
+time.sleep(1.5); t2 = time.time(); out.append((t2, 'app', 'TUA 600')); pl.cmd('seek', '600', 'absolute' if OLD else 'absolute+keyframes'); pl.wait([p.RESTART]); t3 = time.time()
 for l in open(R):
     e = json.loads(l)
     if e['t'] >= t0: out.append((e.pop('t'), e.pop('role', ''), ' '.join(f'{k}={v}' for k, v in e.items() if k in ('conn', 'ev', 'hs', 'path', 'range', 'bytes'))))
-print(f'== {f} @{start} {" ".join(sys.argv[3:])}: khung đầu {(t1-t0)*1000:.0f} ms, tua 600 {(t3-t2)*1000:.0f} ms')
+print(f'== {"CŨ " if OLD else ""}{f} @{start} {" ".join(sys.argv[3:])}: khung đầu {(t1-t0)*1000:.0f} ms, tua 600 {(t3-t2)*1000:.0f} ms')
 skip = re.compile(r'Set property|osd|Command line|Setting option|ao/|vo/null|libass|fontselect|user-data|Available|Loading|\+ |lua')
 for t, who, l in sorted(out):
     if t0 <= t <= t1 + .05 or t2 - .001 <= t <= t3 + .05:
