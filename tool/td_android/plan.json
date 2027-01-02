@@ -1,37 +1,42 @@
 {
  "builds": [
   {
-   "name": "cu",
-   "ref": "f70b746d774feaf76cf138b2e4c91423603847f6",
+   "name": "goc",
+   "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05",
    "args": "",
-   "env": "TD_LOG=1"
+   "env": ""
   },
   {
    "name": "moi",
-   "ref": "bba031e954c8fe3f20ad7138d5fc039011cf93ad",
+   "ref": "5c9f5809ba378182826e23b2c87cd35075d8e378",
    "args": "",
+   "env": ""
+  },
+  {
+   "name": "hc",
+   "ref": "5c9f5809ba378182826e23b2c87cd35075d8e378",
+   "args": "--dart-define=PAGE_DIRECT=true",
    "env": "TD_LOG=1"
   }
  ],
  "runs": [
   {
-   "name": "vach-a14",
+   "name": "cuoi-a14",
    "api": 34,
-   "cold": 12,
-   "warm": 0,
-   "apps": "cu moi",
-   "servers": "m\u1edbi",
-   "eyes": "6"
+   "cold": 10,
+   "warm": 5,
+   "apps": "goc moi",
+   "servers": "c\u0169 m\u1edbi",
+   "check": "moi"
   },
   {
-   "name": "vach-a14-2",
+   "name": "cuoi-hc",
    "api": 34,
-   "cores": 2,
-   "ram": "2048M",
-   "cold": 10,
+   "cold": 2,
    "warm": 0,
-   "apps": "cu moi",
-   "servers": "m\u1edbi"
+   "apps": "hc",
+   "servers": "m\u1edbi",
+   "check": "hc"
   }
  ]
 }
