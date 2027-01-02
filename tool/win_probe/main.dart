@@ -124,7 +124,7 @@ String get mb => '${ProcessInfo.currentRss >> 20} MB';
 Future<void> size(String n) async {
   final v = WidgetsBinding.instance.platformDispatcher.views.first.physicalSize;
   final r = (await PlayerHost.existing!).video?.rect.value?.size;
-  final ok = r != null && (r.width - v.width).abs() <= 2 && (r.height - v.height).abs() <= 2;
+  final ok = r != null && (r.width - v.width).abs() < 0.6 && (r.height - v.height).abs() < 0.6;
   await log('SIZE ${ok ? 'ok  ' : 'DIFF'} $n film=${player.state.width}x${player.state.height} texture=${r?.width.round()}x${r?.height.round()} '
       'osd=${await prop('osd-width')}x${await prop('osd-height')} view=${v.width.round()}x${v.height.round()}');
 }
@@ -151,6 +151,10 @@ Future<void> run() async {
   await wait(1500);
   await size('small dragged');
   await shot('s_dragged');
+  await windowManager.setSize(const Size(1101, 741));
+  await wait(1500);
+  await size('small odd');
+  await shot('s_odd');
   await player.pause();
   await windowManager.setSize(const Size(1000, 700));
   await wait(1500);

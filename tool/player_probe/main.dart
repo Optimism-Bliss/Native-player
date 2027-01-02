@@ -191,7 +191,7 @@ Future<void> openPlayer(List<String> files, {Duration start = Duration.zero}) as
 Future<void> size(String n, {bool same = true}) async {
   final v = WidgetsBinding.instance.platformDispatcher.views.first.physicalSize;
   final r = (await PlayerHost.existing!).video?.rect.value?.size;
-  final ok = r != null && (r.width - v.width).abs() <= 2 && (r.height - v.height).abs() <= 2;
+  final ok = r != null && (r.width - v.width).abs() < 0.6 && (r.height - v.height).abs() < 0.6;
   await log('SIZE ${same ? (ok ? 'ok  ' : 'DIFF') : '--  '} $n film=${player.state.width}x${player.state.height} '
       'texture=${r?.width.round()}x${r?.height.round()} osd=${await prop('osd-width')}x${await prop('osd-height')} view=${v.width.round()}x${v.height.round()} pos=${await prop('time-pos')}');
 }
