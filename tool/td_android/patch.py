@@ -7,7 +7,10 @@ s = s.replace('applicationId = "io.github.optimismbliss.torboxstrm"', f'applicat
 if os.environ.get('TD_NEN'):  # thư viện .so nén trong gói, giải ra lúc cài
     s = open(g).read(); assert 'pickFirsts +=' in s; s = s.replace('            pickFirsts +=', '            useLegacyPackaging = true\n            pickFirsts +=', 1); open(g, 'w').write(s)
 m = 'android/app/src/main/AndroidManifest.xml'; s = open(m).read()
-s = s.replace('<application\n', '<application\n        android:networkSecurityConfig="@xml/td_net"\n', 1).replace('android:label="TorBox STRM"', f'android:label="{name}"', 1); open(m, 'w').write(s)
+s = s.replace('<application\n', '<application\n        android:networkSecurityConfig="@xml/td_net"\n', 1).replace('android:label="TorBox STRM"', f'android:label="{name}"', 1)
+for kv in os.environ.get('TD_META', '').split(','):  # cờ của Flutter trong manifest
+    if kv: a, b = kv.split('='); s = s.replace('        <meta-data\n            android:name="flutterEmbedding"', f'        <meta-data android:name="io.flutter.embedding.android.{a}" android:value="{b}" />\n        <meta-data\n            android:name="flutterEmbedding"', 1)
+open(m, 'w').write(s)
 os.makedirs('android/app/src/main/res/raw', exist_ok=True)
 open('android/app/src/main/res/raw/td_ca.pem', 'w').write(open(sys.argv[2]).read())
 open('android/app/src/main/res/xml/td_net.xml', 'w').write('<?xml version="1.0" encoding="utf-8"?><network-security-config><base-config cleartextTrafficPermitted="true"><trust-anchors><certificates src="system"/><certificates src="@raw/td_ca"/></trust-anchors></base-config></network-security-config>')
