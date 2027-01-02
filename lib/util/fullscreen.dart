@@ -13,24 +13,6 @@ final Completer<void> appWindowShown = Completer<void>();
 
 bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
-/// Desktop: the window is minimised. Flutter on Windows only calls the app inactive then, and goes on drawing.
-final ValueNotifier<bool> windowMinimised = _Minimised();
-
-class _Minimised extends ValueNotifier<bool> with WindowListener {
-  _Minimised() : super(false) {
-    if (isDesktop) windowManager.addListener(this);
-  }
-
-  @override
-  void onWindowMinimize() => value = true;
-  @override
-  void onWindowRestore() => value = false;
-  @override
-  void onWindowMaximize() => value = false; // back at the size it had
-  @override
-  void onWindowFocus() => value = false;
-}
-
 /// Fullscreen for desktop windows; immersive landscape on Android.
 class FullscreenHelper {
   static final ValueNotifier<bool> isFullscreen = ValueNotifier(false);
@@ -55,6 +37,24 @@ class FullscreenHelper {
   }
 
   static Future<void> toggle() => set(!isFullscreen.value);
+
+  /// [set] on a desktop, and until the window has drawn two frames at its new size, a quarter of a second at most: a
+  /// film's texture must not be in it while the size changes.
+  static Future<void> resize(bool value) async {
+    final binding = WidgetsBinding.instance;
+    Size? size() => binding.platformDispatcher.implicitView?.physicalSize;
+    final was = size();
+    await set(value);
+    var at = was, drawn = 0, late = false;
+    final limit = Timer(const Duration(milliseconds: 250), () => late = true);
+    while (drawn < 2 && !late) {
+      // a window that is not on the screen draws nothing
+      await binding.endOfFrame.timeout(const Duration(milliseconds: 100), onTimeout: () {});
+      drawn = size() == at && at != was ? drawn + 1 : 0;
+      at = size();
+    }
+    limit.cancel();
+  }
 
   /// Phone player held upright (short vertical dramas). Landscape is the
   /// default: every time the player opens it starts in landscape again.

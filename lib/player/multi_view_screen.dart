@@ -100,18 +100,6 @@ class _Tile extends ChangeNotifier {
     await player.open(Media(url.toString()));
   }
 
-  bool _blind = false;
-
-  /// Tắt thì mpv thôi giải mã hình, tiếng vẫn phát. Phim không có tiếng thì để nguyên: không còn gì để phát, mpv báo hết phim.
-  Future<void> showPicture(bool on) async {
-    final native = player.platform;
-    if (native is! NativePlayer || on != _blind) return;
-    final now = player.state;
-    if (!on && (!now.playing || now.tracks.realAudio.isEmpty || now.track.audio.id == 'no')) return;
-    _blind = !on;
-    await native.setProperty('vid', on ? 'auto' : 'no');
-  }
-
   /// Chỗ đang xem cuối cùng còn biết: link hỏng thì trình phát báo 0, đổi nguồn lúc đó vẫn phải về đúng chỗ.
   Duration lastPos = Duration.zero;
 
@@ -215,7 +203,6 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       final c = key == null ? null : _waiting.remove(key);
       if (c != null && !c.isCompleted) c.complete(m);
     });
-    windowMinimised.addListener(_onMinimised);
     // tiến độ từng video về máy chủ (Xem tiếp), như trình phát thường
     var n = 0;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -227,20 +214,6 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       }
       if (++n % 10 == 0) _report();
     });
-  }
-
-  Timer? _unseen;
-
-  /// Cửa sổ thu nhỏ: một lát sau các ô thôi giải mã hình không ai thấy. Mở lại cửa sổ thì hình về.
-  void _onMinimised() {
-    _unseen?.cancel();
-    void show(bool on) {
-      for (final t in _tiles) {
-        unawaited(t.showPicture(on).catchError((Object e) => appLog('multiview: hình: $e')));
-      }
-    }
-
-    windowMinimised.value ? _unseen = Timer(const Duration(seconds: 5), () => show(false)) : show(true);
   }
 
   void _report() {
@@ -480,8 +453,6 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     if (_browse != null) widget.browser?.end();
     _pageSub?.cancel();
     _tick?.cancel();
-    _unseen?.cancel();
-    windowMinimised.removeListener(_onMinimised);
     _report();
     for (final t in _tiles) {
       widget.onClosed(t.item.key);
@@ -506,8 +477,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     _resizing = true;
     try {
       await _dropVideo();
-      await FullscreenHelper.toggle();
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await FullscreenHelper.resize(!FullscreenHelper.isFullscreen.value);
     } catch (e) {
       appLog('multiview: fullscreen: $e');
     } finally {

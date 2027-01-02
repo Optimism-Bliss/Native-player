@@ -148,7 +148,7 @@ Future<void> window(String name, Duration d, {Future<void> Function()? during}) 
     final v = (e.value - (a[e.key] ?? 0)) / 1e4 / ms; // % của một nhân
     if (v >= 0.05) cpu[e.key] = double.parse(v.toStringAsFixed(2));
   }
-  final total = cpu.remove('TIENTRINH') ?? cpu.values.fold(0.0, (x, y) => x + y);
+  final double total = cpu.remove('TIENTRINH') ?? cpu.values.fold<double>(0, (x, y) => x + y);
   if (Platform.isWindows) cpu['khac'] = double.parse((total - (cpu['MAIN'] ?? 0)).toStringAsFixed(2));
   final r = {
     'ms': ms,
@@ -455,6 +455,44 @@ Future<void> run(List<String> scenes, String file) async {
     await first('kiểu chữ', () => showSubtitleStyleSheet(ctx, c.player));
     await first('cài đặt', () => PlayerSettingsScreen.open(ctx, player: c.player));
     await first('phụ đề lần hai', () => showSubtitleSheet(ctx, c));
+    await PlayerScreen.closeOpen();
+    await pause(1000);
+  }
+  // vào / ra toàn màn hình lúc đang phát
+  if (scenes.contains('full')) {
+    final c = await open(file);
+    await pause(5000);
+    for (var i = 0; i < 16; i++) {
+      hover(Offset(size.width * .4 + i, size.height * .4));
+      await pause(400);
+      IconButton? b;
+      void find(Element e) {
+        if (e.widget case final IconButton x when x.tooltip?.contains('oàn màn hình') ?? false) b = x;
+        e.visitChildren(find);
+      }
+
+      WidgetsBinding.instance.rootElement!.visitChildren(find);
+      if (b == null) {
+        say('BENCH-FULL không thấy nút');
+        break;
+      }
+      final t = Stopwatch()..start();
+      b!.onPressed!();
+      int? gone, back, seen;
+      while (t.elapsedMilliseconds < 3000 && seen == null) {
+        final there = videos().isNotEmpty;
+        if (!there) gone ??= t.elapsedMilliseconds;
+        if (there && gone != null) back ??= t.elapsedMilliseconds;
+        if (back != null && colourful()) seen = t.elapsedMilliseconds;
+        await pause(3);
+      }
+      say('BENCH-FULL ${i.isEven ? 'vào' : 'ra '}: hình rời $gone ms, về $back ms, thấy trên màn hình ${seen ?? 'KHÔNG'} ms, cỡ ${WidgetsBinding.instance.platformDispatcher.implicitView!.physicalSize}');
+      await pause(900);
+    }
+    final at = c.player.state.position;
+    await pause(2000);
+    say('BENCH-FULL sau cùng: phim đi thêm ${(c.player.state.position - at).inMilliseconds} ms trong 2000, có hình ${colourful()}');
+    leave();
     await PlayerScreen.closeOpen();
     await pause(1000);
   }
