@@ -9,6 +9,7 @@ for l in vi en ja; do for i in $(seq 0 299); do t=$((i*3)); printf '%d\n%02d:%02
 $F -stream_loop 29 -i base.mkv -i vi.srt -i en.srt -i ja.srt -map 0:v -map 0:a -map 0:a -map 1 -map 2 -map 3 -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn \
   -metadata:s:s:0 language=vie -metadata:s:s:1 language=eng -metadata:s:s:2 language=jpn -c:v copy -c:a copy -c:s srt film.mkv
 cp film.mkv film2.mkv
+$F -i film.mkv -t 40 -map 0 -c copy ngan.mkv
 $F -stream_loop 29 -i base.mkv -map 0:v -map 0:a -map 0:a -c copy film-end.mp4
 $F -f lavfi -i "testsrc2=s=1280x720:r=24:d=20,format=yuv420p10le" -f lavfi -i "sine=f=440:r=48000:d=20" -c:v libx265 -preset ultrafast -b:v 4M \
   -x265-params "log-level=error:keyint=48:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400" \

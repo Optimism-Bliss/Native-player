@@ -239,7 +239,7 @@ class PlaybackController {
           final jump = _point.update(p);
           if (opening.value && _point.running && _shown) opening.value = false;
           if (_reopens > 0 && _playsWell) _reopens = 0;
-          unawaited(_openNextAhead(p));
+          if (_lastDuration > Duration.zero && _lastDuration - p < const Duration(minutes: 9)) unawaited(_openNextAhead(p));
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -487,6 +487,8 @@ class PlaybackController {
   /// [_open] then finds it ready (mpv's `prefetch-playlist`). Whatever else is opened instead, mpv lets it go.
   Future<void> _openNextAhead(Duration position) async {
     final left = (_lastDuration - position) * (1 / max(player.state.rate, .25));
+    // gone back to an earlier scene: this film is the one to read ahead again
+    if (_nextOpen && left > _nextOpenFrom * 2) _nextTaken();
     if (left > _nextOpenFrom || left <= Duration.zero || _nextOpen || _openingNext || !hasNext || !_shown) return;
     final native = player.platform;
     if (native is! NativePlayer || Platform.isIOS || !PlayerSettings.autoNext || WatchGuard.instance.sleepAtEnd.value) return;

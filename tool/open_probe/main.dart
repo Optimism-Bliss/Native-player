@@ -151,6 +151,28 @@ Future<void> seek(Session s, String name, int to) async {
   await took(name, watch.elapsedMilliseconds, 'at ${s.player.state.position}');
 }
 
+/// The episode ends by itself and the next one follows: from the last picture to the first one.
+Future<void> follow(String name) async {
+  final s = await open('mở gần hết tập', ['ngan.mkv', 'film2.mkv'], start: 24);
+  final end = Completer<void>();
+  final watch = Stopwatch();
+  final sub = s.player.stream.completed.listen((done) {
+    if (!done || end.isCompleted) return;
+    watch.start();
+    end.complete();
+  });
+  await end.future.timeout(const Duration(seconds: 60), onTimeout: () => say('!! không thấy hết tập'));
+  while (s.c.index.value == 0 && watch.elapsedMilliseconds < 20000) {
+    await wait(4);
+  }
+  await moving(s.c, Duration.zero);
+  await took(name, watch.elapsedMilliseconds, 'tập ${s.c.index.value + 1} ${await s.c.prop('filename')}');
+  await sub.cancel();
+  await wait(2500);
+  await say('sau khi sang tập: tại ${s.player.state.position}, tiếng ${await s.c.prop('aid')}, phụ đề ${await s.c.prop('sid')}, track ${await s.c.prop('track-list/count')}');
+  await close(s, 'đóng');
+}
+
 /// "10 seconds on" pressed six times in a row: where it ends, a minute further on or not.
 Future<void> burst(Session s, String name) async {
   final from = s.player.state.position;
@@ -212,6 +234,9 @@ Future<void> run() async {
     await wait(3500);
     await say('hdr ${s.c.hdrPlan.value} vo=${await s.c.prop('current-vo')} hwdec=${await s.c.prop('hwdec-current')} gamma=${await s.c.prop('video-params/gamma')}');
     await close(s, 'đóng');
+  }
+  for (var i = 0; i < 3; i++) {
+    await follow('hết tập, sang tập kế');
   }
   if (Platform.isAndroid) {
     isTvDevice = true;
