@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-import 'log.dart';
 
 final class _MonitorInfo extends Struct {
   @Uint32()

@@ -110,17 +110,37 @@ class WebWindow {
   /// The window (Windows), 0 when there is none.
   int get handle => _w?.nativeWindowHandle ?? 0;
 
+  /// The mark that [appEntry] leaves lasts over a year, so the page is asked for directly: one round trip less. A server
+  /// that wants the mark and does not find it answers 404, and then [appEntry] is opened.
+  String get _page => server.replace(path: server.path.isEmpty ? '/' : server.path).toString();
+
+  /// The next start of the app opens the page by itself, as it would be opened now ([_shim] holds settings).
+  void remember() {
+    if (_w == null || _forgotten || WebWindowNative.appWindow == 0) return;
+    StartUp.rememberPage(
+      profile: _profile,
+      url: _page,
+      fallback: appEntry(server).toString(),
+      bridge: WebviewWindow.earlyBridge,
+      script: _shim(),
+    );
+  }
+
+  bool _forgotten = false;
+
+  /// Another server, or no window of its own from now on: the next start opens nothing by itself.
+  void forget() {
+    _forgotten = true;
+    StartUp.forgetPage();
+  }
+
   Future<void> open() async {
     final w = _w;
     if (w != null) {
       await w.launch(appEntry(server).toString());
       return;
     }
-    final app = WebWindowNative.appWindow;
-    final entry = appEntry(server).toString(), script = _shim();
-    // the mark that [appEntry] leaves lasts over a year, so the page is asked for directly: one round trip less. A server
-    // that wants the mark and does not find it answers 404.
-    final page = server.replace(path: server.path.isEmpty ? '/' : server.path).toString();
+    final entry = appEntry(server).toString();
     WebWindowNative.cover(true);
     final Webview created;
     try {
@@ -134,12 +154,12 @@ class WebWindow {
           windows: WindowsWebviewOptions(
             userDataFolder: _profile,
             denyCameraAndMicrophone: true,
-            parentWindow: app,
+            parentWindow: WebWindowNative.appWindow,
             parentTop: WebWindowNative.captionPixels,
             background: 0x0A0A0C, // --bg of the page
-            url: page,
+            url: _page,
             fallbackUrl: entry,
-            documentScript: script,
+            documentScript: _shim(),
           ),
         ),
       );
@@ -185,12 +205,10 @@ class WebWindow {
     await created.setOnUrlRequestCallback(_allow);
     if (Platform.isWindows) {
       await created.listen();
-      if (app != 0) {
-        StartUp.rememberPage(profile: _profile, url: page, fallback: entry, bridge: WebviewWindow.earlyBridge, script: script);
-      }
+      remember();
       return;
     }
-    await created.addScriptToExecuteOnDocumentCreated(script);
+    await created.addScriptToExecuteOnDocumentCreated(_shim());
     appLog('web window: load');
     await created.launch(entry);
   }
