@@ -173,6 +173,33 @@ Future<void> follow(String name) async {
   await close(s, 'đóng');
 }
 
+/// The next episode is open behind this one and not wanted after all: the viewer goes back to an earlier scene, or leaves
+/// and opens another film at once.
+Future<void> leaveNext() async {
+  Future<String> mpv(Session s) async => [
+    for (final n in ['filename', 'playlist-count', 'keep-open', 'cache-secs', 'demuxer-readahead-secs', 'prefetch-playlist']) '$n=${await s.c.prop(n)}',
+  ].join(' ');
+  var s = await open('mở gần hết tập', ['film2.mkv', 'film.mkv'], start: 800);
+  for (var i = 0; i < 100 && await s.c.prop('playlist-count') != '2'; i++) {
+    await wait(100);
+  }
+  await say('mở sẵn: còn ${s.player.state.duration - s.player.state.position}, ${await mpv(s)}');
+  await seek(s, 'tua lùi khi tập kế đã mở sẵn', 100);
+  await wait(1000);
+  await say('tua lùi: ${await mpv(s)}');
+  await close(s, 'đóng');
+  s = await open('mở gần hết tập', ['ngan.mkv', 'film2.mkv'], start: 20);
+  for (var i = 0; i < 80 && await s.c.prop('playlist-count') != '2'; i++) {
+    await wait(50);
+  }
+  await say('mở sẵn: còn ${s.player.state.duration - s.player.state.position}, ${await mpv(s)}');
+  await s.remote.close?.call();
+  s = await open('mở phim khác ngay sau đó', ['film.mkv'], start: 400);
+  await wait(1500);
+  await say('phim khác: tại ${s.player.state.position}, lỗi ${s.c.error.value}, ${await mpv(s)}');
+  await close(s, 'đóng');
+}
+
 /// "10 seconds on" pressed six times in a row: where it ends, a minute further on or not.
 Future<void> burst(Session s, String name) async {
   final from = s.player.state.position;
@@ -238,6 +265,7 @@ Future<void> run() async {
   for (var i = 0; i < 3; i++) {
     await follow('hết tập, sang tập kế');
   }
+  await leaveNext();
   if (Platform.isAndroid) {
     isTvDevice = true;
     await TvPlaybackPrefs.load();

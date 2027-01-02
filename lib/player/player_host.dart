@@ -233,7 +233,7 @@ class PlayerHost {
 
   /// Five minutes of film ahead are plenty. Without a limit mpv fetches all of it as fast as the line allows (the disk
   /// cache counts nothing towards demuxer-max-bytes), and while it does, a jump waits for what is still on its way.
-  static const cacheSecs = '300';
+  static const readAhead = {'cache-secs': '300', 'demuxer-readahead-secs': '60'};
 
   static Future<PlayerHost> _create() async {
     final watch = Stopwatch()..start();
@@ -375,8 +375,7 @@ class PlayerHost {
         // When the cache runs dry, wait for a few seconds of data before playing on: one longer
         // wait instead of a stop every second on a link that is barely fast enough.
         'cache-pause-wait': '3',
-        'cache-secs': cacheSecs,
-        'demuxer-readahead-secs': '60',
+        ...readAhead,
         // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
         'sub-use-margins': 'yes',
         'sub-ass-force-margins': 'yes',
