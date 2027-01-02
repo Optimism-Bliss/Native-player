@@ -1,6 +1,7 @@
 """Start-up of the app on Windows, measured from outside: process, window, first request, page on screen, close.
 drive.py <out> <mode> <runs> <name>=<exe>[?ENV=VALUE&…] …
-mode: warm (opened a moment ago), cold (nothing of it in the file cache), fresh (no profile either).
+mode: warm (opened a moment ago), cold (nothing in the file cache, not even of Windows), fresh (no profile either), boot (Windows and
+WebView2 have been used, this app has not: a restarted PC), reopen (closed and opened at once).
 The server is a model of the real one: every request takes one round trip, a new connection two more (TCP, TLS 1.3)."""
 import ctypes, http.server, json, os, re, shutil, statistics, subprocess, sys, threading, time
 from ctypes import wintypes as w
@@ -102,6 +103,18 @@ def forget_files():
     return r
 
 
+def warm_windows():
+    """Another copy of the app, in a folder of its own, opens its page and goes: Windows and WebView2 are in memory again."""
+    exe = os.path.abspath(os.environ['OTHER']); local = os.path.join(os.environ['LOCALAPPDATA'], 'do-am'); os.makedirs(local, exist_ok=True)
+    hits.clear(); p = subprocess.Popen([exe], cwd=os.path.dirname(exe), creationflags=8, env={**os.environ, 'LOCALAPPDATA': local})
+    t = now()
+    while now() - t < 60 and not any(q.startswith('/api/home') for _, q in list(hits)): time.sleep(.1)
+    time.sleep(1); fam = family(p.pid)
+    for h, c, r in windows(p.pid):
+        if c.startswith('FLUTTER'): u.PostMessageW(h, 0x10, 0, 0)
+    psutil.wait_procs(fam, timeout=15); time.sleep(1)
+
+
 def windows(pid):
     r = []
 
@@ -142,7 +155,8 @@ def run(name, exe, env, i):
     local = os.path.join(os.environ['LOCALAPPDATA'], 'do-' + name); base = os.path.join(local, 'TorBoxSTRM')
     os.makedirs(local, exist_ok=True)
     if mode == 'fresh': shutil.rmtree(base, ignore_errors=True)
-    if mode in ('cold', 'fresh'): forget_files()
+    if mode in ('cold', 'fresh', 'boot'): forget_files()
+    if mode == 'boot': warm_windows()
     log = os.path.join(base, 'torbox-strm.log'); seen = os.path.getsize(log) if os.path.exists(log) else 0
     u.SetCursorPos(W - 3, H // 2)
     hits.clear(); conns.clear()

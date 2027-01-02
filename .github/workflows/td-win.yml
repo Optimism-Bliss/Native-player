@@ -15,12 +15,12 @@ jobs:
       - run: flutter config --no-analytics --enable-windows-desktop
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: app-moi, path: build/windows/x64/runner/Release, retention-days: 5 }
+        with: { name: app-moi2, path: build/windows/x64/runner/Release, retention-days: 5 }
   probe:
     needs: build
     strategy:
       fail-fast: false
-      matrix: { mode: [warm, warm2, cold, fresh, slow, reopen] }
+      matrix: { mode: [warm, warm2, boot, slow] }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -28,17 +28,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app/moi }
+        with: { name: app-moi, path: app/moi, run-id: 53337958411, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: app-moi2, path: app/moi2 }
       - shell: pwsh
         env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe'
+          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe', 'moi2=app/moi2/TorBoxSTRM.exe'
           switch -wildcard ($env:KIND) {
-            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 2 $v }
-            'reopen' { python tool/win_start/drive.py out reopen 12 $v[1] }
+            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 3 $v[2] }
             'warm*' { python tool/win_start/drive.py out warm 11 $v }
-            default { python tool/win_start/drive.py out $_ 6 $v }
+            'boot' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 6 $v[0] $v[2] }
           }
       - if: always()
         uses: actions/upload-artifact@v4
