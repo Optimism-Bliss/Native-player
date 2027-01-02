@@ -4,32 +4,54 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  probe:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 'e41cd15852a58885092ed2f0b62b5569a3bfac1a' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter pub get && flutter analyze && flutter test
+  build:
     strategy:
       fail-fast: false
-      matrix: { mode: [warm, warm2, cold] }
+      matrix:
+        include:
+          - { name: trang, ref: 'ae6259253c4652d80292fc4b4d8edfb30c5f31a5' }
+          - { name: tre, ref: 'e41cd15852a58885092ed2f0b62b5569a3bfac1a' }
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}', fetch-depth: 0 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with: { name: 'app-${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
+  probe:
+    needs: build
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix: { mode: [warm, cold, fresh, slow] }
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-goc, path: app-goc, run-id: 53333311361, github-token: '${{ github.token }}' }
+        with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'app-*', path: app }
       - shell: pwsh
         env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $v = @('goc=app-goc/TorBoxSTRM.exe')
-          $a = [ordered]@{
-            nen = '--disable-background-networking --disable-component-update --disable-domain-reliability --no-first-run --disable-sync'
-            smart = '--disable-features=msSmartScreenProtection'
-            proxy = '--no-proxy-server'
-            gpu1 = '--in-process-gpu'
-            rend = '--renderer-process-limit=1'
-            crash = '--disable-breakpad --disable-crash-reporter'
-          }
-          foreach ($k in $a.Keys) { $v += "$k=app-goc/TorBoxSTRM.exe?WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=" + $a[$k] }
-          if ($env:KIND -eq 'cold') { $v = $v[0..1] + $v[4]; $m = 'cold'; $n = 6 } else { $m = 'warm'; $n = 9 }
-          python tool/win_start/drive.py out $m $n $v
+          $v = @('goc=app/goc/TorBoxSTRM.exe')
+          foreach ($n in 'trang','tre') { if (Test-Path "app/app-$n/TorBoxSTRM.exe") { $v += "$n=app/app-$n/TorBoxSTRM.exe" } }
+          if ($env:KIND -eq 'slow') { $env:SLOW = 5; python tool/win_start/drive.py out warm 2 $v }
+          else { python tool/win_start/drive.py out $env:KIND 7 $v }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'do-${{ matrix.mode }}', path: out }

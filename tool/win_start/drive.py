@@ -15,6 +15,7 @@ for a in sys.argv[4:]:
     variants.append((name, os.path.abspath(exe), dict(e.split('=', 1) for e in env.split('&') if e)))
 os.makedirs(out, exist_ok=True)
 RTT = float(os.environ.get('RTT', '0.09'))
+SLOW = float(os.environ.get('SLOW', '0'))  # seconds the server thinks about the first page
 PORT = 18321
 SETTLE = float(os.environ.get('SETTLE', '1.5'))  # before the memory is counted
 u = ctypes.WinDLL('user32', use_last_error=True); g = ctypes.WinDLL('gdi32'); k = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -28,6 +29,7 @@ GREEN, BLUE = (0, 200, 0), (0, 0, 200)
 HTML = b'''<!doctype html><title>t</title><meta charset=utf-8><body style="margin:0;background:rgb(0,200,0)"><h1>page</h1>
 <input id=i style="position:fixed;left:40%;top:60%;width:20%;height:40px" autofocus><script src="/ui.js?v=1"></script>'''
 JS = b'''const say=(p)=>fetch('/probe/'+p).catch(()=>{});
+new PerformanceObserver((l,o)=>{const e=l.getEntriesByName('first-contentful-paint')[0];if(e){o.disconnect();say('fcp?seen='+Math.round(performance.now())+'&at='+Math.round(e.startTime))}}).observe({type:'paint',buffered:true});
 fetch('/api/home').then(r=>r.json()).then(()=>{document.body.style.background='rgb(0,0,200)';requestAnimationFrame(()=>say('painted'))});
 (async()=>{for(let i=0;i<200&&!window.webviewAll;i++)await new Promise(r=>setTimeout(r,25));
  if(!window.webviewAll)return say('bridge?none');
@@ -57,6 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == '/ui.js': return self.reply(200, JS, Content_Type='text/javascript', Cache_Control='public, max-age=31536000, immutable')
         if p == '/favicon.ico': return self.reply(404)
         if p == '/api/home': return self.reply(200, b'{"ok":1}', Content_Type='application/json', Cache_Control='private, no-cache')
+        time.sleep(SLOW)
         if self.headers.get('If-None-Match') == '"v1"': return self.reply(304, ETag='"v1"', Cache_Control='no-cache')
         self.reply(200, HTML, Content_Type='text/html', Cache_Control='no-cache', ETag='"v1"')
 
@@ -117,6 +120,9 @@ def pixel(x, y):
 def near(a, b): return all(abs(x - y) < 40 for x, y in zip(a, b))
 
 
+def outline(c): return 18 <= c[0] <= 40 and abs(c[0] - c[1]) < 3 and 2 <= c[2] - c[0] <= 9
+
+
 def family(pid):
     try: p = psutil.Process(pid); return [p] + p.children(recursive=True)
     except psutil.Error: return []
@@ -140,16 +146,19 @@ def run(name, exe, env, i):
     desk = None
     at = lambda: round((now() - t0) * 1000)
     while now() - t0 < 60:
-        ws = windows(p.pid); c = pixel(W // 2, H // 3); t = at()
-        state = ([(a[1][:7], a[2]) for a in ws], c)
+        ws = windows(p.pid); c = pixel(W // 2, H // 3); bar, pill = pixel(W // 2, 10), pixel(W // 2, 52); t = at()
+        state = ([(a[1][:7], a[2]) for a in ws], c, bar, pill)
         if state != last: story.append((t, *state)); last = state
         if desk is None: desk = c
         if ws and 'cua_so' not in m: m['cua_so'] = t
         if ws and 'vung_lam_viec' not in m and any(r[2] - r[0] >= W for _, _, r in ws): m['vung_lam_viec'] = t
+        if ws and outline(pill) and 'khung_cho' not in m: m['khung_cho'] = t
         if near(c, GREEN) and 'trang' not in m: m['trang'] = t
         if near(c, BLUE):
             m.setdefault('trang', t); m['nha'] = t; break
         time.sleep(.002)
+    bright = [x for x in story if x[0] >= m.get('cua_so', 0) and x[0] < m.get('trang', 1e9) and max(x[2]) > 120 and x[1]]
+    after = [x for x in story if 'khung_cho' in m and m['khung_cho'] < x[0] < m.get('trang', 0) and not outline(x[4])]
     shot = ImageGrab.grab(); shot.save(os.path.join(out, f'{mode}-{name}-{i}.png'))
     first = lambda s: next((round((t - t0) * 1000) for t, q in list(hits) if q.startswith(s)), None)
     if conns: m['ket_noi'] = round((conns[0] - t0) * 1000)
@@ -165,7 +174,7 @@ def run(name, exe, env, i):
     time.sleep(.4)
     probes = [q for _, q in list(hits) if q.startswith('/probe/')]
     m['cau_noi'] = first('/probe/bridge')
-    ok = {'phim': any('key' in q for q in probes), 'bam': any('click' in q for q in probes), 'cau': [q for q in probes if 'bridge' in q][:1],
+    ok = {'phim': any('key' in q for q in probes), 'bam': any('click' in q for q in probes), 'cau': [q for q in probes if 'bridge' in q][:1], 'fcp': [q[11:] for q in probes if 'fcp' in q][:1],
           'mot_cua_so': len(windows(p.pid)) == 1, 'yeu_cau': [q for _, q in list(hits) if not q.startswith('/probe')]}
     time.sleep(SETTLE)
     fam = family(p.pid); web = [q for q in fam if q.pid != p.pid and 'webview2' in q.name().lower()]
@@ -177,7 +186,7 @@ def run(name, exe, env, i):
         try: a = ' '.join(q.cmdline())
         except psutil.Error: continue
         d = re.search(r'user-data-dir="?([^" ]+)', a); profiles[os.path.basename(os.path.dirname(d[1].rstrip('\\'))) if d else '?'] = profiles.get(os.path.basename(os.path.dirname(d[1].rstrip('\\'))) if d else '?', 0) + 1
-    ok['ho_so'] = profiles
+    ok['ho_so'] = profiles; ok['nhay_sang'] = len(bright); ok['mat_khung'] = [(x[0], x[4]) for x in after][:4]
     # close, the way the viewer does
     ws = windows(p.pid); t1 = now()
     for h, c, r in ws:
@@ -203,7 +212,7 @@ def run(name, exe, env, i):
     json.dump({'mode': mode, 'name': name, 'i': i, 'ms': m, 'ok': ok, 'story': story, 'log': marks}, results, ensure_ascii=False); results.write('\n'); results.flush()
     print(f'{mode} {name} #{i}', json.dumps(m), json.dumps(ok, ensure_ascii=False), flush=True)
     if i <= 1 or not (ok['phim'] and ok['bam'] and ok['cau'] and ok['mot_cua_so'] and m.get('nha')):
-        for s in story[:40]: print('     ', s)
+        for s in story[:60]: print('     ', s)
         for s in marks[:30]: print('      log', s)
     time.sleep(1)
     return m
@@ -216,7 +225,7 @@ for i in range(0 if mode == 'warm' else 1, runs + 1):  # warm: the first round o
     for v in (variants if i % 2 else variants[::-1]):
         m = run(*v, i)
         if i: table[v[0]].append(m)
-cols = ['cua_so', 'vung_lam_viec', 'ket_noi', 'yeu_cau', 'html', 'trang', 'goi_api', 'nha', 'cau_noi', 'tien_trinh', 'ram_app', 'ram_web', 'dong_khuat', 'dong_het', 'dong_web']
+cols = ['cua_so', 'vung_lam_viec', 'khung_cho', 'ket_noi', 'yeu_cau', 'html', 'trang', 'goi_api', 'nha', 'cau_noi', 'tien_trinh', 'ram_app', 'ram_web', 'dong_khuat', 'dong_het', 'dong_web']
 text = f'### {mode} (trung vị [nhỏ nhất – lớn nhất] của {runs} lần)\n\n| bản | ' + ' | '.join(cols) + ' |\n|' + '---|' * (len(cols) + 1) + '\n'
 for n, ms in table.items():
     cell = []
