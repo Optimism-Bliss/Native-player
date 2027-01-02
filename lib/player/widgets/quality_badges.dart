@@ -237,7 +237,7 @@ class QualityChips extends StatelessWidget {
 }
 
 /// The player's own: what the film on screen really is (picture, codec, sound), from the decoder and the tracks.
-class PlayingQuality extends StatelessWidget {
+class PlayingQuality extends StatefulWidget {
   const PlayingQuality({super.key, required this.player, required this.active, required this.hdr, required this.name, required this.onTap});
   final Player player;
   final ValueListenable<ActiveTracks> active;
@@ -250,17 +250,27 @@ class PlayingQuality extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<PlayingQuality> createState() => _PlayingQualityState();
+}
+
+class _PlayingQualityState extends State<PlayingQuality> {
+  /// Media3 repeats the same params twice a second.
+  late final Stream<VideoParams> _params = widget.player.stream.videoParams.distinct();
+  late final Listenable _changes = Listenable.merge([widget.active, widget.hdr]);
+
+  @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
+    final player = widget.player;
     return StreamBuilder<VideoParams>(
-      stream: player.stream.videoParams,
+      stream: _params,
       initialData: player.state.videoParams,
       builder: (context, snap) {
         final v = snap.data ?? player.state.videoParams;
         return ListenableBuilder(
-          listenable: Listenable.merge([active, hdr]),
+          listenable: _changes,
           builder: (context, _) {
-            final tracks = player.state.tracks, playing = active.value, file = name();
+            final tracks = player.state.tracks, playing = widget.active.value, file = widget.name();
             final sound = playing.audioOf(tracks);
             final codec = codecLabel(playing.videoOf(tracks)?.codec);
             final badges = [
@@ -269,7 +279,7 @@ class PlayingQuality extends StatelessWidget {
                 h: v.h,
                 primaries: v.primaries,
                 gamma: v.gamma,
-                dolbyVision: hdr.value?.isDolbyVision ?? false,
+                dolbyVision: widget.hdr.value?.isDolbyVision ?? false,
                 name: file,
               ),
               // a phone held upright has room for the picture only
@@ -279,7 +289,7 @@ class PlayingQuality extends StatelessWidget {
             if (badges.isEmpty) return const SizedBox.shrink();
             return InkWell(
               borderRadius: BorderRadius.circular(10),
-              onTap: onTap,
+              onTap: widget.onTap,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: QualityChips(badges, size: width >= 1600 ? 15 : width >= 700 ? 14 : 12),
