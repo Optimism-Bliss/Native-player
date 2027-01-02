@@ -59,7 +59,7 @@ class BrowserScreen extends StatefulWidget {
 
 class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
   /// The page in this window; not used while it has a window of its own.
-  late final EmbeddedPage _page = EmbeddedPage.take(widget.server);
+  late EmbeddedPage _page = EmbeddedPage.take(widget.server);
   WebViewController get _web => _page.web;
   late final String _origin = widget.server.origin;
   String? _loadError;
@@ -86,7 +86,12 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
     // Quiet update check shortly after start and whenever the app comes back
     // to the foreground (GitHub Releases, at most every 30 min).
     Future<void>.delayed(const Duration(seconds: 3), () => _checkUpdate(automatic: true));
-    _lifecycle = AppLifecycleListener(onResume: () => _checkUpdate(automatic: true));
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _reopen();
+        _checkUpdate(automatic: true);
+      },
+    );
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
     if (_canCast) _initTv();
   }
@@ -539,21 +544,21 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
     if (await _web.canGoBack()) await _web.goBack();
   }
 
-  Future<void> _setup() async {
+  Future<void> _setup([String? at]) async {
     if (webViewProblem != null) {
       setState(() => _loadError = webViewProblem);
       return;
     }
-    _page.attach(this);
+    final page = _page..attach(this);
     // Nothing visible after a while (seen on some Windows PCs): say so instead
     // of leaving an empty window, and point at the log.
     Future<void>.delayed(const Duration(seconds: 20), () {
-      if (!mounted || _page.loaded || _loadError != null) return;
-      final progress = _page.progress.value;
+      if (!mounted || page != _page || page.loaded || _loadError != null) return;
+      final progress = page.progress.value;
       appLog('page not loaded after 20 s (progress $progress%)');
       setState(() => _loadError = 'Trang không phản hồi sau 20 giây (tiến độ $progress%).');
     });
-    await _page.start();
+    await page.start(at);
   }
 
   @override
@@ -574,13 +579,25 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
     if (mounted) setState(() => _loadError = message);
   }
 
-  bool _outdated = false;
+  String? _gone;
 
-  /// The page stands where it was after this (its address says where). A film that is on goes on first.
   @override
-  void onPageOutdated() {
-    _outdated = _playerOpen;
-    if (!_playerOpen) unawaited(_web.reload());
+  void onPageGone(String at) {
+    _gone = at;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _reopen();
+  }
+
+  /// Opens a lost page again where it was, once there is somebody to see it; a film on screen needs the memory more.
+  void _reopen() {
+    final at = _gone;
+    if (at == null || _playerOpen || !mounted) return;
+    _gone = null;
+    _page.detach(this);
+    setState(() {
+      _page = EmbeddedPage(widget.server);
+      _loadError = null;
+    });
+    unawaited(_setup(at));
   }
 
   static String? _originOf(String? url) {
@@ -897,7 +914,7 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
   /// The player is gone: the app shows the page again, or quits when the web window was closed meanwhile.
   Future<void> _backToPage() async {
     if (_external && !_window!.isOpen.value) return _quitDesktop();
-    if (_outdated) onPageOutdated();
+    _reopen();
     await _place();
   }
 
@@ -1262,7 +1279,7 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
     );
   }
 
-  Widget _webView() => WebViewWidget(controller: _web);
+  Widget _webView() => WebViewWidget(key: ObjectKey(_page), controller: _web);
 
   /// Main window while the web UI is in its own window.
   Widget _windowPanel(BuildContext context) {

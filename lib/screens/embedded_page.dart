@@ -23,8 +23,9 @@ abstract interface class PageHost {
   void onPageFinished(Uri url);
   void onPageError(String message);
 
-  /// What is shown is an old copy of the page, or the server did not answer: it has to be loaded again.
-  void onPageOutdated();
+  /// The system ended the process that shows the page, mostly to get memory back while the app is in the background, and
+  /// the web view went with it. [at]: the path the page was at.
+  void onPageGone(String at);
 }
 
 /// The web UI in a web view of the app's own window (phones, tablets, Linux, Windows without a web window): how the web
@@ -134,8 +135,8 @@ class EmbeddedPage {
         ),
       ),
       step('navigation', _watchNavigation),
-      // sent after the navigation delegate, which the Android side stands in front of
-      if (Platform.isAndroid || Platform.isIOS) step('first page', _prepare),
+      step('process', _watchProcess),
+      if (Platform.isAndroid || Platform.isIOS) step('first page', _askKnown),
     ]);
     StartMarks.add('gọi trang');
     try {
@@ -191,6 +192,10 @@ class EmbeddedPage {
         return host == null ? _attached.future.then((h) => h.onNavigation(request)) : host.onNavigation(request);
       },
       onProgress: (p) => progress.value = p,
+      onUrlChange: (change) {
+        final url = change.url;
+        if (url != null && url.startsWith(origin)) _at = url.substring(origin.length);
+      },
       onPageStarted: (url) {
         StartMarks.add('trang bắt đầu');
         appLog('page started ${_path(url)}');
@@ -203,7 +208,9 @@ class EmbeddedPage {
         loaded = true;
         if (!_settled.isCompleted) _settled.complete();
         final uri = Uri.tryParse(url);
-        if (uri != null) _host?.onPageFinished(uri);
+        if (uri == null) return;
+        if (url.startsWith(origin)) _known = true; // `/app` has been passed
+        _host?.onPageFinished(uri);
       },
       onWebResourceError: (e) {
         if (e.isForMainFrame == false) return;
@@ -212,6 +219,18 @@ class EmbeddedPage {
       },
     ),
   );
+
+  /// Where on the server the page is now.
+  String _at = '/';
+
+  Future<void> _watchProcess() => web.platform.setOnProcessFailed((failure) {
+    appLog('page: its process is gone (${failure.didCrash == true ? 'crash' : 'ended by the system'})');
+    return switch (failure.recovery) {
+      WebViewProcessRecovery.recreate => _host?.onPageGone(_at),
+      WebViewProcessRecovery.reload => web.reload(),
+      WebViewProcessRecovery.none => null,
+    };
+  });
 
   /// For the log: where on the server, never which server.
   String _path(String url) => url.startsWith(origin) ? url.substring(origin.length) : '(ngoài máy chủ)';
@@ -226,18 +245,9 @@ class EmbeddedPage {
   /// which is a round trip to the server and a second navigation.
   bool _known = false;
 
-  static const _native = MethodChannel('torboxstrm/page');
-
-  /// Asks whether the server knows this device. Android (PageStart.kt): the page may come from the copy kept last time;
-  /// then it is said when that one turns out to be outdated.
-  Future<void> _prepare() async {
-    final platform = web.platform;
-    final webView = platform is AndroidWebViewController ? platform.webViewIdentifier : null;
-    _native.setMethodCallHandler((call) async {
-      if (call.method == 'outdated') _host == null ? await web.reload() : _host!.onPageOutdated();
-    });
-    _known = await _native.invokeMethod<bool>('use', {'id': ?webView, 'url': server.toString()}) ?? false;
-  }
+  /// Asks for the cookie (PageStart.kt, PageStart in AppDelegate.swift).
+  Future<void> _askKnown() async =>
+      _known = await const MethodChannel('torboxstrm/page').invokeMethod<bool>('known', server.toString()) ?? false;
 
   /// Opens [next], a path on the server (with its query); without one its start page.
   Future<void> go([String? next]) => web.loadRequest(address(server, next: next, known: _known));
@@ -251,7 +261,6 @@ class EmbeddedPage {
   /// Signed out: nothing in this web view is known to the server any more.
   Future<void> forget() async {
     _known = false;
-    if (Platform.isAndroid) await _native.invokeMethod<void>('forget');
     await WebViewCookieManager().clearCookies();
     await web.clearLocalStorage();
   }
