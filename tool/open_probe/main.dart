@@ -44,6 +44,23 @@ Future<void> say(String m) async {
 }
 
 final results = <String, List<int>>{};
+
+/// How long the app's own thread stood still: a timer that should fire every 10 ms, and the longest waits for it.
+final _clock = Stopwatch()..start();
+final _gaps = <(int, int)>[];
+void watchGaps() {
+  var last = _clock.elapsedMilliseconds;
+  Timer.periodic(const Duration(milliseconds: 10), (_) {
+    final now = _clock.elapsedMilliseconds;
+    if (now - last > 40) _gaps.add((last, now - last));
+    last = now;
+  });
+}
+
+String gaps(int from, int to) {
+  final v = [for (final (at, ms) in _gaps) if (at + ms > from && at < to) (at, ms)]..sort((a, b) => b.$2 - a.$2);
+  return v.isEmpty ? 'không lần nào quá 40 ms' : v.take(6).map((g) => '${g.$2} ms lúc ${g.$1}').join(', ');
+}
 Future<void> took(String name, int ms, [String more = '']) async {
   (results[name] ??= []).add(ms);
   await say('$name $ms ms $more');
@@ -228,8 +245,10 @@ Future<void> close(Session s, String name) async {
 
 Future<void> run() async {
   // as long as it takes to find a film on the page
-  await wait(12000);
+  await wait(20000);
   await say('start ${Platform.operatingSystemVersion} ${ProcessInfo.currentRss >> 20} MB');
+  await say('luồng giao diện đứng: lúc khởi động ${gaps(0, 5500)} · lúc tạo sẵn trình phát ${gaps(5500, 20000)}');
+  await say(await File(logFilePath).readAsLines().then((l) => l.where((x) => x.contains('player:')).join(' | ')).catchError((Object e) => '$e'));
   var s = await open('mở lần đầu', ['film.mkv']);
   await wait(4000);
   await close(s, 'đóng');
@@ -315,5 +334,6 @@ Future<void> main() async {
   await PlayerSettings.load();
   MpvLibrary.ensureInitialized();
   runApp(MaterialApp(navigatorKey: nav, theme: buildTheme(), home: const Scaffold(body: Center(child: Text('Trang phim')))));
+  watchGaps();
   unawaited(run());
 }
