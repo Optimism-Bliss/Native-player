@@ -4,7 +4,8 @@
 #include <windows.h>
 
 // Sent to the app window by lib/util/win_windows.dart: show (1) or hide (0).
-constexpr UINT kCoverWindow = WM_APP + 73;
+// (WM_APP + 73 is MediaControls.)
+constexpr UINT kCoverWindow = WM_APP + 74;
 
 // What the viewer sees from the first moment until the web page has drawn
 // itself: the outline of the home page, which begins to breathe when that takes
@@ -15,8 +16,8 @@ constexpr UINT kCoverWindow = WM_APP + 73;
 void ShowCover(HWND app, const RECT& area);
 void FitCover(const RECT& area);
 
-// Another window has been put into the app's: the cover stays above it.
-void RaiseCover();
+// The cover's place is above every other window in the app's; null without one.
+HWND CoverWindow();
 
 // The page has drawn itself, or the app has something to say instead.
 void HideCover();

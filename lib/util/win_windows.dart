@@ -98,7 +98,7 @@ class WebWindowNative {
   static const _wmPicker = 0x8000 + 72;
 
   /// kCoverWindow in windows/runner/cover_window.h: the outline of the page, over the page until that has drawn itself.
-  static const _wmCover = 0x8000 + 73;
+  static const _wmCover = 0x8000 + 74;
 
   static void cover(bool on) {
     final h = appWindow;

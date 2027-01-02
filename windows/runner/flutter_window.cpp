@@ -36,8 +36,6 @@ void OnProgress(const char* step) {
     HideCover();
   } else if (at == "loaded") {
     HideCoverIn(2000);  // it has drawn itself by then, or never will
-  } else {
-    RaiseCover();
   }
 }
 
