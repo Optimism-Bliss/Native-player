@@ -102,6 +102,11 @@ class MainActivity : FlutterActivity() {
             controlsChannel.setMethodCallHandler(it)
             PlayService.controls = it
         }
+        // "Báo tập mới" (EpisodeNews.kt)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/news").setMethodCallHandler { call, result ->
+            if (call.method == "start") askForNotifications()
+            EpisodeNews.handle(applicationContext, call, result)
+        }
         // HDR10 / Dolby Vision: what the display and the decoders of this device offer (HdrSupport.kt) —
         // the Dart side (lib/player/hdr) picks the pipeline from it, on phones as well as TVs.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/hdr")
@@ -277,8 +282,8 @@ class MainActivity : FlutterActivity() {
 
     private fun pairLink(intent: Intent?): String? {
         val data = intent?.data ?: return null
-        // pair (phone ↔ TV), connect (server code), device (approve a TV's login)
-        return if (data.scheme == "torboxstrm" && data.host in setOf("pair", "connect", "device")) data.toString() else null
+        // pair (phone ↔ TV), connect (server code), device (approve a TV's login), show (notification of a new episode)
+        return if (data.scheme == "torboxstrm" && data.host in setOf("pair", "connect", "device", "show")) data.toString() else null
     }
 
     private fun pressKey(name: String): Boolean {

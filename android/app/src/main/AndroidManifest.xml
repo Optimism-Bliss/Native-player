@@ -6,6 +6,8 @@
     <!-- the "playing on the TV" notification (Android 13+ asks for it) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- "Báo tập mới" goes on after a restart of the phone -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- in-app QR scanner (pairing, TV login, server code); TV boxes without a camera still install -->
@@ -30,6 +32,11 @@
             android:name=".PlayService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
+        <!-- new episodes of the shows being followed, asked for now and then -->
+        <service
+            android:name=".EpisodeNewsJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

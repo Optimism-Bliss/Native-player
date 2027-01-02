@@ -17,6 +17,7 @@ import '../cast/dlna/session.dart';
 import '../cast/dlna_ui.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
+import '../news/episode_news.dart';
 import '../player/page_browser.dart';
 import '../player/page_link.dart';
 import '../player/playback_controller.dart';
@@ -24,6 +25,7 @@ import '../player/multi_view_screen.dart';
 import '../player/player_screen.dart';
 import '../player/player_settings.dart';
 import '../player/player_settings_screen.dart';
+import '../player/watch_sync.dart';
 import '../connect_code.dart';
 import '../settings.dart';
 import '../tv/protocol.dart';
@@ -131,6 +133,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     for (final l in AppLinks.take((l) => deviceLoginCode(l) != null)) {
       await _approveDevice(deviceLoginCode(l)!);
     }
+    for (final l in AppLinks.take((l) => showFromLink(l) != null)) {
+      await _openShow(showFromLink(l)!);
+    }
   }
 
   Future<void> _scanQr() async {
@@ -152,12 +157,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
     await _web.loadRequest(appEntry(widget.server, Uri(path: '/device', queryParameters: {'c': code}).toString()));
   }
 
+  /// A notification about a new episode was tapped. A film that is on goes on.
+  Future<void> _openShow(String group) async {
+    if (_external || _playerOpen || !mounted) return;
+    await _web.loadRequest(appEntry(widget.server, Uri(path: '/', queryParameters: {'g': group}).toString()));
+  }
+
   StreamSubscription<String>? _links;
 
   Future<void> _onLink(String raw) async {
     if (PairLink.parse(raw) != null) return _pairFromLink(raw);
     final device = deviceLoginCode(raw);
     if (device != null) return _approveDevice(device);
+    final show = showFromLink(raw);
+    if (show != null) return _openShow(show);
     final code = codeFromLink(raw);
     final server = code == null ? null : decodeServerCode(code);
     if (server == null || !mounted) return;
@@ -287,10 +300,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final pick = _pick;
       if (page) {
         WebWindowNative.showPage();
-      } else if (pick?.at != null && _over == 0 && _pickable) {
-        WebWindowNative.showPageIn(pick!.at!);
-      } else {
+      } else if (pick == null) {
         WebWindowNative.hidePage();
+      } else if (!_pickable || !WebWindowNative.showPageOut('Chọn phim cho ${pick.what}', pick.closed)) {
+        WebWindowNative.hidePage();
+        pick.closed();
       }
       return;
     }
@@ -615,6 +629,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             appLog('page finished $url');
             _loaded = true;
             _logViewport();
+            if (Uri.tryParse(url)?.path == '/login') unawaited(EpisodeNews.forget());
           },
           onWebResourceError: (e) {
             if (e.isForMainFrame == false || !mounted) return;
@@ -843,7 +858,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       // khả năng hiện tại của app (trang hỏi mỗi lần tải: đổi cài đặt không cần mở lại app)
       if (type == 'caps') {
-        return {'ok': true, 'mv': Platform.isWindows ? (PlayerSettings.multiView ? 2 : 1) : 0};
+        return {'ok': true, 'mv': Platform.isWindows ? (PlayerSettings.multiView ? 2 : 1) : 0, 'news': EpisodeNews.available};
+      }
+      if (type == 'news') {
+        final target = WatchTarget.parse((raw as Map)['watch'], widget.server);
+        if (target != null) unawaited(EpisodeNews.use(target));
+        return {'ok': target != null};
       }
       if (type == 'multiplay') {
         if (!Platform.isWindows) return {'ok': false, 'error': 'Xem nhiều ô chỉ có trên app Windows'};
@@ -926,10 +946,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  /// A player picks a film on the page ([PageBrowser]): what for, whom to tell, and where the page is meanwhile.
+  /// A player picks a film on the page ([PageBrowser]): what for, and whom to tell.
   _Pick? _pick;
 
-  /// The page can be used inside the player window.
+  /// The page can be used beside the player.
   bool get _pickable =>
       _external && WebWindowNative.embedded && _loadError == null && !_retrying && _window?.isOpen.value == true;
 
@@ -970,6 +990,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _changeServer() async {
+    unawaited(EpisodeNews.forget());
     await ServerStore.clear();
     // the web window closes with this screen: from here on the app's own window is all there is
     _over++;
@@ -983,6 +1004,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _signOut() async {
+    unawaited(EpisodeNews.forget());
     if (_external) {
       if (!_window!.isOpen.value) await _window!.open();
       // the server clears its session cookie and shows the login page
@@ -1519,10 +1541,10 @@ const _tvFieldScript = r'''
 ''';
 
 class _Pick {
-  _Pick(this.what, this.onPicked);
+  _Pick(this.what, this.onPicked, this.closed);
   final String what;
   final void Function(PlayRequest request) onPicked;
-  Rect? at;
+  final void Function() closed;
 }
 
 class _PagePicker implements PageBrowser {
@@ -1533,13 +1555,11 @@ class _PagePicker implements PageBrowser {
   bool get available => _s.mounted && _s._pickable;
 
   @override
-  void begin(String what, void Function(PlayRequest request) onPicked) => _s._pick = _Pick(what, onPicked);
-
-  @override
-  void place(Rect? r) {
-    final pick = _s._pick;
-    if (pick == null || !_s.mounted) return;
-    pick.at = r;
+  void begin(String what, void Function(PlayRequest request) onPicked, void Function() onClosed) {
+    _s._pick = _Pick(what, onPicked, () {
+      _s._pick = null;
+      onClosed();
+    });
     unawaited(_s._place());
   }
 
