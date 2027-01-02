@@ -220,6 +220,7 @@ class WebWindow {
     await created.setOnUrlRequestCallback(_allow);
     if (Platform.isWindows) {
       await created.listen();
+      StartUp.mark('taken');
       remember();
       return;
     }
