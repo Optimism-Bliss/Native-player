@@ -1743,9 +1743,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final text = Theme.of(context).textTheme;
     // as fine as the bar can be seen to move
     final pixels = View.of(context).physicalSize.width;
+    final chapters = _skip?.chapters;
     return FilmClock(
       player: c.player,
       shown: _shown,
+      also: chapters,
       builder: (context, clock) {
         PlayerState film() => c.player.state;
         return Column(
@@ -1775,13 +1777,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 final s = film();
                 final step = s.duration.inMilliseconds / pixels;
                 int pixel(Duration d) => step > 0 ? d.inMilliseconds ~/ step : 0;
-                return (s.position.inSeconds, pixel(s.position), pixel(s.buffer), s.duration, s.buffering);
+                return (s.position.inSeconds, pixel(s.position), pixel(s.buffer), s.duration, s.buffering, chapters?.value);
               },
               builder: (context, _) => PlayerProgressBar(
                 position: film().position,
                 duration: film().duration,
                 buffer: film().buffer,
                 buffering: film().buffering,
+                chapters: chapters?.value ?? const [],
                 onSeek: (d) {
                   c.player.seek(d);
                   _restartHideTimer();
