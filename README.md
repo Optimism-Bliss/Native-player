@@ -33,7 +33,7 @@ App tự kiểm tra bản mới trên GitHub Releases của repo này (menu ⋯ 
 
 ## Trình phát
 
-- Điều khiển kiểu Fladder: dải mờ trên/dưới, "Kết thúc lúc …", thẻ thông tin (độ phân giải · codec · HDR10/HLG), thanh tiến độ có phần đã tải, nút ±10/30 giây, tập trước/sau, âm lượng, toàn màn hình.
+- Điều khiển kiểu Fladder: dải mờ trên/dưới, "Kết thúc lúc …", nhãn chất lượng như trên poster (4K DOLBY VISION / HDR10+ / HDR10, codec, TrueHD ATMOS / DTS:X), thanh tiến độ có phần đã tải, nút ±10/30 giây, tập trước/sau, âm lượng, toàn màn hình.
 - Chọn audio/phụ đề (track nhúng và phụ đề từ server), chỉnh độ trễ và cỡ chữ phụ đề. libass vẽ mọi định dạng phụ đề, kể cả ASS có style. Phụ đề tự đẩy lên khi bảng điều khiển hiện.
 - Desktop: click để phát/dừng, double-click để toàn màn hình. Phím: Space/K, ←/→ ±5 s, J/L −10/+30 s, ↑/↓ âm lượng, M tắt tiếng, F/F11 toàn màn hình, N/P tập sau/trước, Esc thoát.
 - Cảm ứng: chạm để hiện/ẩn điều khiển, chạm đúp trái/phải để tua ±10 s, vuốt ngang để tua, giữ tay để chạy 2×, khoá màn hình.
@@ -114,7 +114,7 @@ Thông tin bàn giao, kết quả kiểm thử và các việc làm sau nằm tr
 - [desktop_webview_window](https://pub.dev/packages/desktop_webview_window): Apache-2.0 (cửa sổ web riêng trên Windows).
 - [qr_flutter](https://pub.dev/packages/qr_flutter): BSD-3-Clause (mã QR trên TV).
 - [mobile_scanner](https://pub.dev/packages/mobile_scanner): BSD-3-Clause (quét QR trong app).
-- Phông Rubik (SIL OFL 1.1) và Droid Sans Fallback (Apache 2.0), lấy từ asset của Fladder.
+- Phông Be Vietnam Pro, Noto Sans, Roboto (SIL OFL 1.1) và Droid Sans Fallback (Apache 2.0).
 - Giao diện player tham khảo bố cục của Fladder (GPLv3).
 
 ## Giấy phép

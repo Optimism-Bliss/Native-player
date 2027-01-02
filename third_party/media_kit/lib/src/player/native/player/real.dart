@@ -197,20 +197,27 @@ class NativePlayer extends PlatformPlayer {
         synchronized: false,
       );
 
-      // Enter paused state.
-      await _setPropertyFlag('pause', true);
+      // TorBox STRM: mpv carries out what it is sent in the order it was sent. Waiting for its answer each time takes a
+      // turn of the event loop, and while the player's page is being built those are far between.
+      final sent = <Future<void>>[];
 
-      if (playlist.any((media) => media.uri.startsWith('fd://'))) {
+      // Enter paused state.
+      sent.add(_setPropertyFlag('pause', true));
+
+      if (playlist.length == 1 ||
+          playlist.any((media) => media.uri.startsWith('fd://'))) {
         // The fd:// scheme is used to reference content:// URIs on Android.
         // The loadlist command does not support this by default, yielding "Refusing to load potentially unsafe URL from a playlist."
         // So, we fallback to loading each file individually.
         for (int i = 0; i < playlist.length; i++) {
-          await _command(
-            [
-              'loadfile',
-              _sanitizeUri(playlist[i].uri),
-              'append',
-            ],
+          sent.add(
+            _command(
+              [
+                'loadfile',
+                _sanitizeUri(playlist[i].uri),
+                'append',
+              ],
+            ),
           );
         }
       } else {
@@ -223,12 +230,14 @@ class NativePlayer extends PlatformPlayer {
 
         await file.write_(list);
 
-        await _command(
-          [
-            'loadlist',
-            file.path,
-            'append',
-          ],
+        sent.add(
+          _command(
+            [
+              'loadlist',
+              file.path,
+              'append',
+            ],
+          ),
         );
 
         Future.delayed(const Duration(seconds: 5), () {
@@ -239,7 +248,7 @@ class NativePlayer extends PlatformPlayer {
       // If [play] is `true`, then exit paused state.
       if (play) {
         isPlayingStateChangeAllowed = true;
-        await _setPropertyFlag('pause', false);
+        sent.add(_setPropertyFlag('pause', false));
         state = state.copyWith(playing: true);
         if (!playingController.isClosed) {
           playingController.add(true);
@@ -247,7 +256,8 @@ class NativePlayer extends PlatformPlayer {
       }
 
       // Jump to the specified [index] (in both cases either [play] is `true` or `false`).
-      await _setPropertyInt64('playlist-pos', index);
+      sent.add(_setPropertyInt64('playlist-pos', index));
+      await Future.wait(sent);
     }
 
     if (synchronized) {
@@ -276,15 +286,19 @@ class NativePlayer extends PlatformPlayer {
       isPlayingStateChangeAllowed = false;
       isBufferingStateChangeAllowed = false;
 
-      final commands = [
-        ['stop'],
-        ['playlist-clear'],
-        ['playlist-play-index', 'none'],
-      ];
-      for (final command in commands) {
-        await _command(command);
+      // TorBox STRM: nothing to stop when nothing was loaded since the last time; otherwise one answer for all three.
+      if (!_stopped) {
+        final commands = [
+          ['stop'],
+          ['playlist-clear'],
+          ['playlist-play-index', 'none'],
+        ];
+        final sent = [for (final command in commands) _command(command)];
+        _stopped = true;
+        await Future.wait(sent);
       }
       await _dropSubtitleFiles();
+      _heading = null;
 
       // Reset the remaining attributes.
       state = PlayerState().copyWith(
@@ -723,8 +737,34 @@ class NativePlayer extends PlatformPlayer {
   }
 
   /// Seeks the currently playing [Media] in the [Player] by specified [Duration].
+  ///
+  /// TorBox STRM: further away than [roughFrom] the key frame before it will do.
   @override
-  Future<void> seek(Duration duration, {bool synchronized = true}) {
+  Future<void> seek(Duration duration, {bool synchronized = true}) =>
+      _seek(duration, synchronized: synchronized);
+
+  /// TorBox STRM: to the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, exact: true);
+
+  /// TorBox STRM: where a jump is going, null when none is under way. Until it is done that is the position: mpv goes on
+  /// telling the old one while it waits for data, and pressing "10 seconds on" again would count from there.
+  Duration? _heading;
+
+  /// Where the film was before the first of the jumps under way.
+  Duration _jumpedFrom = Duration.zero;
+
+  /// Jumps mpv has not taken yet.
+  int _jumpsAsked = 0;
+
+  Future<void> _seek(Duration duration, {bool exact = false, bool synchronized = true}) {
+    if (_heading == null) _jumpedFrom = state.position;
+    final far = roughFrom;
+    final rough = !exact && far != null && (duration - _jumpedFrom).abs() > far;
+    _heading = duration;
+    _jumpsAsked++;
+    state = state.copyWith(position: duration);
+    if (!positionController.isClosed) positionController.add(duration);
+
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -733,11 +773,14 @@ class NativePlayer extends PlatformPlayer {
       await waitForPlayerInitialization;
       await waitForVideoControllerInitializationIfAttached;
 
-      await _command([
+      final taken = await _command([
         'seek',
         (duration.inMilliseconds / 1000).toStringAsFixed(4),
-        'absolute'
+        rough ? 'absolute+keyframes' : 'absolute'
       ]);
+      _jumpsAsked--;
+      // nothing to jump in (no film open): nobody will say that it is done
+      if (taken < 0 && _jumpsAsked == 0) _heading = null;
 
       // It is self explanatory that PlayerState.completed & PlayerStream.completed must enter the false state if seek is called. Typically after EOF.
       // https://github.com/media-kit/media-kit/issues/221
@@ -1070,7 +1113,14 @@ class NativePlayer extends PlatformPlayer {
           trackController.add(state.track);
         }
       } else {
-        await _setPropertyString('aid', track.id);
+        final sent = [_setPropertyString('aid', track.id)];
+        // TorBox STRM: for another track mpv throws away all it has fetched and reads it again from here on. With a jump
+        // on the spot, sent along, the film goes on with the first picture; by itself mpv would first wait for a few
+        // seconds of film (cache-pause-wait).
+        if (track.id != 'no' && state.duration > Duration.zero) {
+          sent.add(_command(['seek', '0', 'relative+exact']));
+        }
+        await Future.wait(sent);
         state = state.copyWith(
           track: state.track.copyWith(
             audio: track,
@@ -1522,19 +1572,20 @@ class NativePlayer extends PlatformPlayer {
   /// VideoOutput.setSoftware). A film without sound has nothing left to play then, and mpv reports `eof-reached`
   /// although the film goes on.
   bool get _betweenRenderers {
-    String get(String name) {
-      final n = name.toNativeUtf8();
-      final value = mpv.mpv_get_property_string(ctx, n.cast());
-      calloc.free(n);
-      if (value == nullptr) return '';
-      final text = value.cast<Utf8>().toDartString();
-      mpv.mpv_free(value.cast());
-      return text;
-    }
-
     // the message may arrive during the change or after it
     // (mpv puts text from user-data in quotes)
-    return get('user-data/torbox/changing-renderer').contains('yes') || get('eof-reached') == 'no';
+    return _get('user-data/torbox/changing-renderer').contains('yes') || _get('eof-reached') == 'no';
+  }
+
+  /// TorBox STRM: read while an event is handled, when no answer can be waited for.
+  String _get(String name) {
+    final n = name.toNativeUtf8();
+    final value = mpv.mpv_get_property_string(ctx, n.cast());
+    calloc.free(n);
+    if (value == nullptr) return '';
+    final text = value.cast<Utf8>().toDartString();
+    mpv.mpv_free(value.cast());
+    return text;
   }
 
   /// TorBox STRM: events being handled. Hooks and observers are awaited there, and the next event (such as a reply)
@@ -1664,6 +1715,20 @@ class NativePlayer extends PlatformPlayer {
       'event:${event.ref.event_id} ${event.ref.data.cast<Uint8>()}',
     );
 
+    // TorBox STRM: a jump is done, unless another one is on its way already.
+    if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART &&
+        _heading != null &&
+        _jumpsAsked == 0 &&
+        _get('seeking') == 'no') {
+      _heading = null;
+      final at = double.tryParse(_get('time-pos'));
+      if (at != null) {
+        state = state.copyWith(position: Duration(microseconds: at * 1e6 ~/ 1));
+        if (!positionController.isClosed) {
+          positionController.add(state.position);
+        }
+      }
+    }
     if (event.ref.event_id == generated.mpv_event_id.MPV_EVENT_START_FILE) {
       if (isPlayingStateChangeAllowed) {
         state = state.copyWith(
@@ -1762,7 +1827,8 @@ class NativePlayer extends PlatformPlayer {
         }
       }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'time-pos' &&
-          prop.ref.format == generated.mpv_format.MPV_FORMAT_DOUBLE) {
+          prop.ref.format == generated.mpv_format.MPV_FORMAT_DOUBLE &&
+          _heading == null) {
         final position = Duration(
           microseconds: prop.ref.data.cast<Double>().value * 1e6 ~/ 1,
         );
@@ -2446,6 +2512,23 @@ class NativePlayer extends PlatformPlayer {
           prop.ref.id,
         );
       }
+      if (prop.ref.name.cast<Utf8>().toDartString() == 'on_preloaded') {
+        final id = prop.ref.id;
+        final wait = onTracksKnown;
+        if (wait == null) {
+          mpv.mpv_hook_continue(ctx, id);
+        } else {
+          // Not awaited here: what is asked of mpv meanwhile is answered by events.
+          unawaited(
+            Future.sync(wait).catchError((Object exception, StackTrace stacktrace) {
+              print(exception);
+              print(stacktrace);
+            }).whenComplete(() {
+              if (!disposed) mpv.mpv_hook_continue(ctx, id);
+            }),
+          );
+        }
+      }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'on_unload') {
         // --------------------------------------------------
         for (final hook in onUnloadHooks) {
@@ -2707,10 +2790,13 @@ class NativePlayer extends PlatformPlayer {
 
       // Add libmpv hooks for supporting custom HTTP headers in [Media].
       final load = 'on_load'.toNativeUtf8();
+      final preloaded = 'on_preloaded'.toNativeUtf8();
       final unload = 'on_unload'.toNativeUtf8();
       mpv.mpv_hook_add(ctx, 0, load.cast(), 0);
+      mpv.mpv_hook_add(ctx, 0, preloaded.cast(), 0);
       mpv.mpv_hook_add(ctx, 0, unload.cast(), 0);
       calloc.free(load);
+      calloc.free(preloaded);
       calloc.free(unload);
 
       await NativeReferenceHolder.instance.add(ctx);
@@ -2815,7 +2901,12 @@ class NativePlayer extends PlatformPlayer {
     calloc.free(string);
   }
 
-  Future<void> _command(List<String> args) async {
+  /// TorBox STRM: no command was sent since those of [stop].
+  bool _stopped = false;
+
+  /// Completes with mpv's error code, negative when it refused.
+  Future<int> _command(List<String> args) async {
+    _stopped = false;
     final pointers = args.map<Pointer<Utf8>>((e) => e.toNativeUtf8()).toList();
     final arr = calloc<Pointer<Utf8>>(128);
     try {
@@ -2832,11 +2923,13 @@ class NativePlayer extends PlatformPlayer {
           // Sending failed, so no reply event will remove this request.
           _commandRequests.remove(requestNumber);
           _logError(immediate, text);
-          return;
+          return immediate;
         }
-        _logError(await completer.future, text);
+        final error = await completer.future;
+        _logError(error, text);
+        return error;
       } else {
-        mpv.mpv_command(ctx, arr.cast());
+        return mpv.mpv_command(ctx, arr.cast());
       }
     } finally {
       calloc.free(arr);
@@ -2911,6 +3004,14 @@ class NativePlayer extends PlatformPlayer {
 
   /// The methods which must execute synchronously before playback of a source can begin.
   final List<Future<void> Function()> onLoadHooks = [];
+
+  /// TorBox STRM: jumps longer than this end at a key frame, a few seconds before the place asked for: the film
+  /// between the two is neither fetched nor decoded. Null: every jump is exact.
+  Duration? roughFrom;
+
+  /// TorBox STRM: called when the tracks of a file are known and no decoder is open yet (mpv's `on_preloaded` hook).
+  /// mpv waits for it; events go on being handled meanwhile. It has to end soon also when another file takes over.
+  Future<void> Function()? onTracksKnown;
 
   /// The methods which must execute synchronously before playback of a source can end.
   final List<Future<void> Function()> onUnloadHooks = [];

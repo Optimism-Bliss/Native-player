@@ -145,7 +145,7 @@ class _TouchLayerState extends State<TouchLayer> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             onDoubleTapDown: widget.onDoubleTapDown,
-            onDoubleTap: () {},
+            onDoubleTap: widget.onDoubleTapDown == null ? null : () {},
             onLongPressStart: widget.holdSpeed ? (_) => _hold(true) : null,
             onLongPressEnd: widget.holdSpeed ? (_) => _hold(false) : null,
             onLongPressCancel: widget.holdSpeed ? () => _hold(false) : null,

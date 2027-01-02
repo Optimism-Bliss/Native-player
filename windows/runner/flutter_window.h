@@ -31,6 +31,9 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
   std::unique_ptr<MediaControls> media_controls_;
+
+  // On the screen before Flutter has drawn.
+  bool shown_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -52,13 +52,22 @@ class HdrSession {
   static bool get _decoderHidesHdr => MpvLibrary.iosLegacy || TvPlaybackPrefs.zeroCopy;
   PlayerEngine get _engine => _host.isMedia3 ? PlayerEngine.media3 : PlayerEngine.mpv;
 
-  /// Reads the container before the player opens it. Null when another file took over meanwhile.
-  Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
+  /// Android opens the file at once and finds out meanwhile what it is ([begin]); elsewhere that comes first
+  /// ([prepare]), where it is known at all.
+  bool get decidesWhileOpening => defaultTargetPlatform == TargetPlatform.android;
+
+  void _newFile(String key, bool Function() alive) {
     _alive = alive;
+    _tracksKnown = null;
     _iosTenBit = _iosSoftware = _large = _copy = false;
     _key = key;
     _decoderLost = 0;
     PlayerHost.onDecoderLost = _onDecoderLost;
+  }
+
+  /// Reads the container before the player opens it. Null when another file took over meanwhile.
+  Future<HdrPlan?> prepare({required String key, required Uri url, required bool Function() alive}) async {
+    _newFile(key, alive);
     await MpvLibrary.opening();
     final found = await HdrService.preflight(
       key: key,
@@ -71,12 +80,99 @@ class HdrSession {
     if (!alive()) return null;
     dovi = found.dovi;
     _caps = found.caps;
-    if (Platform.isAndroid && !isTvDevice && TvPlaybackPrefs.zeroCopy) {
-      final video = HdrService.video(key);
-      _copy = !(video?.plainSdr ?? false) || dovi != null || _wrongColours.contains(key);
+    return current.value = found.plan;
+  }
+
+  /// The player is about to open the file: its header is read beside it, over a connection of its own. mpv waits
+  /// before it chooses a decoder ([tracksKnown]), ExoPlayer only for the Dolby Vision streams where it matters
+  /// (DvPolicy.hint). [refused]: the film cannot be shown here in its colours.
+  void begin({
+    required String key,
+    required Uri url,
+    required bool Function() alive,
+    required void Function(HdrPlan plan) refused,
+  }) {
+    _newFile(key, alive);
+    dovi = null;
+    final header = _readHeader(key, url, alive);
+    void tell(HdrPlan? plan) {
+      if (plan != null && plan.blocked && alive()) refused(plan);
+    }
+
+    _tracksKnown = () async => tell(await _decide(header));
+    final p = _host.player.platform;
+    if (p is Media3Player) {
+      header.then((_) async {
+        if (!alive()) return;
+        final plan = current.value = _planWith(_signalInHeader);
+        if (!plan.blocked) await p.header(dolbyVision: dovi?.toMap(), fps: HdrService.frameRate(key));
+        tell(plan);
+      }).ignore();
+    }
+  }
+
+  Future<void> Function()? _tracksKnown;
+
+  /// From mpv's hook before the first decoder is opened; mpv waits for it.
+  Future<void> tracksKnown() async => _tracksKnown?.call();
+
+  Future<void> _readHeader(String key, Uri url, bool Function() alive) async {
+    final caps = await HdrService.caps();
+    if (alive()) _caps = caps;
+    final found = caps.known ? await HdrService.probe(key, url) : null;
+    if (found == null || !alive()) return;
+    dovi = found;
+    appLog('hdr: ${found.label} level ${found.level} compat ${found.blCompat}');
+  }
+
+  VideoSignal? get _signalInHeader => switch (HdrService.video(_key)?.transfer) {
+    null => null,
+    16 => const VideoSignal(transfer: Transfer.pq),
+    18 => const VideoSignal(transfer: Transfer.hlg),
+    _ => const VideoSignal(transfer: Transfer.sdr),
+  };
+
+  /// Only these carry HDR; the others need not wait for the header.
+  static const _hdrCodecs = {'hevc', 'av1', 'vp9', 'vvc'};
+
+  /// How long mpv waits for the header once it has read it itself: both started together.
+  static const _headerLate = Duration(milliseconds: 1200);
+
+  /// mpv knows the tracks of the file and is about to open a decoder. Null when another file took over.
+  Future<HdrPlan?> _decide(Future<void> header) async {
+    final alive = _alive;
+    if (!alive()) return null;
+    final (codec, found) = await _pictureTrack();
+    final straight = Platform.isAndroid && !isTvDevice && TvPlaybackPrefs.zeroCopy;
+    if (straight || found != null || _hdrCodecs.contains(codec)) {
+      await header.timeout(_headerLate, onTimeout: () => appLog('hdr: đầu file chưa đọc xong, mở phim trước'));
+    }
+    final caps = await HdrService.caps();
+    if (!alive()) return null;
+    _caps = caps;
+    dovi ??= found;
+    if (straight) {
+      final video = HdrService.video(_key);
+      _copy = !(video?.plainSdr ?? false) || dovi != null || _wrongColours.contains(_key);
       appLog('hdr: ${video ?? 'không đọc được mô tả hình'} → ${_copy ? 'chép khung hình' : 'hình đi thẳng ra GPU'}');
     }
-    return current.value = found.plan;
+    final plan = current.value = _planWith(_signalInHeader);
+    if (!plan.blocked) await apply(plan);
+    return plan;
+  }
+
+  /// Codec and Dolby Vision record of the picture, before any track is chosen.
+  Future<(String, DoviConfig?)> _pictureTrack() async {
+    final count = int.tryParse(await _host.prop('track-list/count')) ?? 0;
+    for (var i = 0; i < count; i++) {
+      final [type, still, codec, profile, level] = await _host.props([
+        for (final n in const ['type', 'albumart', 'codec', 'dolby-vision-profile', 'dolby-vision-level']) 'track-list/$i/$n',
+      ]);
+      if (type != 'video' || still == 'yes') continue;
+      final p = int.tryParse(profile) ?? 0;
+      return (codec, p > 0 ? DoviConfig(profile: p, level: int.tryParse(level) ?? 0) : null);
+    }
+    return ('', null);
   }
 
   /// Dolby Vision record as mpv's demuxer reports it for the current track, null when it has none.
@@ -251,6 +347,7 @@ class HdrSession {
     await _setVoOverride(null);
     PlayerHost.onGpuNextFailed = null;
     if (PlayerHost.onDecoderLost == _onDecoderLost) PlayerHost.onDecoderLost = null;
+    _tracksKnown = null;
     await _setLightRender(const {});
     _large = _copy = false;
     final n = _host.player.platform;
@@ -338,7 +435,7 @@ class HdrSession {
   /// frame is decoded, look at the Dolby Vision profile it reports and switch decoder / renderer then, instead of
   /// after the first picture (green flash, decoder restarted mid-GOP).
   Future<void> whenTracksRead() async {
-    if (_host.isMedia3 || dovi != null || !HdrService.enabled) return;
+    if (_host.isMedia3 || dovi != null || !HdrService.enabled || decidesWhileOpening) return;
     final alive = _alive;
     for (var i = 0; i < 300; i++) {
       if (!alive() || dovi != null) return;

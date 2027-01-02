@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -69,6 +70,7 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     private var subCount = 0
     private var matchFrameRate = false
     private var matchedFps = 0f
+    private var headerFps = 0f
     private var originalModeId: Int? = null
     private var videoDecoder = ""
     private var dropped = 0L
@@ -106,25 +108,31 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 matchedFps = 0f
                 dropped = 0
                 inputColor = emptyMap()
-                dvPolicy?.let { pol ->
-                    pol.reset()
-                    // the file's own Dolby Vision record (container probe in Dart); null when it was not readable
-                    (call.argument<Map<String, Any?>>("dv"))?.let { d ->
-                        val profile = (d["profile"] as? Number)?.toInt()
-                        if (profile != null) {
-                            pol.hint = DvPolicy.Hint(profile, (d["level"] as? Number)?.toInt() ?: 0, (d["blCompat"] as? Number)?.toInt())
-                        }
-                    }
-                }
+                headerFps = 0f
+                // the file's own Dolby Vision record (container probe in Dart); it may still be on its way ("header")
+                val hint = dvHint(call.argument<Map<String, Any?>>("dv"))
+                dvPolicy?.reset(hintLater = hint == null && call.argument<Boolean>("dvLater") == true)
+                if (hint != null) dvPolicy?.give(hint)
                 p!!.setMediaItem(MediaItem.Builder().setUri(u).build(), (call.argument<Number>("startMs") ?: 0).toLong())
                 p.prepare()
                 p.playWhenReady = call.argument<Boolean>("play") != false
                 result.success(null)
             }
+            "header" -> {
+                dvPolicy?.give(dvHint(call.argument<Map<String, Any?>>("dv")))
+                headerFps = (call.argument<Number>("fps") ?: 0).toFloat()
+                matchRate()
+                result.success(null)
+            }
             "stop" -> { p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
             "play" -> { if (p!!.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play(); result.success(null) }
             "pause" -> { pause(); result.success(null) }
-            "seek" -> { p!!.seekTo((call.argument<Number>("ms") ?: 0).toLong().coerceAtLeast(0)); result.success(null) }
+            "seek" -> {
+                // rough: the key frame before it will do, a few seconds earlier but there much sooner
+                p!!.setSeekParameters(if (call.argument<Boolean>("rough") == true) SeekParameters.PREVIOUS_SYNC else SeekParameters.EXACT)
+                p.seekTo((call.argument<Number>("ms") ?: 0).toLong().coerceAtLeast(0))
+                result.success(null)
+            }
             "volume" -> { p!!.volume = ((call.argument<Number>("value") ?: 100).toFloat() / 100f).coerceIn(0f, 1f); result.success(null) }
             "rate" -> { p!!.playbackParameters = PlaybackParameters((call.argument<Number>("value") ?: 1).toFloat()); result.success(null) }
             "track" -> {
@@ -177,6 +185,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
 
     private fun log(line: String) = handler.post { channel.invokeMethod("log", line) }
 
+    /// Null: no Dolby Vision, or not readable.
+    private fun dvHint(d: Map<*, *>?): DvPolicy.Hint? {
+        val profile = (d?.get("profile") as? Number)?.toInt() ?: return null
+        return DvPolicy.Hint(profile, (d["level"] as? Number)?.toInt() ?: 0, (d["blCompat"] as? Number)?.toInt())
+    }
+
     private fun create(args: Map<*, *>) {
         if (!released) release()
         released = false
@@ -218,7 +232,8 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
             )
         }
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            // starts with one second of film at hand (ExoPlayer's own default); after running dry it waits for more
+            .setBufferDurationsMs(30_000, 120_000, 1_000, 5_000)
             .setTargetBufferBytes(
                 if (bufferMb > 0) bufferMb * 1024 * 1024 else if (lowRam) 48 * 1024 * 1024 else 96 * 1024 * 1024
             )
@@ -330,13 +345,7 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                     }
                 }
             }
-            if (matchFrameRate) {
-                val fps = selectedVideoFormat()?.frameRate ?: 0f
-                if (fps > 10f && fps != matchedFps) {
-                    matchedFps = fps
-                    applyFrameRate(fps)
-                }
-            }
+            matchRate()
             sendState()
         }
 
@@ -642,6 +651,15 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     @Suppress("DEPRECATION")
     private fun currentDisplay(): Display? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
+
+    /// Once per film. Media3 finds the frame rate of an MP4 itself, that of an MKV is known from the header Dart has read.
+    private fun matchRate() {
+        if (!matchFrameRate) return
+        val fps = selectedVideoFormat()?.frameRate?.takeIf { it > 10f } ?: headerFps
+        if (fps <= 10f || Math.abs(fps - matchedFps) < 0.05f) return
+        matchedFps = fps
+        applyFrameRate(fps)
+    }
 
     /// Same resolution, refresh rate a whole multiple of the film's; playback pauses while the TV switches.
     private fun applyFrameRate(fps: Float) {

@@ -117,12 +117,22 @@ Có hình sau 2,7 s (tập đang xem dở, đã xin sẵn link) / 6,0 s / 9,8 s 
 
 - Admin: Cài đặt → Tài khoản → "📱 Mã máy chủ cho app" (`GET /api/admin/app-code`) hiện mã `TBS1-…` và QR (`torboxstrm://connect?c=…`). Mã dựng từ `STRM_BASE_URL`.
 - Cấu trúc mã: base32 Crockford của `[1][địa chỉ][CRC-16/CCITT]`, XOR khoá cố định (`lib/connect_code.dart`, `src/appcode.rs`, có test vector chung). Mã chỉ làm rối địa chỉ, **không phải mã hoá**; ai cố tình vẫn tìm ra được, vì app phải kết nối tới địa chỉ đó và chứng chỉ HTTPS được công bố công khai.
-- App: ô "Địa chỉ hoặc mã máy chủ" nhận mã (gõ thường, dấu cách, nhầm O/0, I/1 vẫn đọc được; sai một ký tự thì báo lỗi). QR mở app qua intent filter `torboxstrm://connect`. Đã thêm bằng mã thì app không hiện địa chỉ: thanh công cụ, menu, lỗi và tiêu đề cửa sổ web đều hiện "Máy chủ riêng"; nhật ký thay host bằng `[máy chủ]`.
+- App: ô "Địa chỉ hoặc mã máy chủ" nhận mã (gõ thường, dấu cách, nhầm O/0, I/1 vẫn đọc được; sai một ký tự thì báo lỗi). QR mở app qua intent filter `torboxstrm://connect`. App **không bao giờ** hiện địa chỉ máy chủ, thêm bằng mã hay bằng địa chỉ cũng vậy (user, 03/01/2027): thanh công cụ, menu, trang báo lỗi, nhật ký và màn TV không in ra; chữ lấy từ lỗi hay nhật ký phải đi qua `ServerStore.redact`; đổi máy chủ thì ô nhập điền sẵn mã thay cho địa chỉ. Hộp `confirm` / `prompt` / `alert` của WebView luôn in tên miền nên trang web không dùng nữa.
 
 ## TV không có camera: TV hiện QR, điện thoại quét
 
 - **Máy chủ cho TV:** khi điện thoại ghép đôi với TV (QR trên TV hoặc nhập mã), điện thoại gửi mã máy chủ (`POST /server` trên TV). TV lưu như khi kết nối bằng mã, nên cũng không hiện địa chỉ.
 - **Đăng nhập trên TV** (server, nhánh `feat/device-login`): trang /login có nút "📱 Đăng nhập bằng điện thoại", hiện QR + mã 8 ký tự (`POST /login/device/start`). Điện thoại mở `/device?c=MÃ` (đăng nhập nếu chưa) và bấm "Cho phép". TV hỏi `/login/device/poll`; câu trả lời "approved" đặt cookie phiên 30 ngày. Mã sống 10 phút, dùng một lần, giới hạn 20 yêu cầu / 10 phút / IP. Đã thử trọn luồng bằng curl và trong app Linux: bấm Cho phép, app tự vào trang chủ.
+
+## Thứ tự mở phim (01/2027)
+
+- Trang gửi lệnh phát → app hỏi `/s/…` **một lần** (`lib/player/film_links.dart`, kết nối giữ giữa các phim). Trình phát nhận `http://127.0.0.1:<cổng>/<khoá ngẫu nhiên>/<n>.mkv`; app trả lại đúng chuyển hướng đó ngay tại máy. Trước đây mpv quay lại máy chủ ở mỗi lần nhảy: đầu file, bảng tua, chỗ xem dở, từng lần tua.
+- Link giữ 40 phút; quá hạn, hoặc phim báo lỗi mạng, thì hỏi lại. Mở lại lần thứ hai trở đi dùng thẳng `/s/…` như cũ. iPhone và máy có đặt proxy: đưa thẳng link CDN.
+- Mỗi lượt phát gửi máy chủ đúng một câu hỏi để đếm; câu hỏi trước khi bấm mang `Sec-Purpose: prefetch`.
+- Android: đọc đầu file (HDR / Dolby Vision) song song với mở; mpv chờ ở hook `on_preloaded`. Xem `docs/hdr-dolby-vision.md`.
+- Xem tiếp và tua xa hơn 60 giây dừng ở khung khoá ngay trước; tua ngắn, bỏ qua mở đầu, khớp phụ đề vẫn đúng khung.
+- Tập kế: 2 giây sau khi có hình hỏi link; 3 phút cuối đọc đầu file + phụ đề (`next_up.dart`); 2 phút cuối, khi tập này đã tải hết, mpv mở sẵn tập kế sau lưng (`prefetch-playlist`, 30 giây đầu). mpv nhận ra theo **địa chỉ**, nên `FilmLinks.forPlayer` phải trả cùng một địa chỉ cho cùng một link.
+- Trang báo trước phim sắp bấm (tuỳ chọn, máy chủ cũ không gửi cũng chạy): `{type:'soon', v:1, url:'https://…/s/….mkv'}`.
 
 ## Gõ chữ cho TV từ điện thoại, chọn vai trò thiết bị
 

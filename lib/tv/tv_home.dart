@@ -66,9 +66,15 @@ class _TvHomeState extends State<TvHome> {
     // the TV start screen checks for updates too (the browser screen is not open on a TV most of the time)
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
     Future<void>.delayed(const Duration(seconds: 3), _checkUpdate);
-    _lifecycle = AppLifecycleListener(onResume: _checkUpdate);
+    _lifecycle = AppLifecycleListener(onResume: _checkUpdate, onShow: _watchAddress, onHide: () => _addressTimer?.cancel());
     _rx.start().then((_) => mounted ? setState(() {}) : null);
-    // Wi-Fi may come up after the app (or change): keep the QR address right.
+    _watchAddress(now: false);
+  }
+
+  /// Wi-Fi may come up after the app (or change): keeps the address in the QR code right while it can be seen.
+  void _watchAddress({bool now = true}) {
+    _addressTimer?.cancel();
+    if (now) _rx.refreshAddress();
     _addressTimer = Timer.periodic(const Duration(seconds: 15), (_) => _rx.refreshAddress());
   }
 

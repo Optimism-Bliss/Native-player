@@ -49,7 +49,8 @@ class MediaControls {
   }
 
   /// A TV has its remote and nothing to lock.
-  static bool get needed => Platform.isWindows || ((Platform.isAndroid || Platform.isIOS) && !isTvDevice);
+  static bool neededOn(String os) => os == 'windows' || ((os == 'android' || os == 'ios') && !isTvDevice);
+  static bool get needed => neededOn(Platform.operatingSystem);
 
   static const _channel = MethodChannel('torboxstrm/controls');
   static MediaControls? _current;

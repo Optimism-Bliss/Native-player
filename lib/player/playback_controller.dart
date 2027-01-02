@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
-import 'dart:math' show min;
+import 'dart:convert';
+import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
@@ -11,6 +12,7 @@ import '../bridge.dart';
 import '../util/tv_mode.dart';
 import '../cast/dlna/session.dart';
 import 'embedded_lines.dart';
+import 'film_links.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
@@ -120,6 +122,10 @@ class PlaybackController {
   /// The current file is in the player's hands: what it says about a length is not about the file before.
   bool _given = false;
 
+  /// The first picture of the current file is on the screen ([PlayerHost.pictures]). Media3 says it by not buffering.
+  bool get _shown => isMedia3 || _mpvShown;
+  bool _mpvShown = false;
+
   /// Link given to the player last, and whether it ever showed a picture.
   Uri? _openedUrl;
   bool _hadPicture = false;
@@ -201,6 +207,8 @@ class PlaybackController {
   /// Takes the shared player and starts the film. Completes when the player is there; opening the film goes on after
   /// that, so a slow link holds up neither the controls nor leaving.
   Future<void> init() async {
+    // the longest way is to the server: asked while the player is made ready
+    FilmLinks.instance.look(_currentUrl);
     await _previous.timeout(const Duration(seconds: 8), onTimeout: () => appLog('player: the last session is slow to end'));
     if (_disposed) return;
     _series = await SeriesTrackChoice.load(_group);
@@ -215,24 +223,9 @@ class PlaybackController {
     _hosted = true;
     _live.add(this);
     _hdr = HdrSession(_host, hdrPlan);
-    final native = player.platform;
-    if (native is NativePlayer) {
-      await native.setProperties({
-        // Per-file subtitle delay must not leak into the next session.
-        'sub-delay': '0',
-        'audio-delay': '0',
-        'af': '', // see applyAudioFilters
-        'sub-speed': '1',
-        'sub-visibility': 'yes',
-        // settings may have changed since the shared player was created
-        ...PlayerHost.userOptions(),
-      });
-    }
-    // The shared player keeps its speed; every session starts at 1×.
-    await player.setRate(1.0);
-    // Controls are visible when the player opens.
-    await raiseSubtitles(true);
-    await SubtitleStyle.current.apply(player);
+    // libmpv does what it is told in the order it is told: the film need not wait for its answers
+    final settings = _startSettings();
+    if (isMedia3) await settings;
     if (_disposed) return;
 
     _subs
@@ -244,8 +237,9 @@ class PlaybackController {
         player.stream.position.listen((p) {
           // a jump (seek / chapter): report once it settles, not on every step
           final jump = _point.update(p);
-          if (opening.value && _point.running) opening.value = false;
+          if (opening.value && _point.running && _shown) opening.value = false;
           if (_reopens > 0 && _playsWell) _reopens = 0;
+          if (_lastDuration > Duration.zero && _lastDuration - p < const Duration(minutes: 9)) unawaited(_openNextAhead(p));
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
             _seekReport = Timer(const Duration(milliseconds: 1500), () => reportProgress(force: true));
@@ -289,6 +283,11 @@ class PlaybackController {
         }),
       );
     _subs.add(player.stream.tracks.listen((_) => _checkShift()));
+    _subs.add(_host.pictures.listen((_) {
+      if (_mpvShown || !_given) return;
+      _mpvShown = true;
+      if (!player.state.buffering) _onBuffering(false);
+    }));
     active.addListener(_checkShift);
     serverSubtitleId.addListener(_checkShift);
     final link = page;
@@ -303,6 +302,33 @@ class PlaybackController {
     if (SoundFocus.needed && !isMedia3) _sound = SoundFocus(player);
     _initialized = true;
     unawaited(_open(start: request.start));
+  }
+
+  /// The shared player as every session finds it.
+  Future<void> _startSettings() async {
+    final native = player.platform;
+    try {
+      await Future.wait([
+        if (native is NativePlayer)
+          native.setProperties({
+            // Per-file subtitle delay must not leak into the next session.
+            'sub-delay': '0',
+            'audio-delay': '0',
+            'af': '', // see applyAudioFilters
+            'sub-speed': '1',
+            'sub-visibility': 'yes',
+            // settings may have changed since the shared player was created
+            ...PlayerHost.userOptions(),
+          }),
+        // The shared player keeps its speed; every session starts at 1×.
+        if (isMedia3 || player.state.rate != 1) player.setRate(1.0),
+        // Controls are visible when the player opens.
+        raiseSubtitles(true),
+        SubtitleStyle.current.apply(player),
+      ]);
+    } catch (e) {
+      appLog('player: settings: $e');
+    }
   }
 
   bool _soundOnly = false;
@@ -455,6 +481,56 @@ class PlaybackController {
     );
   }
 
+  /// The next episode is open in mpv already, behind this one.
+  bool _nextOpen = false;
+  bool _openingNext = false;
+
+  /// From here on to the end, in time as watched.
+  static const _nextOpenFrom = Duration(minutes: 2);
+
+  /// Towards the end, once mpv has all of this episode, it opens the next one behind it and reads the first half minute:
+  /// [_open] then finds it ready (mpv's `prefetch-playlist`). Whatever else is opened instead, mpv lets it go.
+  Future<void> _openNextAhead(Duration position) async {
+    final left = (_lastDuration - position) * (1 / max(player.state.rate, .25));
+    // gone back to an earlier scene: this film is the one to read ahead again
+    if (_nextOpen && left > _nextOpenFrom * 2) _nextTaken();
+    if (left > _nextOpenFrom || left <= Duration.zero || _nextOpen || _openingNext || !hasNext || !_shown) return;
+    final native = player.platform;
+    if (native is! NativePlayer || Platform.isIOS || !PlayerSettings.autoNext || WatchGuard.instance.sleepAtEnd.value) return;
+    final url = _urlOf(request.queue[index.value + 1]);
+    if (!url.path.contains('/s/')) return; // asking an addon for a source may start a download there
+    _openingNext = true;
+    final generation = _openGeneration;
+    bool stale() => _disposed || generation != _openGeneration;
+    try {
+      final cached = double.tryParse(await prop('demuxer-cache-time')) ?? 0;
+      if (stale() || _lastDuration - Duration(seconds: cached.round()) > const Duration(seconds: 3)) return;
+      if (await prop('demuxer-cache-idle') != 'yes' || stale()) return;
+      final link = await FilmLinks.instance.forPlayer(url, ahead: true);
+      if (stale()) return;
+      _nextOpen = true;
+      // it stays there until it is asked for: [_onCompleted] decides what comes at the end
+      await native.setProperties({'keep-open': 'always', 'cache-secs': '30', 'prefetch-playlist': 'yes'});
+      if (!stale()) await native.command(['loadfile', link, 'append']);
+      appLog('next: mở sẵn trong trình phát');
+    } catch (e) {
+      appLog('next: $e');
+    } finally {
+      // not yet: looked at again in a moment, not with every picture
+      Timer(const Duration(seconds: 2), () => _openingNext = false);
+    }
+  }
+
+  /// This film is over or left: mpv goes back to how it reads a film by itself.
+  void _nextTaken() {
+    if (!_nextOpen) return;
+    _nextOpen = false;
+    final native = player.platform;
+    if (native is NativePlayer) {
+      unawaited(native.setProperties({'keep-open': 'yes', 'cache-secs': PlayerHost.cacheSecs, 'prefetch-playlist': 'no'}));
+    }
+  }
+
   /// Position the current file was asked to start at.
   Duration _startedAt = Duration.zero;
 
@@ -473,7 +549,7 @@ class PlaybackController {
     error.value = null;
     opening.value = true;
     _startedAt = start;
-    _given = false;
+    _given = _mpvShown = false;
     _unseen = _soundOnly;
     _point.opening(start, again: again);
     if (!again) _lastDuration = Duration.zero;
@@ -527,26 +603,38 @@ class PlaybackController {
         await _leavePreviousFile();
         if (stale()) return;
       }
+      _nextTaken();
+      if (again) FilmLinks.instance.forget(url);
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
-      final plan = await _hdr.prepare(
-        key: _probeKey(item),
-        url: url,
-        alive: () => !stale(),
-      );
-      if (plan == null) return; // another file took over
-      if (plan.blocked) {
-        appLog('hdr: không phát: ${plan.fallbackReason}');
-        _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
-        return;
+      bool alive() => !stale();
+      if (_hdr.decidesWhileOpening) {
+        _hdr.begin(key: _probeKey(item), url: url, alive: alive, refused: _refuse);
+      } else {
+        final plan = await _hdr.prepare(key: _probeKey(item), url: url, alive: alive);
+        if (plan == null) return; // another file took over
+        if (plan.blocked) return _refuse(plan);
+        await _hdr.apply(plan);
+        if (stale()) return;
       }
-      await _hdr.apply(plan);
-      if (stale()) return;
+      // a film that breaks again and again is opened the plain way: every connection asks the server itself
+      final plain = again && _reopens > 1;
+      final from = plain ? url.toString() : await FilmLinks.instance.forPlayer(url);
+      if (stale() || error.value != null) return;
+      final native = player.platform;
+      if (native is NativePlayer) {
+        unawaited(native.setProperty('stream-lavf-o', PlayerHost.connections(plain: plain)));
+        unawaited(_exactSeeks(start <= Duration.zero));
+        native.onTracksKnown = () async {
+          if (stale()) return;
+          await Future.wait([_hdr.tracksKnown(), _chooseTracks(native)]);
+        };
+      }
       _given = true;
       await player.open(
         Media(
-          url.toString(),
+          from,
           start: start > Duration.zero ? start : null,
-          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
+          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap(), 'dvLater': _hdr.decidesWhileOpening},
         ),
         play: play,
       );
@@ -556,6 +644,8 @@ class PlaybackController {
       return;
     }
     if (stale()) return;
+    // refused while the player was being given the film: it may have been told to stop before that
+    if (error.value != null) return unawaited(player.stop());
     _reopening = false;
     _takeUp();
     unawaited(_applySeries(generation));
@@ -565,6 +655,19 @@ class PlaybackController {
     if (local != null) unawaited(selectLocalSubtitle(local));
     final sub = item.subtitle;
     if (sub != null) unawaited(_addFileSubtitle(sub, generation));
+  }
+
+  /// Off while a film is opened in its middle: it then goes on from the key frame before the place it was left at, a few
+  /// seconds early, instead of fetching and decoding everything from there to that very frame first.
+  Future<void> _exactSeeks(bool on) async {
+    final native = player.platform;
+    if (native is NativePlayer) await native.setProperty('hr-seek', on ? 'yes' : 'no');
+  }
+
+  /// The film cannot be shown on this device in its colours.
+  void _refuse(HdrPlan plan) {
+    appLog('hdr: không phát: ${plan.fallbackReason}');
+    _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
   }
 
   /// The player has the file: what it says counts from here on. It may have said that the film is on already.
@@ -583,10 +686,13 @@ class PlaybackController {
   Future<void> _leavePreviousFile() async {
     await player.stop();
     if (_disposed) return;
-    await player.setAudioTrack(AudioTrack.auto());
-    await player.setSubtitleTrack(SubtitleTrack.auto());
     final native = player.platform;
-    if (native is NativePlayer) await native.setProperty('secondary-sid', 'no');
+    if (native is NativePlayer) {
+      unawaited(native.setProperties({'aid': 'auto', 'sid': 'auto', 'secondary-sid': 'no'}));
+    } else {
+      await player.setAudioTrack(AudioTrack.auto());
+      await player.setSubtitleTrack(SubtitleTrack.auto());
+    }
     if (!_disposed) secondarySubtitle.value = 'no';
   }
 
@@ -661,17 +767,19 @@ class PlaybackController {
     // thời gian xem thực không tính lúc chờ dữ liệu
     _sync?.setPlaying(!buffering && player.state.playing);
     _stallTimer?.cancel();
-    if (!buffering && !_playingLogged && _point.opened && player.state.duration > Duration.zero) {
+    if (!buffering && !_playingLogged && _shown && _point.opened && player.state.duration > Duration.zero) {
       _playingLogged = true;
       _hadPicture = true;
       _pictureAt = DateTime.now();
       opening.value = false;
       recovering.value = false;
       _point.pictureUp();
+      unawaited(_exactSeeks(true));
       appLog('play: picture after $_t');
       unawaited(_logStream());
       unawaited(_hdr.whenPictureUp());
       unawaited(_matchFrameRate());
+      _lookAhead();
     } else if (_playingLogged) {
       if (buffering) {
         _waitSince ??= DateTime.now();
@@ -685,9 +793,21 @@ class PlaybackController {
     if (_stalled) _watchStall();
   }
 
+  Timer? _ahead;
+
+  /// "Next episode" may be pressed at any time: where that one is, the server is asked as soon as this one is on.
+  /// Getting it ready for real comes near the end ([NextUp]).
+  void _lookAhead() {
+    _ahead?.cancel();
+    if (!hasNext) return;
+    final url = _urlOf(request.queue[index.value + 1]);
+    if (!url.path.contains('/s/')) return; // asking an addon for a source may start a download there
+    _ahead = Timer(const Duration(seconds: 2), () => FilmLinks.instance.look(url, guess: true));
+  }
+
   /// Nothing comes in although something has to: the file is not open yet (whatever the player calls that), or the film
   /// waits for data. On pause an open file needs nothing more.
-  bool get _stalled => !_loadedLogged || (player.state.buffering && player.state.playing);
+  bool get _stalled => !_loadedLogged || !_shown || (player.state.buffering && player.state.playing);
 
   /// A CDN link that expires mid-stream usually shows up as an endless stall rather than an error. Reopens the stable
   /// link at the same position.
@@ -695,7 +815,7 @@ class PlaybackController {
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 30), () {
       if (_disposed || error.value != null || !_stalled) return;
-      _recover(PlayError.of('stall: timed out'), 'stall', play: player.state.playing, healed: () => _loadedLogged && !player.state.buffering);
+      _recover(PlayError.of('stall: timed out'), 'stall', play: player.state.playing, healed: () => _loadedLogged && _shown && !player.state.buffering);
     });
   }
 
@@ -759,6 +879,7 @@ class PlaybackController {
     _sync?.setPlaying(false);
     opening.value = recovering.value = false;
     error.value = message;
+    FilmLinks.instance.forget(_currentUrl);
     _openedUrl = null;
     unawaited(player.stop());
   }
@@ -786,13 +907,17 @@ class PlaybackController {
       }
     }
     reportProgress(force: true, state: 'ended');
-    final more = hasNext && PlayerSettings.autoNext;
+    final more = hasNext && PlayerSettings.autoNext && !stayHere;
     if (!WatchGuard.instance.holdNext(more: more) && more) next();
   }
+
+  /// The next episode does not start by itself after this one: the viewer said so ([SkipSession.stay]).
+  bool stayHere = false;
 
   Future<void> playAt(int i) async {
     if (i < 0 || i >= request.queue.length || i == index.value) return;
     reportProgress(force: true, state: 'stopped');
+    stayHere = false;
     index.value = i;
     await _open();
   }
@@ -820,6 +945,10 @@ class PlaybackController {
       if (message.key != current.key) return;
       alternativesLoading.value = false;
       alternatives.value = message;
+      // while the viewer reads the list: the versions at its top are the likely ones
+      for (final o in message.library.take(3)) {
+        FilmLinks.instance.look(o.url!, guess: true);
+      }
     } else if (message is AltUrl) {
       final picked = _pendingAlt;
       // the answer for a source picked before another one, or given up on
@@ -880,6 +1009,25 @@ class PlaybackController {
   void _saveSeries(SeriesTrackChoice c) {
     _series = c; // for the rest of this queue, even when the page did not say which show it belongs to
     if (_group.isNotEmpty) unawaited(SeriesTrackChoice.save(_group, c));
+  }
+
+  /// The same before mpv opens the first decoder, for the tracks inside the file: changed while it plays, the film has
+  /// to be fetched again from there on, after a moment in the wrong language. [_applySeries] sees to what is left.
+  Future<void> _chooseTracks(NativePlayer native) async {
+    final s = _series;
+    if (s == null || (!s.hasAudio && s.sub != 'off' && s.sub != 'embedded')) return;
+    try {
+      final all = [for (final t in jsonDecode(await native.getProperty('track-list')) as List) t as Map<String, Object?>];
+      String? text(Map<String, Object?> t, String k) => t[k] is String ? t[k] as String : null;
+      Object? pick(String type, String? lang, String? title, int? index) => SeriesTrackChoice.pick(
+        all.where((t) => t['type'] == type).toList(), (t) => text(t, 'lang'), (t) => text(t, 'title'), lang, title, index, //
+      )?['id'];
+      final audio = s.hasAudio ? pick('audio', s.audioLang, s.audioTitle, s.audioIndex) : null;
+      final sub = s.sub == 'off' ? 'no' : s.sub == 'embedded' ? pick('sub', s.subLang, s.subTitle, s.subIndex) : null;
+      await native.setProperties({if (audio != null) 'aid': '$audio', if (sub != null) 'sid': '$sub'});
+    } catch (e) {
+      appLog('series: $e');
+    }
   }
 
   /// After the file is loaded: the audio / embedded subtitle remembered for this show.
@@ -1506,6 +1654,13 @@ class PlaybackController {
     _say(on == 'no' ? 'Đã ẩn phụ đề' : 'Đã hiện phụ đề');
   }
 
+  /// To the very frame, however far away it is ([PlayerHost.roughFrom]).
+  Future<void> seekExactly(Duration to) => switch (player.platform) {
+    final NativePlayer p => p.seekExactly(to),
+    final Media3Player p => p.seekExactly(to),
+    _ => player.seek(to),
+  };
+
   Future<void> seekRelative(Duration delta) async {
     final duration = player.state.duration;
     var target = player.state.position + delta;
@@ -1610,7 +1765,7 @@ class PlaybackController {
       _disposed = true;
       _openGeneration++;
       if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
-      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer]) {
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer, _ahead]) {
         t?.cancel();
       }
       _sound?.close();
@@ -1637,6 +1792,10 @@ class PlaybackController {
       await player.setSubtitleTrack(SubtitleTrack.auto());
       final n = player.platform;
       if (n is NativePlayer) {
+        n.onTracksKnown = null;
+        // mpv keeps what it has opened ahead until it opens something else
+        if (_nextOpen) await n.command(['loadfile', 'memory://', 'replace']);
+        _nextTaken();
         await n.setProperty('secondary-sid', 'no');
         if (_soundOnly) _pictureWhenSeen(n);
       }

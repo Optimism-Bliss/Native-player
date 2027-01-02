@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Dark Material 3 look modelled on Fladder: Rubik, tonal surfaces, rounded cards.
+/// Dark Material 3 look: the letters of the web page, tonal surfaces, rounded cards.
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: const Color(0xFF6E56CF),
@@ -10,7 +10,7 @@ ThemeData buildTheme() {
   final base = ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    fontFamily: 'Rubik',
+    fontFamily: 'Be Vietnam Pro',
     scaffoldBackgroundColor: scheme.surface,
   );
   return base.copyWith(

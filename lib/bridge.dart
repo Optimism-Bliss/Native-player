@@ -8,6 +8,7 @@
 //
 // Messages back to the page go through `window.TorBoxStrmBridge.event(...)`.
 
+import 'player/film_links.dart';
 import 'player/watch_sync.dart';
 
 const bridgeHandlerName = 'torboxStrm';
@@ -30,12 +31,30 @@ const _playerMessages = <String, Object Function(Map)>{
   'subSync': SubtitleSync.parse,
   'alts': Alternatives.parse,
   'altUrl': AltUrl.parse,
+  'soon': FilmSoon.parse,
 };
 
 bool isPlayerMessage(Object? type) => _playerMessages.containsKey(type);
 
 /// The parsed message, null when it is not for the player. Throws [FormatException] when it must be rejected.
 Object? parsePlayerMessage(Map raw) => _playerMessages[raw['type']]?.call(raw);
+
+/// `{type:'soon', v:1, url}`: the page shows a film that is likely to be played next (its detail page is open, the
+/// button is under the finger). Nothing is seen of it: the app only asks the server where the film is, so that ▶ does
+/// not have to. Sources of addons (`/x/`) are left alone, asking for one may start a download there.
+class FilmSoon {
+  const FilmSoon(this.url);
+  final Uri url;
+
+  static FilmSoon parse(Map raw) {
+    final url = raw['url'] is String ? Uri.tryParse(raw['url'] as String) : null;
+    if (url == null || url.host.isEmpty || !url.path.startsWith('/s/') || !_playPathPattern.hasMatch(url.path)) {
+      throw const FormatException('Link phát không thuộc TorBox STRM');
+    }
+    FilmLinks.instance.look(url, guess: true);
+    return FilmSoon(url);
+  }
+}
 
 class SubtitleRef {
   const SubtitleRef({required this.url, required this.label, this.language});
@@ -112,6 +131,8 @@ class PlayRequest {
     }
     final start = raw['start'];
     final seconds = start is num && start.isFinite && start > 0 ? start.toDouble() : 0.0;
+    // whatever opens the film (a window, the question which screen to play on) takes a moment: the server can use it
+    FilmLinks.instance.look(queue[index].url);
     final logo = _httpUrl(raw['logo'], server);
     final sd = raw['startDur'];
     final meta = raw['meta'] is Map ? raw['meta'] as Map : const {};

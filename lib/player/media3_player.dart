@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/log.dart';
+import 'player_host.dart';
 import 'subtitle_cues.dart';
 import 'subtitle_state.dart';
 
@@ -70,11 +71,13 @@ class Media3Player extends PlatformPlayer {
 
   void _onState(Map s) {
     _info = s;
-    final position = _ms(s['position']);
+    // a jump held back: the player does not know of it yet
+    final position = _next?.to ?? _ms(s['position']);
     final duration = _ms(s['duration']);
     final buffer = _ms(s['buffered']);
     final playing = s['playing'] == true;
     final buffering = s['buffering'] == true;
+    if (!buffering && _gate == null) _jumpedFrom = null;
     final completed = s['ended'] == true;
     final volume = (s['volume'] as num?)?.toDouble() ?? 100;
     final rate = (s['rate'] as num?)?.toDouble() ?? 1;
@@ -137,6 +140,7 @@ class Media3Player extends PlatformPlayer {
       colorlevels: input['range'] as String?,
     );
 
+    final sameParams = params == state.videoParams;
     state = state.copyWith(
       position: position,
       duration: duration,
@@ -165,7 +169,7 @@ class Media3Player extends PlatformPlayer {
     heightController.add(h);
     tracksController.add(tracks);
     trackController.add(track);
-    videoParamsController.add(params);
+    if (!sameParams) videoParamsController.add(params); // it comes twice a second, whoever hears it draws
   }
 
   /// Colour signalling, decoder type and Dolby Vision decision of the current file (Media3Host.kt `hdr`).
@@ -221,17 +225,27 @@ class Media3Player extends PlatformPlayer {
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     if (playable is! Media) throw UnsupportedError('Media3: one file at a time');
+    _forgetJump();
     await _call('open', {
       'url': playable.uri,
       'startMs': playable.start?.inMilliseconds ?? 0,
       'play': play,
       // the file's Dolby Vision record (lib/player/hdr), so the decoder choice does not depend on guesses
       'dv': playable.extras?['dv'],
+      'dvLater': playable.extras?['dvLater'] == true,
     });
   }
 
+  /// What was read from the header of the file that is being opened: its Dolby Vision record (null when it has none) and
+  /// its pictures per second.
+  Future<void> header({Map<String, Object?>? dolbyVision, double? fps}) async =>
+      _call('header', {'dv': dolbyVision, 'fps': fps});
+
   @override
-  Future<void> stop() async => _call('stop');
+  Future<void> stop() async {
+    _forgetJump();
+    await _call('stop');
+  }
 
   @override
   Future<void> play() async => _call('play');
@@ -243,11 +257,43 @@ class Media3Player extends PlatformPlayer {
   Future<void> playOrPause() async => state.playing ? pause() : play();
 
   @override
-  Future<void> seek(Duration duration) async {
-    // the progress bar reads state.position right away
+  Future<void> seek(Duration duration) => _seek(duration);
+
+  /// To the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, exact: true);
+
+  /// Presses in quick succession become one jump: Media3 1.11 can stop for good when two follow each other within
+  /// 150–400 ms and Dolby sound goes straight to the TV. The first goes out at once.
+  static const _between = Duration(milliseconds: 450);
+  Timer? _gate;
+  ({Duration to, bool exact})? _next;
+
+  /// Where the film was before the first of the jumps under way.
+  Duration? _jumpedFrom;
+
+  Future<void> _seek(Duration duration, {bool exact = false}) async {
+    _jumpedFrom ??= state.position;
+    // the progress bar, and the next press, go by the place the film is going to
     state = state.copyWith(position: duration);
     if (!positionController.isClosed) positionController.add(duration);
-    await _call('seek', {'ms': duration.inMilliseconds});
+    _next = (to: duration, exact: exact);
+    if (_gate == null) await _jump();
+  }
+
+  Future<void> _jump() async {
+    final jump = _next;
+    _gate = null;
+    if (jump == null || _disposed) return;
+    _next = null;
+    _gate = Timer(_between, () => unawaited(_jump()));
+    final rough = !jump.exact && (jump.to - (_jumpedFrom ?? jump.to)).abs() > PlayerHost.roughFrom;
+    await _call('seek', {'ms': jump.to.inMilliseconds, 'rough': rough});
+  }
+
+  void _forgetJump() {
+    _gate?.cancel();
+    _gate = _jumpedFrom = null;
+    _next = null;
   }
 
   @override
@@ -361,6 +407,7 @@ class Media3Player extends PlatformPlayer {
   @override
   Future<void> dispose() async {
     if (_disposed) return;
+    _forgetJump();
     await _call('release');
     _disposed = true;
     if (identical(_active, this)) _active = null;

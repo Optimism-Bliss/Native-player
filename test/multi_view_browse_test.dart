@@ -1,3 +1,4 @@
+// ignore_for_file: invalid_use_of_protected_member
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -19,6 +20,13 @@ class FakePlayer extends PlatformPlayer {
   void at(Duration position, {Duration length = const Duration(hours: 1)}) =>
       state = state.copyWith(position: position, duration: length);
 
+  /// What libmpv would tell.
+  void tell({bool? playing, Duration? position}) {
+    state = state.copyWith(playing: playing, position: position);
+    if (playing != null) playingController.add(playing);
+    if (position != null) positionController.add(position);
+  }
+
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     final m = playable as Media;
@@ -32,6 +40,10 @@ class FakePlayer extends PlatformPlayer {
   Future<void> pause() async => state = state.copyWith(playing: false);
   @override
   Future<void> setVolume(double volume) async {}
+
+  final seeks = <Duration>[];
+  @override
+  Future<void> seek(Duration duration) async => seeks.add(duration);
 }
 
 class FakeBrowser implements PageBrowser {
@@ -126,6 +138,54 @@ void main() {
     expect(note, findsNothing);
     expect([for (final p in players) p.state.playing], [true, true, true, true]);
     expect([for (final p in players.take(3)) p.log.length], [1, 1, 1]);
+    await stop(t);
+  });
+
+  testWidgets('four films playing with no bar over them draw nothing of ours; a film that stops shows it at once', (t) async {
+    await start(t);
+    for (final p in players) {
+      p.at(const Duration(seconds: 5));
+    }
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('Dừng'), findsNothing);
+    var frames = 0;
+    for (var i = 0; i < 100; i++) {
+      for (final p in players) {
+        p.tell(position: Duration(milliseconds: 5000 + i * 42));
+      }
+      await t.idle();
+      if (t.binding.hasScheduledFrame) frames++;
+      await t.pump(const Duration(milliseconds: 42));
+    }
+    expect(frames, 0);
+
+    players[1].tell(playing: false, position: const Duration(minutes: 10));
+    await t.idle();
+    await t.pump();
+    expect(find.byTooltip('Phát'), findsOneWidget);
+    expect(find.text('10:00 / 1:00:00'), findsOneWidget);
+    await stop(t);
+  });
+
+  testWidgets('the time bar of a tile follows the finger, the film only now and then', (t) async {
+    await start(t, tiles: 1);
+    players[0]
+      ..at(const Duration(seconds: 5))
+      ..tell(playing: false);
+    await t.pump(const Duration(seconds: 1));
+    final bar = t.getRect(find.byType(Slider).first);
+    final finger = await t.startGesture(bar.centerLeft + const Offset(40, 0));
+    for (var i = 0; i < 40; i++) {
+      await finger.moveBy(const Offset(10, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final shown = t.widget<Slider>(find.byType(Slider).first).value;
+    expect(shown, greaterThan(const Duration(minutes: 20).inMilliseconds));
+    expect(players[0].seeks.length, inInclusiveRange(1, 3));
+    await finger.up();
+    await t.pump();
+    expect(players[0].seeks.last.inMilliseconds, closeTo(shown, 2000));
     await stop(t);
   });
 

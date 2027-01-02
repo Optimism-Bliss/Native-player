@@ -3,13 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
-import 'package:webview_all_android/webview_all_android.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../bridge.dart';
@@ -18,6 +16,7 @@ import '../cast/dlna_ui.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
 import '../news/episode_news.dart';
+import '../player/mpv_library.dart';
 import '../player/page_browser.dart';
 import '../player/page_link.dart';
 import '../player/playback_controller.dart';
@@ -41,9 +40,11 @@ import '../update/update_ui.dart';
 import '../update/updater.dart';
 import '../util/links.dart';
 import '../util/log.dart';
+import '../util/start_up.dart';
 import 'connect_screen.dart';
 import 'qr_scan_screen.dart';
 import '../util/win_windows.dart';
+import 'embedded_page.dart';
 import 'role_screen.dart';
 import 'web_window.dart';
 
@@ -58,18 +59,14 @@ class BrowserScreen extends StatefulWidget {
   State<BrowserScreen> createState() => _BrowserScreenState();
 }
 
-class _BrowserScreenState extends State<BrowserScreen> {
-  // Linux (WebKitGTK) keeps cookies only in a named profile; without one the
-  // web login is lost on every restart. Android and WebView2 persist by default.
-  late final WebViewController _web = WebViewController.fromPlatformCreationParams(
-    PlatformWebViewControllerCreationParams(profileName: Platform.isLinux ? 'torbox-strm' : null),
-  );
+class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
+  /// The page in this window; not used while it has a window of its own.
+  late EmbeddedPage _page = EmbeddedPage.take(widget.server);
+  WebViewController get _web => _page.web;
   late final String _origin = widget.server.origin;
-  int _progress = 0;
   String? _loadError;
   bool _playerOpen = false;
   String _version = '';
-  bool _loaded = false;
   AppLifecycleListener? _lifecycle;
 
   /// Windows: the web UI runs in its own native window (see web_window.dart).
@@ -84,14 +81,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
   TvSession? _tvSession;
   bool get _canCast => !isTvDevice;
 
-  static String get _platform => Platform.isAndroid
-      ? 'android'
-      : Platform.isWindows
-      ? 'windows'
-      : Platform.isLinux
-      ? 'linux'
-      : defaultTargetPlatform.name;
-
   @override
   void initState() {
     super.initState();
@@ -99,7 +88,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
     // Quiet update check shortly after start and whenever the app comes back
     // to the foreground (GitHub Releases, at most every 30 min).
     Future<void>.delayed(const Duration(seconds: 3), () => _checkUpdate(automatic: true));
-    _lifecycle = AppLifecycleListener(onResume: () => _checkUpdate(automatic: true));
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _reopen();
+        _checkUpdate(automatic: true);
+      },
+    );
     Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
     if (_canCast) _initTv();
   }
@@ -154,13 +148,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _approveDevice(String code) async {
     if (_external || !mounted) return;
     appLog('device login: opening approval');
-    await _web.loadRequest(appEntry(widget.server, Uri(path: '/device', queryParameters: {'c': code}).toString()));
+    await _page.go(Uri(path: '/device', queryParameters: {'c': code}).toString());
   }
 
   /// A notification about a new episode was tapped. A film that is on goes on.
   Future<void> _openShow(String group) async {
     if (_external || _playerOpen || !mounted) return;
-    await _web.loadRequest(appEntry(widget.server, Uri(path: '/', queryParameters: {'g': group}).toString()));
+    await _page.go(Uri(path: '/', queryParameters: {'g': group}).toString());
   }
 
   StreamSubscription<String>? _links;
@@ -331,6 +325,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (mounted) await show();
     } finally {
       _over--;
+      _window?.remember(); // a setting may have changed
       await _place();
       final said = _said;
       _said = null;
@@ -443,6 +438,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (window) {
       await _openWindow();
     } else {
+      if (Platform.isWindows) {
+        StartUp.dropPage();
+        await prepareWindowsWebView();
+        if (!mounted) return;
+      }
       setState(() => _decided = true);
       await _setup();
     }
@@ -451,7 +451,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openWindow() async {
     var w = _window;
     if (w == null) {
-      w = _window = WebWindow(server: widget.server, onCall: _onBridgeCall)
+      w = _window = WebWindow(server: widget.server, onCall: onBridgeCall)
         ..onExternal = ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication))
         ..onLoaded = _onWindowLoaded
         ..onLoadError = _onWindowLoadError;
@@ -465,22 +465,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
     try {
       await w.open();
-      _loaded = true;
       if (_placed) return await _place(); // asked again ("Thử lại", "Về trang chủ")
-      FullscreenHelper.escapeClosesPlayer = true;
-      // the web window is the app's face; the player window comes back for playback
-      // main() shows the app window after its first frame; hiding earlier is undone
-      await appWindowShown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
-      final single = await WebWindowNative.embed();
+      // one window: the page fills the app window, the player replaces it while a film plays
+      final single = WebWindowNative.adopt(w.handle);
       // two windows: the player is a full-screen layer over the web window (Esc closes it);
       // one window: a normal desktop player (Esc leaves full screen first, the window stays)
       FullscreenHelper.escapeClosesPlayer = !single;
       if (single) {
-        // one window: the page fills the app window, the player replaces it while a film plays
-        await windowManager.show();
         await windowManager.maximize();
-        await windowManager.focus();
       } else {
+        // the web window is the app's face; the player window comes back for playback
+        // main() shows the app window after its first frame; hiding earlier is undone
+        await appWindowShown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
         // two windows: a page that did not load is said by the browser's own error page there
         _loadError = null;
       }
@@ -489,10 +485,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _place();
     } catch (e, st) {
       appLog('web window failed: $e\n$st');
+      WebWindowNative.uncover();
       if (!mounted) return;
       setState(() {
         _retrying = false;
-        _loadError = 'Không mở được cửa sổ web: $e';
+        _loadError = e is WebViewMissing ? WebViewMissing.message : 'Không mở được cửa sổ web: $e';
       });
       await _place();
     }
@@ -510,6 +507,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _onWindowLoaded() {
+    StartUp.report();
+    Timer(const Duration(seconds: 1), StartUp.loadPlayer);
+    _window?.renewMark();
     if (!mounted || (_loadError == null && !_retrying)) return;
     setState(() {
       _retrying = false;
@@ -545,7 +545,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _home() async {
     if (_external) return _loadError != null || !_window!.isOpen.value ? _openWindow() : _window!.home();
-    await _web.loadRequest(appEntry(widget.server));
+    await _page.go();
   }
 
   Future<void> _goBack() async {
@@ -553,117 +553,60 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (await _web.canGoBack()) await _web.goBack();
   }
 
-  /// Each step is independent: one unsupported call on a platform must not
-  /// stop the page from loading (that left Windows on a blank screen).
-  Future<void> _setup() async {
+  Future<void> _setup([String? at]) async {
     if (webViewProblem != null) {
       setState(() => _loadError = webViewProblem);
       return;
     }
-    Future<void> step(String name, Future<void> Function() run) async {
-      try {
-        await run();
-      } catch (e, st) {
-        appLog('webview $name failed: $e\n$st');
-      }
-    }
-
-    await step('javascript', () => _web.setJavaScriptMode(JavaScriptMode.unrestricted));
-    await step('background', () => _web.setBackgroundColor(const Color(0xFF0B0D12)));
-    await step('media', () => _web.setMediaPlaybackRequiresUserGesture(false));
-    // Android WebView defaults differ from Chrome: the plugin turns the
-    // viewport meta tag off (useWideViewPort=false + overview mode, so a page
-    // wider than the screen is zoomed out and gains empty margins) and the
-    // WebView multiplies all text by the system font scale. Make it lay the
-    // page out like the mobile browser does.
-    if (Platform.isAndroid) {
-      final android = _web.platform as AndroidWebViewController;
-      await step('viewport', () => android.setUseWideViewPort(true));
-      await step('text zoom', () => android.setTextZoom(100));
-    }
-    // Handlers and user scripts must be registered before the first load.
-    await step('bridge', () async {
-      final ok = await _web.addJavaScriptHandler(
-        bridgeHandlerName,
-        onCall: _onBridgeCall,
-        accessPolicy: WebViewJavaScriptAccessPolicy.origins({_origin}),
-      );
-      if (ok) return;
-      // WebView2 (Windows) cannot enforce an origin policy natively, so the
-      // handler is refused. Register it without one; _onBridgeCall checks the
-      // caller itself (origin from the URL WebView2 reports for the page).
-      appLog('bridge: origin policy unsupported here, checking callers in the app');
-      final fallback = await _web.addJavaScriptHandler(
-        bridgeHandlerName,
-        onCall: _onBridgeCall,
-        accessPolicy: const WebViewJavaScriptAccessPolicy.unrestricted(),
-      );
-      if (!fallback) appLog('bridge handler could not be registered');
-    });
-    if (isTvDevice) {
-      // which text field has focus, so a paired phone can type into it (tv_input.dart)
-      await step('tv input', () async {
-        await _web.tryAddUserScript(const WebViewUserScript(source: _tvFieldScript));
-      });
-    }
-    await step('script', () async {
-      await _web.tryAddUserScript(
-        WebViewUserScript(
-          source:
-              'window.TorBoxStrmApp=Object.freeze({v:$bridgeVersion,platform:${jsonEncode(_platform)},tv:$isTvDevice,dl:${isTvDevice ? 0 : 1},files:${isTvDevice ? 0 : 1},screen:${screenJs()}});',
-        ),
-      );
-    });
-    await step('navigation', () async {
-      await _web.setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: _onNavigation,
-          onProgress: (p) => mounted ? setState(() => _progress = p) : null,
-          onPageStarted: (url) {
-            appLog('page started $url');
-            // the focused field belonged to the previous page
-            if (isTvDevice) TvInput.blur();
-            if (mounted) setState(() => _loadError = null);
-          },
-          onPageFinished: (url) {
-            appLog('page finished $url');
-            _loaded = true;
-            _logViewport();
-            if (Uri.tryParse(url)?.path == '/login') unawaited(EpisodeNews.forget());
-          },
-          onWebResourceError: (e) {
-            if (e.isForMainFrame == false || !mounted) return;
-            appLog('page error ${e.errorCode}: ${e.description}');
-            setState(
-              () => _loadError = e.description.isEmpty
-                  ? 'Lỗi tải trang (${e.errorCode})'
-                  : e.description,
-            );
-          },
-        ),
-      );
-    });
+    final page = _page..attach(this);
     // Nothing visible after a while (seen on some Windows PCs): say so instead
     // of leaving an empty window, and point at the log.
     Future<void>.delayed(const Duration(seconds: 20), () {
-      if (!mounted || _loaded || _loadError != null) return;
-      appLog('page not loaded after 20 s (progress $_progress%)');
-      setState(() => _loadError = 'Trang không phản hồi sau 20 giây (tiến độ $_progress%).');
+      if (!mounted || page != _page || page.loaded || _loadError != null) return;
+      final progress = page.progress.value;
+      appLog('page not loaded after 20 s (progress $progress%)');
+      setState(() => _loadError = 'Trang không phản hồi sau 20 giây (tiến độ $progress%).');
     });
-    appLog('load ${widget.server.origin}');
-    try {
-      await _web.loadRequest(appEntry(widget.server));
-    } catch (e, st) {
-      appLog('webview load failed: $e\n$st');
-      final busy = '$e'.contains('in use by another process');
-      if (mounted) {
-        setState(
-          () => _loadError = busy
-              ? 'App đang mở ở một cửa sổ khác (hoặc chưa tắt hẳn). Đóng cửa sổ đó rồi mở lại.'
-              : 'Không mở được trang: $e',
-        );
-      }
-    }
+    await page.start(at);
+  }
+
+  @override
+  void onPageStarted() {
+    // the focused field belonged to the previous page
+    if (isTvDevice) TvInput.blur();
+    if (mounted && _loadError != null) setState(() => _loadError = null);
+  }
+
+  @override
+  void onPageFinished(Uri url) {
+    _logViewport();
+    if (url.path == '/login') unawaited(EpisodeNews.forget());
+  }
+
+  @override
+  void onPageError(String message) {
+    if (mounted) setState(() => _loadError = message);
+  }
+
+  String? _gone;
+
+  @override
+  void onPageGone(String at) {
+    _gone = at;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _reopen();
+  }
+
+  /// Opens a lost page again where it was, once there is somebody to see it; a film on screen needs the memory more.
+  void _reopen() {
+    final at = _gone;
+    if (at == null || _playerOpen || !mounted) return;
+    _gone = null;
+    _page.detach(this);
+    setState(() {
+      _page = EmbeddedPage(widget.server);
+      _loadError = null;
+    });
+    unawaited(_setup(at));
   }
 
   static String? _originOf(String? url) {
@@ -719,7 +662,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// Stay on the configured server; other web pages open in the system
   /// browser, and player links (intent://, vlc://, mpv-handler://…) open the
   /// external app the user picked in the web UI's "▾" menu.
-  NavigationDecision _onNavigation(NavigationRequest request) {
+  @override
+  NavigationDecision onNavigation(NavigationRequest request) {
     final uri = Uri.tryParse(request.url);
     if (uri == null) return NavigationDecision.prevent;
     final scheme = uri.scheme.toLowerCase();
@@ -789,11 +733,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (AppQuit.closeWeb == window.close) AppQuit.closeWeb = null;
       window.close();
     }
+    if (window == null && _decided) _page.detach(this);
     _toPlayer.close();
     super.dispose();
   }
 
-  Object? _onBridgeCall(WebViewJavaScriptCall call) {
+  @override
+  Object? onBridgeCall(WebViewJavaScriptCall call) {
     // Native access policy where the platform has one; always checked here too.
     final origin = call.sourceOrigin ?? _originOf(call.sourceUrl);
     if (call.isMainFrame != true || origin != _origin) {
@@ -934,6 +880,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   /// Windows, xem nhiều ô (thử nghiệm): 2–4 video cùng lúc.
   Future<void> _openMultiView(MultiPlayRequest request) {
+    MpvLibrary.ensureInitialized();
     final page = PageLink(incoming: _toPlayer.stream, send: _sendEvent);
     return _openPlayerPage(
       () => MultiViewScreen(
@@ -977,6 +924,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// The player is gone: the app shows the page again, or quits when the web window was closed meanwhile.
   Future<void> _backToPage() async {
     if (_external && !_window!.isOpen.value) return _quitDesktop();
+    _reopen();
     await _place();
   }
 
@@ -991,6 +939,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _changeServer() async {
     unawaited(EpisodeNews.forget());
+    _window?.forget();
     await ServerStore.clear();
     // the web window closes with this screen: from here on the app's own window is all there is
     _over++;
@@ -1010,9 +959,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // the server clears its session cookie and shows the login page
       return _window!.go('logout');
     }
-    await WebViewCookieManager().clearCookies();
-    await _web.clearLocalStorage();
-    await _web.loadRequest(appEntry(widget.server));
+    await _page.forget();
+    await _page.go();
   }
 
   /// Android Back / back swipe:
@@ -1211,6 +1159,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           await _quitMobile();
         }
       case 'web-window':
+        _window?.forget();
         await WebWindow.setEnabled(!_external);
         if (mounted) _snack('Đã lưu — mở lại app để áp dụng');
       case 'tv-remote':
@@ -1280,12 +1229,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 child: Stack(
                   children: [
                     if (_external) _windowPanel(context) else if (_decided) _webView(),
-                    if (!_external && _decided && _progress < 100)
+                    if (!_external && _decided)
                       Positioned(
                         top: 0,
                         left: 0,
                         right: 0,
-                        child: LinearProgressIndicator(value: _progress / 100, minHeight: 2),
+                        child: ValueListenableBuilder(
+                          valueListenable: _page.progress,
+                          builder: (_, progress, _) =>
+                              progress < 100 ? LinearProgressIndicator(value: progress / 100, minHeight: 2) : const SizedBox.shrink(),
+                        ),
                       ),
                     if (_loadError != null)
                       ColoredBox(
@@ -1338,14 +1291,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  Widget _webView() => WebViewWidget(controller: _web);
+  Widget _webView() => WebViewWidget(key: ObjectKey(_page), controller: _web);
 
   /// Main window while the web UI is in its own window.
   Widget _windowPanel(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    // one window: seen only behind what steps in front of the page, and while the page loads (again)
+    // one window: seen only behind what steps in front of the page, and while the page loads (again). On Windows the
+    // page's own window lies over this from the start: nothing may move here, it would only take time from the page
     if (!_placed || WebWindowNative.embedded) {
-      return Center(child: _placed && !_retrying ? null : const CircularProgressIndicator());
+      return Center(child: _retrying || !_placed && !Platform.isWindows ? const CircularProgressIndicator() : null);
     }
     return ValueListenableBuilder<bool>(
       valueListenable: _window!.isOpen,
@@ -1496,40 +1450,6 @@ class _TvFinderState extends State<_TvFinder> {
     );
   }
 }
-
-/// TV only: reports the focused text field to the app (bridge message
-/// `tvField`) and lets the app type into it (`window.__tbsInput`). Values are
-/// set through the native setter and announced with input/change events, so
-/// the page sees them like typing.
-const _tvFieldScript = r'''
-(() => {
-  if (window.__tbsInput) return;
-  const typed = (el) => el && ((el.tagName === 'INPUT' && !['checkbox','radio','button','submit','reset','range','color','file','hidden','image'].includes(el.type)) || el.tagName === 'TEXTAREA' || el.isContentEditable);
-  const send = (msg) => { try { window.webviewAll && window.webviewAll.callHandler('torboxStrm', msg); } catch (_) {} };
-  const label = (el) => ((el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.placeholder || el.name || '').trim().slice(0, 80);
-  const report = (el) => typed(el)
-    ? send({type: 'tvField', active: true, kind: el.type || 'text', label: label(el), value: el.type === 'password' ? '' : String(el.value || '').slice(0, 500)})
-    : send({type: 'tvField', active: false});
-  document.addEventListener('focusin', (e) => report(e.target), true);
-  document.addEventListener('focusout', () => setTimeout(() => report(document.activeElement), 80), true);
-  window.__tbsInput = (action, text) => {
-    const el = document.activeElement;
-    if (!typed(el)) return false;
-    if (action === 'set') {
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-      setter.call(el, text);
-      el.dispatchEvent(new Event('input', {bubbles: true}));
-      el.dispatchEvent(new Event('change', {bubbles: true}));
-    } else if (action === 'enter') {
-      const ev = new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true});
-      const handled = !el.dispatchEvent(ev);
-      if (!handled && el.form) { el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit(); }
-    }
-    return true;
-  };
-})();
-''';
 
 class _Pick {
   _Pick(this.what, this.onPicked, this.closed);

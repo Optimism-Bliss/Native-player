@@ -1,8 +1,11 @@
 #include "win32_window.h"
 
 #include <dwmapi.h>
-#include <flutter_windows.h>
+#include <shellscalingapi.h>
 
+#include <algorithm>
+
+#include "cover_window.h"
 #include "picker_window.h"
 #include "resource.h"
 
@@ -18,6 +21,11 @@ namespace {
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+
+// WindowFrame in lib/util/window_frame.dart, and captionHeight in
+// lib/util/win_windows.dart.
+constexpr COLORREF kFrameColour = RGB(0x0A, 0x0A, 0x0C);
+constexpr int kCaptionHeight = 32;
 
 /// Registry key for app theme preference.
 ///
@@ -121,24 +129,30 @@ Win32Window::~Win32Window() {
   Destroy();
 }
 
-bool Win32Window::Create(const std::wstring& title,
-                         const Point& origin,
-                         const Size& size) {
+bool Win32Window::Create(const std::wstring& title, const Size& size) {
   Destroy();
 
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  POINT mouse = {};
+  GetCursorPos(&mouse);
+  HMONITOR monitor = MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO screen = {sizeof(MONITORINFO)};
+  GetMonitorInfo(monitor, &screen);
+  const LONG screen_width = screen.rcWork.right - screen.rcWork.left;
+  const LONG screen_height = screen.rcWork.bottom - screen.rcWork.top;
+  // Nothing of Flutter here: the window comes before it (CMakeLists.txt).
+  UINT dpi = 96, same = 96;
+  GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &same);
   double scale_factor = dpi / 96.0;
+  const LONG width = std::min<LONG>(Scale(size.width, scale_factor), screen_width);
+  const LONG height = std::min<LONG>(Scale(size.height, scale_factor), screen_height);
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+      screen.rcWork.left + (screen_width - width) / 2,
+      screen.rcWork.top + (screen_height - height) / 2, width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -212,7 +226,7 @@ Win32Window::MessageHandler(HWND hwnd,
       const LONG top = area.top;
       const LRESULT result = DefWindowProc(hwnd, message, wparam, lparam);
       // a maximized window reaches beyond the screen by the width of its frame
-      const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+      const UINT dpi = GetDpiForWindow(hwnd);
       area.top = top + (IsZoomed(hwnd) ? GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
                                              GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
                                        : 0);
@@ -226,7 +240,34 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
+      FitPage();
       return 0;
+    }
+
+    case kFitPage:
+      FitPage();
+      return 0;
+
+    case WM_PARENTNOTIFY:
+      // A new window inside another begins under those already there. The page
+      // belongs above Flutter and under its cover.
+      if (LOWORD(wparam) == WM_CREATE && reinterpret_cast<HWND>(lparam) == Page()) {
+        SetWindowPos(Page(), CoverWindow() != nullptr ? CoverWindow() : HWND_TOP,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      }
+      return 0;
+
+    case WM_ERASEBKGND: {
+      // Seen until Flutter has drawn.
+      RECT rect = GetClientArea();
+      HBRUSH brush = CreateSolidBrush(kFrameColour);
+      FillRect(reinterpret_cast<HDC>(wparam), &rect, brush);
+      DeleteObject(brush);
+      if (child_content_ == nullptr) {
+        rect.bottom = GetPageArea().top;
+        PaintTitleBar(hwnd, reinterpret_cast<HDC>(wparam), rect);
+      }
+      return 1;
     }
 
     case WM_ACTIVATE:
@@ -249,6 +290,10 @@ Win32Window::MessageHandler(HWND hwnd,
     case kPickerWindow:
       return HandlePicker(hwnd, wparam);
 
+    case kUncover:
+      HideCover();
+      return 0;
+
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
@@ -257,11 +302,35 @@ Win32Window::MessageHandler(HWND hwnd,
   return DefWindowProc(window_handle_, message, wparam, lparam);
 }
 
+HWND Win32Window::Page() {
+  // A window of desktop_webview_window (start_up.cpp, lib/screens/web_window.dart).
+  return FindWindowEx(window_handle_, nullptr, L"WebviewWindow", nullptr);
+}
+
+void Win32Window::FitPage() {
+  const RECT area = GetPageArea();
+  if (area.bottom <= 0) {
+    return;  // minimized
+  }
+  if (HWND page = Page()) {
+    SetWindowPos(page, nullptr, area.left, area.top, area.right - area.left,
+                 area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  FitCover(area);
+}
+
+RECT Win32Window::GetPageArea() {
+  RECT area = GetClientArea();
+  if ((GetWindowLongPtr(window_handle_, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
+    area.top = std::min<LONG>(
+        area.bottom, MulDiv(kCaptionHeight, GetDpiForWindow(window_handle_), 96));
+  }
+  return area;
+}
+
 void Win32Window::FocusContent() {
-  // The page is a window of desktop_webview_window put inside this one
-  // (lib/util/win_windows.dart). Told that it became active, it hands the
-  // keyboard on to WebView2.
-  HWND page = FindWindowEx(window_handle_, nullptr, L"WebviewWindow", nullptr);
+  // Told that it became active, the page hands the keyboard on to WebView2.
+  HWND page = Page();
   if (page != nullptr && (GetWindowLongPtr(page, GWL_STYLE) & WS_VISIBLE)) {
     SendMessage(page, WM_ACTIVATE, WA_ACTIVE, 0);
   } else if (child_content_ != nullptr) {
@@ -291,10 +360,14 @@ void Win32Window::SetChildContent(HWND content) {
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
 
-  MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
-             frame.bottom - frame.top, true);
+  // Under the page, which may be there already, and never over it.
+  SetWindowLongPtr(content, GWL_STYLE,
+                   GetWindowLongPtr(content, GWL_STYLE) | WS_CLIPSIBLINGS);
+  SetWindowPos(content, HWND_BOTTOM, frame.left, frame.top,
+               frame.right - frame.left, frame.bottom - frame.top,
+               SWP_NOACTIVATE);
 
-  SetFocus(child_content_);
+  FocusContent();
 }
 
 RECT Win32Window::GetClientArea() {

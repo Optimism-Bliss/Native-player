@@ -43,20 +43,22 @@ class SubtitleFonts {
   static Future<String?> prepare() async {
     try {
       if (Platform.isAndroid) {
-        for (final f in _files) {
-          await AndroidAssetLoader.load('flutter_assets/assets/fonts/$f');
-        }
+        // each in an isolate of its own, which takes longer to start than the font to copy
+        await Future.wait([for (final f in _files) AndroidAssetLoader.load('flutter_assets/assets/fonts/$f')]);
         return null;
       }
       final dir = Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}sub-fonts');
       await dir.create(recursive: true);
-      for (final f in _files) {
-        final data = await rootBundle.load('assets/fonts/$f');
-        final out = File('${dir.path}${Platform.pathSeparator}$f');
-        // the size tells a copy cut short (app closed, disk full) and an older font from the one to have
-        if (await out.exists() && await out.length() == data.lengthInBytes) continue;
-        await out.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-      }
+      await Future.wait([
+        for (final f in _files)
+          () async {
+            final data = await rootBundle.load('assets/fonts/$f');
+            final out = File('${dir.path}${Platform.pathSeparator}$f');
+            // the size tells a copy cut short (app closed, disk full) and an older font from the one to have
+            if (await out.exists() && await out.length() == data.lengthInBytes) return;
+            await out.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+          }(),
+      ]);
       return dir.path;
     } catch (e) {
       appLog('subtitle fonts: $e');
