@@ -105,6 +105,7 @@ for r in range(ROUNDS):
             note(a, k, play(at))
             if r == 0: ImageGrab.grab().save(os.path.join(out, f'{a}-{n}.png')); print('      ', seen['log'][:9])
             time.sleep(2.5)
+            key(0x1B); time.sleep(1.2)  # leaves full screen, the film goes on
             t = time.perf_counter(); key(0x1B); note(a, 'dong phim ve trang', until('page', 15, t)); time.sleep(1.5)
         for h in [None]:
             subprocess.run(['taskkill', '/PID', str(p.pid)], capture_output=True)
