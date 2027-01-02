@@ -157,8 +157,9 @@ Future<void> close(Session s, String name) async {
 }
 
 Future<void> run() async {
-  await wait(2500);
-  await say('start ${Platform.operatingSystemVersion}');
+  // as long as it takes to find a film on the page
+  await wait(12000);
+  await say('start ${Platform.operatingSystemVersion} ${ProcessInfo.currentRss >> 20} MB');
   var s = await open('mở lần đầu', ['film.mkv']);
   await wait(4000);
   await close(s, 'đóng');

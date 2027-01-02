@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
@@ -61,8 +62,22 @@ class PlayerHost {
     }
   }
 
+  /// Makes the shared player before a film needs it: loading libmpv, its fonts and its video output takes longer than
+  /// opening the film. Not on a TV: Media3 makes one per film, and memory is short there. Not on iOS, where an app that
+  /// dies with the new library loaded goes back to the old one ([MpvLibrary.opening]).
+  static void warmUp() {
+    if (_instance != null || isTvDevice || Platform.isIOS) return;
+    final app = WidgetsBinding.instance.lifecycleState;
+    if (app == AppLifecycleState.paused || app == AppLifecycleState.detached) return;
+    get().then((_) {}, onError: (Object e) => appLog('player: $e'));
+    WidgetsBinding.instance.scheduleFrame(); // the video output is made after the next one
+  }
+
   @visibleForTesting
-  static set shared(PlayerHost? host) => _instance = host == null ? null : Future.value(host);
+  static set shared(PlayerHost? host) {
+    _instance = host == null ? null : Future.value(host);
+    _made = host != null;
+  }
 
   @visibleForTesting
   static Future<PlayerHost> createMedia3() async {
@@ -87,8 +102,12 @@ class PlayerHost {
   /// The shared player if one was created (quitting must not start libmpv).
   static Future<PlayerHost>? get existing => _instance;
 
+  /// It is there: until then there is nothing to stop.
+  static bool _made = false;
+
   /// Before the app ends: stops what is loaded, but never waits long for it.
   static Future<void> stopForQuit() async {
+    if (!_made) return;
     try {
       final host = await _instance?.timeout(const Duration(seconds: 1));
       await host?.player.stop().timeout(const Duration(seconds: 2));
@@ -319,6 +338,7 @@ class PlayerHost {
       await native.observeProperty('vid', (v) async => host.active.value = host.active.value.copyWith(video: v));
     }
     appLog('player: ready after ${watch.elapsedMilliseconds} ms');
+    _made = true;
     return host;
   }
 

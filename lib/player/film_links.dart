@@ -30,8 +30,12 @@ class FilmLinks {
   static bool isStable(Uri url) =>
       (url.isScheme('http') || url.isScheme('https')) && (url.path.contains('/s/') || url.path.contains('/x/'));
 
-  /// Starts asking for a link that is going to be played.
+  /// Told when a film is wanted, before anything is opened for it: the player can be made ready meanwhile.
+  static void Function()? onWanted;
+
+  /// Starts asking for a link that is going to be played, or likely to be.
   void look(Uri url) {
+    onWanted?.call();
     if (isStable(url)) source(url).ignore();
   }
 
