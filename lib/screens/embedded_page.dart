@@ -188,13 +188,13 @@ class EmbeddedPage {
       onProgress: (p) => progress.value = p,
       onPageStarted: (url) {
         StartMarks.add('trang bắt đầu');
-        appLog('page started $url');
+        appLog('page started ${_path(url)}');
         _error = null;
         _host?.onPageStarted();
       },
       onPageFinished: (url) {
         StartMarks.add('trang xong');
-        appLog('page finished $url');
+        appLog('page finished ${_path(url)}');
         loaded = true;
         if (!_settled.isCompleted) _settled.complete();
         final uri = Uri.tryParse(url);
@@ -207,6 +207,9 @@ class EmbeddedPage {
       },
     ),
   );
+
+  /// For the log: where on the server, never which server.
+  String _path(String url) => url.startsWith(origin) ? url.substring(origin.length) : '(ngoài máy chủ)';
 
   void _fail(String message) {
     if (!_settled.isCompleted) _settled.complete();

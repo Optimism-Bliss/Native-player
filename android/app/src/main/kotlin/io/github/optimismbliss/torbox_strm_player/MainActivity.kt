@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import com.abandoft.webview_all_android.WebViewFlutterAndroidExternalApi
 import java.io.File
+import org.json.JSONObject
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.android.TransparencyMode
@@ -44,6 +45,15 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         PageStart.warmUp(this)
         super.onCreate(savedInstanceState)
+    }
+
+    /// What the first screen depends on (lib/mobile_start.dart). Given to Dart with its start: an answer to a question
+    /// would come only after the activity is up and its surface made.
+    override fun getDartEntrypointArgs(): List<String> {
+        val p = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val facts = JSONObject().put("tv", isTv()).put("link", pairLink(intent)).put("files", filesDir.path)
+        for (key in listOf("device_role", "server_url", "server_code")) facts.put(key, p.getString("flutter.$key", null))
+        return listOf(facts.toString())
     }
 
     override fun onDestroy() {

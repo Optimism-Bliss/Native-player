@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -23,12 +24,24 @@ import 'util/tv_mode.dart';
 
 /// Start of the app on phones, tablets and TV boxes, up to the first screen; returns the server set up before, if any.
 ///
-/// The questions to the device go out together, and the page begins to load before Flutter draws: most of what it takes
-/// is waiting for the network. What the first screen can do without comes after it ([_afterwards]).
-Future<Uri?> startMobile() async {
+/// The page begins to load before Flutter draws: most of what it takes is waiting for the network. On Android the very
+/// first thing, from what [args] of MainActivity say. The questions to the device go out together; what the first screen
+/// can do without comes after it ([_afterwards]).
+Future<Uri?> startMobile(List<String> args) async {
   StartMarks.add('main');
-  final folder = _logFolder();
-  await Future.wait([SharedPreferences.getInstance(), detectTv(), AppLinks.init(), folder]);
+  final facts = _facts(args);
+  if (facts != null) {
+    setRole(saved: facts['device_role'] as String?, looksTv: facts['tv'] == true);
+    androidLogDir = facts['files'] as String?;
+    final url = facts['server_url'], link = facts['link'];
+    final server = url is String ? ServerStore.normalize(url) : null;
+    if (server != null) _begin(server, link is String ? pageOfLink(link) : null);
+  }
+  await Future.wait([
+    SharedPreferences.getInstance(),
+    AppLinks.init(),
+    if (facts == null) ...[detectTv(), _logFolder()],
+  ]);
   // from here on the settings are in memory
   await TvPlaybackPrefs.load();
   await SubtitleStyle.load();
@@ -45,16 +58,28 @@ Future<Uri?> startMobile() async {
       }
     }
   }
-  if (server != null && !roleUnset && !isTvDevice) EmbeddedPage.begin(server, next: _wanted());
+  if (server != null && !roleUnset && !isTvDevice) {
+    // what opened the app leads to a page: that one is opened first
+    final links = AppLinks.take((l) => pageOfLink(l) != null);
+    if (facts == null) _begin(server, links.isEmpty ? null : pageOfLink(links.last));
+  }
   StartMarks.add('sẵn sàng');
   unawaited(_afterwards());
   return server;
 }
 
-/// The page asked for by what opened the app: a notification of a new episode, or the login code of a TV.
-String? _wanted() {
-  final links = AppLinks.take((l) => pageOfLink(l) != null);
-  return links.isEmpty ? null : pageOfLink(links.last);
+void _begin(Uri server, String? next) {
+  if (!roleUnset && !isTvDevice) EmbeddedPage.begin(server, next: next);
+}
+
+/// Android: what MainActivity.getDartEntrypointArgs knows about this start.
+Map<String, Object?>? _facts(List<String> args) {
+  if (!Platform.isAndroid || args.isEmpty) return null;
+  try {
+    return jsonDecode(args.first) as Map<String, Object?>;
+  } on FormatException {
+    return null;
+  }
 }
 
 Future<void> _logFolder() async {
