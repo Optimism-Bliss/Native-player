@@ -44,8 +44,6 @@ if os.path.exists(a):
 d = 'lib/main.dart'; s = open(d).read()
 s = s.replace('  WidgetsFlutterBinding.ensureInitialized();\n', "  debugPrint('TD main');\n  WidgetsFlutterBinding.ensureInitialized();\n  WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => debugPrint('TD khung-dau'));\n", 1)
 s = s.replace('  runApp(', "  debugPrint('TD runApp');\n  runApp(", 1); open(d, 'w').write(s)
-if os.environ.get('TD_HC'):  # trang vẽ thẳng vào cửa sổ Android thay vì qua một texture của Flutter
-    d = 'lib/screens/embedded_page.dart'; s = open(d).read(); a = 'getBool(_directKey) ?? false'; assert a in s; open(d, 'w').write(s.replace(a, 'getBool(_directKey) ?? true'))
 if os.environ.get('TD_LOG'):  # nhật ký không ép xuống đĩa từng dòng (nhánh perf/khoi-dong-win)
     d = 'lib/util/log.dart'; s = open(d).read(); assert ', flush: true' in s; open(d, 'w').write(s.replace(', flush: true', ''))
 d = 'lib/util/start_marks.dart'
