@@ -1,6 +1,7 @@
 #!/bin/bash
 P=io.github.optimismbliss.torboxstrm; A=$P/io.github.optimismbliss.torbox_strm_player.MainActivity; bad=0
-python3 tool/news_probe/news_host.py out & 
+python3 tool/news_probe/news_host.py out >/dev/null 2>&1 &
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
 ok() { if eval "$2"; then echo "ĐẠT  $1"; else echo "HỎNG $1"; bad=1; fi | tee -a out/ket-qua.txt; eval "$2" || bad=1; }
 n() { adb shell dumpsys notification --noredact | tr -d '\r' > out/noti-$1.txt; }
 job() { adb shell cmd jobscheduler run -f $P 4711; sleep 8; }
