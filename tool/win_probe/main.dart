@@ -125,8 +125,8 @@ Future<void> size(String n) async {
   final v = WidgetsBinding.instance.platformDispatcher.views.first.physicalSize;
   final r = (await PlayerHost.existing!).video?.rect.value?.size;
   final ok = r != null && (r.width - v.width).abs() <= 2 && (r.height - v.height).abs() <= 2;
-  await log('SIZE ${ok ? 'ok  ' : 'DIFF'} $n film=${player.state.width}x${player.state.height} texture=$r '
-      'osd=${await prop('osd-width')}x${await prop('osd-height')} view=$v');
+  await log('SIZE ${ok ? 'ok  ' : 'DIFF'} $n film=${player.state.width}x${player.state.height} texture=${r?.width.round()}x${r?.height.round()} '
+      'osd=${await prop('osd-width')}x${await prop('osd-height')} view=${v.width.round()}x${v.height.round()}');
 }
 
 Future<void> run() async {

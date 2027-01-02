@@ -193,7 +193,7 @@ Future<void> size(String n, {bool same = true}) async {
   final r = (await PlayerHost.existing!).video?.rect.value?.size;
   final ok = r != null && (r.width - v.width).abs() <= 2 && (r.height - v.height).abs() <= 2;
   await log('SIZE ${same ? (ok ? 'ok  ' : 'DIFF') : '--  '} $n film=${player.state.width}x${player.state.height} '
-      'texture=$r osd=${await prop('osd-width')}x${await prop('osd-height')} view=$v pos=${await prop('time-pos')}');
+      'texture=${r?.width.round()}x${r?.height.round()} osd=${await prop('osd-width')}x${await prop('osd-height')} view=${v.width.round()}x${v.height.round()} pos=${await prop('time-pos')}');
 }
 
 /// A film smaller than the screen.
@@ -215,6 +215,7 @@ Future<void> small() async {
   await measure('small landscape', () async => press('Xem ngang'), ms: 2500);
   await size('small landscape');
   await measure('small PiP enter', () async => log('pip ${await Pip.enter()}'), ms: 3000);
+  await wait(1500);
   await size('small PiP', same: false);
   await shot('small_pip');
   await measure('small PiP leave', () => host('cmd', {'x': 'front'}), ms: 3000);
