@@ -327,6 +327,12 @@ enum EpisodeNews {
   private static let task = "torboxstrm.episodes"
   private static let hours: TimeInterval = 3 * 3600
   private static let tapped = Tapped()
+  /// iOS gives an app in the background half a minute: a slow picture must not cost the notification.
+  private static let pictures: URLSession = {
+    let c = URLSessionConfiguration.ephemeral
+    c.timeoutIntervalForResource = 5
+    return URLSession(configuration: c)
+  }()
   private static var store: UserDefaults { .standard }
 
   private enum Key {
@@ -448,7 +454,11 @@ enum EpisodeNews {
     content.sound = .default
     content.userInfo = ["show": show]
     if let poster, let picture = await picture(poster) { content.attachments = [picture] }
-    try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: show, content: content, trigger: nil))
+    do {
+      try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: show, content: content, trigger: nil))
+    } catch {
+      NSLog("news: notify: %@", "\(error)")
+    }
   }
 
   /// Posters from TMDB only: the others need a login.
@@ -457,7 +467,7 @@ enum EpisodeNews {
       let url = URL(string: "https://image.tmdb.org/t/p/w342\(path)")
     else { return nil }
     do {
-      let (data, response) = try await URLSession.shared.data(from: url)
+      let (data, response) = try await pictures.data(from: url)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
       let file = FileManager.default.temporaryDirectory.appendingPathComponent("news-\(path.dropFirst())")
       try data.write(to: file)
