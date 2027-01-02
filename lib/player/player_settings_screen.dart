@@ -7,7 +7,6 @@ import 'package:media_kit/media_kit.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../news/episode_news.dart';
-import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'media_controls.dart';
 import 'pip.dart';
@@ -24,8 +23,12 @@ import 'widgets/subtitle_style_sheet.dart';
 /// Settings → Trình phát (after Fladder's player settings page). Changes apply from the next
 /// film; [player] (opened from the player) also gets the subtitle style right away.
 class PlayerSettingsScreen extends StatefulWidget {
-  const PlayerSettingsScreen({super.key, this.player});
+  const PlayerSettingsScreen({super.key, this.player, this.os});
   final Player? player;
+
+  /// System to show the settings of; null = the one this runs on.
+  @visibleForTesting
+  final String? os;
 
   static Future<void> open(BuildContext context, {Player? player}) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PlayerSettingsScreen(player: player)));
@@ -91,10 +94,31 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
     ),
   );
 
+  /// Where the film can be stopped from outside the player: lock screen and headphones, or media keys and the panel by
+  /// the volume of Windows.
+  Widget _mediaControls(bool windows) => _choices<LockControls>(
+    windows ? 'Phím media và bảng âm lượng' : 'Điều khiển ngoài màn hình khoá',
+    windows
+        ? 'Phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim. Ẩn tên phim: '
+              'bảng đó không cho biết bạn đang xem gì.'
+        : 'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
+              'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
+    [for (final v in LockControls.values) (v, v.label)],
+    PlayerSettings.lockControls,
+    (v) {
+      _set(() => PlayerSettings.lockControls = v);
+      MediaControls.refresh();
+    },
+    icon: windows ? IconsaxPlusLinear.keyboard : IconsaxPlusLinear.lock_1,
+  );
+
   @override
   Widget build(BuildContext context) {
-    final touch = Platform.isAndroid || Platform.isIOS;
+    final os = widget.os ?? Platform.operatingSystem;
+    final windows = os == 'windows', android = os == 'android', ios = os == 'ios';
+    final touch = android || ios;
     final tv = TvPlaybackPrefs.available;
+    final mediaControls = MediaControls.neededOn(os) ? _mediaControls(windows) : null;
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt trình phát')),
       body: ListView(
@@ -147,7 +171,8 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             (v) => _set(() => PlayerSettings.bufferMb = v),
             icon: IconsaxPlusLinear.cpu,
           ),
-          if (!isTvDevice && !Platform.isIOS) ...[
+          if (!touch) ?mediaControls,
+          if (!isTvDevice && !ios) ...[
             _header('Phát lên TV'),
             _switch(
               'Phát lên TV qua DLNA',
@@ -159,7 +184,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             ),
           ],
           _header('Ghi nhớ khi mở lại'),
-          if (!isDesktop)
+          if (touch)
             _switch(
               'Nhớ độ sáng',
               'Mức sáng đã vuốt (nửa trái màn hình) được dùng lại lần sau; thoát trình phát thì trả lại độ sáng hệ thống',
@@ -242,7 +267,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               (v) => _set(() => PlayerSettings.holdSpeed = v),
               icon: IconsaxPlusLinear.timer_1,
             ),
-            if (Platform.isAndroid)
+            if (android)
               _switch(
                 'Khớp tần số màn hình',
                 'Màn 90 / 120 Hz: xin tần số hợp với phim (24 fps → 120 Hz) khi phát, tránh giật đều khi máy tự hạ về 60 Hz',
@@ -250,7 +275,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 (v) => _set(() => PlayerSettings.phoneFrameRate = v),
                 icon: IconsaxPlusLinear.monitor,
               ),
-            if (Platform.isAndroid && !tv)
+            if (android && !tv)
               _switch(
                 'Tương thích giải mã',
                 'Nên để bật. Tắt (thử nghiệm): hình đi thẳng từ chip giải mã sang GPU, phim 4K có thể mượt hơn, nhưng có phim '
@@ -266,7 +291,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
             if (Pip.available)
               _switch(
                 'Hình trong hình (PiP)',
-                Platform.isIOS
+                ios
                     ? 'Đang xem mà về Màn hình chính thì phim thu thành cửa sổ nhỏ. Không thấy cửa sổ thì bật mục tự động '
                           'bắt đầu trong Cài đặt iOS → Cài đặt chung → Hình trong hình'
                     : 'Đang xem mà bấm Home thì phim thu thành cửa sổ nhỏ',
@@ -274,22 +299,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 (v) => _set(() => PlayerSettings.autoPip = v),
                 icon: IconsaxPlusLinear.screenmirroring,
               ),
-            if (MediaControls.needed)
-              _choices<LockControls>(
-                Platform.isWindows ? 'Phím media và bảng âm lượng' : 'Điều khiển ngoài màn hình khoá',
-                Platform.isWindows
-                    ? 'Phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim. Ẩn tên phim: '
-                          'bảng đó không cho biết bạn đang xem gì.'
-                    : 'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
-                          'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
-                [for (final v in LockControls.values) (v, v.label)],
-                PlayerSettings.lockControls,
-                (v) {
-                  _set(() => PlayerSettings.lockControls = v);
-                  MediaControls.refresh();
-                },
-                icon: IconsaxPlusLinear.lock_1,
-              ),
+            ?mediaControls,
             if (EpisodeNews.available)
               _switch(
                 'Báo tập mới',
@@ -350,7 +360,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                 icon: IconsaxPlusLinear.cpu_setting,
               ),
           ],
-          if (Platform.isWindows) ...[
+          if (windows) ...[
             _header('Thử nghiệm'),
             _switch(
               'Xem nhiều ô',
@@ -360,7 +370,7 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               icon: IconsaxPlusLinear.element_3,
             ),
           ],
-          if (Platform.isAndroid || Platform.isWindows || Platform.isLinux || MpvLibrary.hasNext) ...[
+          if (android || windows || os == 'linux' || MpvLibrary.hasNext) ...[
             _header('Hình ảnh (mpv)'),
             if (PictureSession.canSharpen)
               _choices<Sharpen>(
@@ -374,11 +384,11 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               ),
             _choices<VideoRenderer>(
               'Bộ kết xuất video',
-              Platform.isIOS
+              ios
                   ? 'Tự động: chip giải mã rồi iOS hiện thẳng lên màn hình và cửa sổ nhỏ (PiP), HDR giữ nguyên; phim Dolby '
                         'Vision profile 5 tự chuyển sang GPU Next. GPU Next: mpv vẽ mọi phim bằng Metal, không có cửa sổ nhỏ. '
                         'GPU cũ: như các bản trước, dùng khi hai cách kia lỗi. Áp dụng khi mở lại app.'
-                  : Platform.isAndroid
+                  : android
                   ? 'Tự động: phim thường dùng GPU cũ (nhẹ); phim HDR / Dolby Vision tự chuyển sang GPU Next (libplacebo, '
                         'ánh xạ tông và chuyển đổi Dolby Vision đúng chuẩn). Áp dụng khi mở lại app. Không áp dụng cho Media3.'
                   : 'Tự động: GPU Next (libplacebo, ánh xạ tông HDR và chuyển đổi Dolby Vision đúng chuẩn) khi bản libmpv hỗ trợ, '
@@ -387,8 +397,8 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               PlayerSettings.renderer,
               (v) => _set(() {
                 PlayerSettings.renderer = v;
-                if (v == VideoRenderer.gpuNext || Platform.isIOS) PlayerSettings.gpuNextFailed = false;
-                if (Platform.isIOS) {
+                if (v == VideoRenderer.gpuNext || ios) PlayerSettings.gpuNextFailed = false;
+                if (ios) {
                   PlayerSettings.nextDied = 0;
                   unawaited(PlayerSettings.saveNextDied());
                 }
