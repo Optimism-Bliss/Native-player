@@ -19,22 +19,3 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: vet, path: out }
-  mang_that:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi3, path: app/moi, run-id: 53340860698, github-token: '${{ github.token }}' }
-      - shell: pwsh
-        run: |
-          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback' } | Select-Object -First 1).IPAddress
-          Add-Content C:\Windows\System32\drivers\etc\hosts "`n$ip may-chu.thu"
-          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections' -ErrorAction SilentlyContinue).DefaultConnectionSettings -join ' '
-          $env:HOST = 'may-chu.thu'
-          $x = 'app/moi/TorBoxSTRM.exe'
-          python tool/win_start/drive.py out warm 9 "ten=$x" "ten_khong_proxy=$x`?WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-proxy-server"
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: mang-that, path: out }
