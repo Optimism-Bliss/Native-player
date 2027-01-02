@@ -39,7 +39,8 @@ DWW_COMPOSER_API int32_t dww_open_early(const DWWEarlyBrowser* browser);
 // Closes the early browser if Dart has not taken it over.
 DWW_COMPOSER_API void dww_close_early(void);
 
-// Called each time a browser gets to: "environment", "controller", "navigate",
+// Called each time a browser gets to: "opening" (one inside a window of the
+// application is about to be made), "environment", "controller", "navigate",
 // "content" (the page begins to arrive), "painted" (the first of it is on the
 // screen; only with a document_script), "loaded". "failed" when there is no
 // environment or a page could not be loaded.

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "progress.h"
 #include "strconv.h"
 #include "utils.h"
 
@@ -73,6 +74,7 @@ void WebviewWindow::CreateAndShow(const Options& options,
   background_ = options.background;
   const bool embedded = options.parent != nullptr;
   if (embedded) {
+    dww::Progress("opening");
     RECT area;
     GetClientRect(options.parent, &area);
     hwnd_ = wil::unique_hwnd(::CreateWindow(

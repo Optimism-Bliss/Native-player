@@ -21,6 +21,7 @@ constexpr int kBright = 0x20;
 
 HWND g_window = nullptr;
 ULONGLONG g_since = 0;
+SIZE g_painted = {};  // the area whose background is there
 
 ULONGLONG Age() { return ::GetTickCount64() - g_since; }
 
@@ -90,15 +91,20 @@ class Outline {
   void Say(const std::wstring& text) {
     HFONT font = Font(L"Segoe UI", Pixels(14));
     HGDIOBJ old = ::SelectObject(dc_, font);
-    RECT strip = {Pixels(width_ / 2 - 130), Pixels(height_ - 64),
-                  Pixels(width_ / 2 + 130), Pixels(height_ - 28)};
+    const RECT pill = {Pixels(width_ / 2 - 130), Pixels(height_ - 64),
+                       Pixels(width_ / 2 + 130), Pixels(height_ - 28)};
+    HRGN shape = ::CreateRoundRectRgn(pill.left, pill.top, pill.right,
+                                      pill.bottom, Pixels(36), Pixels(36));
+    ::SelectClipRgn(dc_, shape);
     ::SetBkColor(dc_, kBack);
     ::SetTextColor(dc_, kText);
     ::SetTextAlign(dc_, TA_CENTER | TA_TOP);
-    ::ExtTextOutW(dc_, Pixels(width_ / 2), strip.top + Pixels(8), ETO_OPAQUE,
-                  &strip, text.c_str(), static_cast<UINT>(text.size()), nullptr);
+    ::ExtTextOutW(dc_, Pixels(width_ / 2), pill.top + Pixels(8), ETO_OPAQUE,
+                  &pill, text.c_str(), static_cast<UINT>(text.size()), nullptr);
     // the shapes drawn next leave it alone
-    ::ExcludeClipRect(dc_, strip.left, strip.top, strip.right, strip.bottom);
+    ::SelectClipRgn(dc_, nullptr);
+    ::ExtSelectClipRgn(dc_, shape, RGN_DIFF);
+    ::DeleteObject(shape);
     ::SelectObject(dc_, old);
     ::DeleteObject(font);
   }
@@ -125,6 +131,12 @@ class Outline {
 void Paint(HWND window, HDC dc) {
   RECT area;
   ::GetClientRect(window, &area);
+  if (area.right != g_painted.cx || area.bottom != g_painted.cy) {
+    HBRUSH back = ::CreateSolidBrush(kBack);
+    ::FillRect(dc, &area, back);
+    ::DeleteObject(back);
+    g_painted = {area.right, area.bottom};
+  }
   const ULONGLONG age = Age();
   const double turn =
       age < kCalm
@@ -142,14 +154,8 @@ void Paint(HWND window, HDC dc) {
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
                          LPARAM lparam) {
   switch (message) {
-    case WM_ERASEBKGND: {
-      RECT area;
-      ::GetClientRect(window, &area);
-      HBRUSH back = ::CreateSolidBrush(kBack);
-      ::FillRect(reinterpret_cast<HDC>(wparam), &area, back);
-      ::DeleteObject(back);
-      return 1;
-    }
+    case WM_ERASEBKGND:
+      return 1;  // Paint does
     case WM_PAINT: {
       PAINTSTRUCT paint;
       HDC dc = ::BeginPaint(window, &paint);
@@ -187,6 +193,7 @@ void ShowCover(HWND app, const RECT& area) {
   c.lpfnWndProc = WndProc;
   ::RegisterClass(&c);
   g_since = ::GetTickCount64();
+  g_painted = {};
   // Layered: it has a surface of its own, so the page draws itself under it as if
   // nothing lay above, and is there the moment the cover goes.
   g_window = ::CreateWindowEx(

@@ -18,37 +18,43 @@ DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
   return DWW_COMPOSE_HANDLED;
 }
 
-// The page is on its way, or will not be.
-bool g_page_asked = false;
+FlutterWindow* g_main = nullptr;
+
+// How far the page is (dww_on_progress).
+bool g_environment = false;  // the browser's processes can be started
+bool g_asked = false;        // the server has been asked for it, or never will
 
 void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
-  if (at == "navigate" || at == "failed") {
-    g_page_asked = true;
-  }
-  if (at == "painted") {
+  if (at == "opening") {
+    if (g_main != nullptr) {
+      ShowCover(g_main->GetHandle(), g_main->GetPageArea());
+    }
+  } else if (at == "environment") {
+    g_environment = true;
+  } else if (at == "navigate") {
+    g_asked = true;
+  } else if (at == "painted") {
     HideCover();
   } else if (at == "loaded") {
     HideCoverIn(2000);  // it has drawn itself by then, or never will
   } else if (at == "failed") {
+    g_environment = g_asked = true;
     HideCoverIn(10000);  // Dart says so, and takes it away (WebWindowNative)
   }
 }
 
-// Starting the engine keeps this thread and a good part of the processor busy
-// just when the browser needs both: side by side the page came 100 ms later than
-// with the browser first. While the server answers there is time for the engine.
-// It waits here, with the messages going on, until the page has been asked for;
-// and for |read|, without which it would only wait for the disk.
-void AwaitStart(bool page, HANDLE read) {
-  constexpr ULONGLONG kLongest = 1000;  // ms: a PC that has just been started
-  const ULONGLONG end = ::GetTickCount64() + kLongest;
-  bool reading = read != nullptr;
-  while (((page && !g_page_asked) || reading) && ::GetTickCount64() < end) {
-    if (::MsgWaitForMultipleObjects(reading ? 1 : 0, &read, FALSE, 20,
-                                    QS_ALLINPUT) == WAIT_OBJECT_0 && reading) {
-      reading = false;
+// Goes on with this thread's messages, through which WebView2 answers, until
+// |done| is set and |also| is signalled (where given), or for |longest|
+// milliseconds.
+void Await(const bool* done, ULONGLONG longest, HANDLE also = nullptr) {
+  const ULONGLONG end = ::GetTickCount64() + longest;
+  bool waiting = also != nullptr;
+  while (((done != nullptr && !*done) || waiting) && ::GetTickCount64() < end) {
+    if (::MsgWaitForMultipleObjects(waiting ? 1 : 0, &also, FALSE, 10,
+                                    QS_ALLINPUT) == WAIT_OBJECT_0 && waiting) {
+      waiting = false;
     }
     MSG message;
     while (::PeekMessage(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -74,8 +80,21 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  // What takes longest goes first. The browser's processes start while the
+  // window appears, and ask the server for the page before the engine starts:
+  // that keeps this thread and a good part of the processor busy just when the
+  // browser needs both (side by side, the page came 100 ms later). While the
+  // server answers there is time for the engine.
   HANDLE read = ReadAhead();
-  if (HasPage()) {
+  g_main = this;
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
+  dww_on_progress(OnProgress);
+  const bool page = OpenPage(GetHandle(), GetPageArea().top);
+  if (page) {
+    Await(&g_environment, 60);
+  }
+  if (page || HasPage()) {
     shown_ = true;
     ShowCover(GetHandle(), GetPageArea());
     ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
@@ -83,10 +102,9 @@ bool FlutterWindow::OnCreate() {
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     Mark("window");
   }
-  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
-  dww_set_composer(&composer);
-  dww_on_progress(OnProgress);
-  AwaitStart(OpenPage(GetHandle(), GetPageArea().top), read);
+  // Not for long after the PC has just been started. Without |read| the engine
+  // would only wait for the disk.
+  Await(page ? &g_asked : nullptr, 1000, read);
   if (read != nullptr) {
     CloseHandle(read);
   }
@@ -128,6 +146,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  g_main = nullptr;
   media_controls_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

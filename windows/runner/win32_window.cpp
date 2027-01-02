@@ -290,12 +290,8 @@ Win32Window::MessageHandler(HWND hwnd,
     case kPickerWindow:
       return HandlePicker(hwnd, wparam);
 
-    case kCoverWindow:
-      if (wparam) {
-        ShowCover(hwnd, GetPageArea());
-      } else {
-        HideCover();
-      }
+    case kUncover:
+      HideCover();
       return 0;
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:

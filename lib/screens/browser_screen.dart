@@ -494,7 +494,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _place();
     } catch (e, st) {
       appLog('web window failed: $e\n$st');
-      WebWindowNative.cover(false);
+      WebWindowNative.uncover();
       if (!mounted) return;
       setState(() {
         _retrying = false;

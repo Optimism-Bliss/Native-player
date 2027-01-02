@@ -141,7 +141,6 @@ class WebWindow {
       return;
     }
     final entry = appEntry(server).toString();
-    WebWindowNative.cover(true);
     final Webview created;
     try {
       created = await WebviewWindow.create(
