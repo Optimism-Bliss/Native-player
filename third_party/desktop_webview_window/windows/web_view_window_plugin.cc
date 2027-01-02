@@ -124,8 +124,10 @@ std::shared_ptr<Early> TakeEarly(const WebviewWindow::Options& wanted,
   if (same && view && !view->LeftFirstSite() &&
       found->outcome.value_or(WebviewWindow::CreateOutcome::kReady) ==
           WebviewWindow::CreateOutcome::kReady) {
+    dww::Progress("kept");
     return found;
   }
+  dww::Progress("dropped");
   found->window->Close();
   return nullptr;
 }
