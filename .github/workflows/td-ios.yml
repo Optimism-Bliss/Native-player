@@ -23,9 +23,9 @@ jobs:
       - run: |
           sed "s#CERTDIR#$PWD/ca#g; s#127.0.0.1:8443#127.0.0.1:8444#" t/tool/td_android/nginx.conf > /tmp/td-nginx.conf
           python3 t/tool/td_android/host.py out > host.log 2>&1 &
-          nginx -c /tmp/td-nginx.conf; python3 t/tool/td_android/relay.py 8443 8444 90 & sleep 2
+          nginx -c /tmp/td-nginx.conf; python3 t/tool/td_android/relay.py 8443 8444 90 & python3 t/tool/td_android/relay.py 8446 8445 90 & sleep 2
           curl -sk -o /dev/null -w 'tls %{time_appconnect} tong %{time_total} h%{http_version}\n' https://127.0.0.1:8443/health
-          python3 t/tool/td_android/ios.py 8 $(cat args.txt) 2>&1 | tee ios.log; mkdir -p out; cp ios.log out/; kill %1 %2 2>/dev/null; nginx -c /tmp/td-nginx.conf -s stop; cat out/ket-qua.md >> $GITHUB_STEP_SUMMARY
+          python3 t/tool/td_android/ios.py 8 $(cat args.txt) 2>&1 | tee ios.log; mkdir -p out; cp ios.log out/; kill %1 %2 %3 2>/dev/null; nginx -c /tmp/td-nginx.conf -s stop; cat out/ket-qua.md >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: do-ios, path: out }
