@@ -481,6 +481,26 @@ class PlaybackController {
     _ => null,
   };
 
+  Timer? _settled;
+
+  /// The viewer jumped to another scene: little is read ahead ([PlayerHost.readLittle]) until it is the right one.
+  void _onFarJump() {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    if (_settled?.isActive != true) unawaited(native.setProperties(PlayerHost.readLittle));
+    _settled?.cancel();
+    _settled = Timer(const Duration(seconds: 10), () => unawaited(_readOn()));
+  }
+
+  /// As far ahead as usual again. [NextInMpv] has its own idea of it while the next episode is open.
+  Future<void> _readOn() async {
+    final native = player.platform;
+    if (_settled == null || native is! NativePlayer) return;
+    _settled?.cancel();
+    _settled = null;
+    if (_nextInMpv?.isOpen != true) await native.setProperties(PlayerHost.readAhead);
+  }
+
   void _openNextAhead(Duration position) {
     // called with every picture: nothing to look at in most of the film, but when the next one is open at any place in it
     if (_lastDuration - position > const Duration(minutes: 9) && _nextInMpv?.isOpen != true) return;
@@ -588,8 +608,10 @@ class PlaybackController {
       if (stale() || error.value != null) return;
       final native = player.platform;
       if (native is NativePlayer) {
-        unawaited(native.setProperty('stream-lavf-o', PlayerHost.connections(plain: plain)));
+        unawaited(native.setProperty('stream-lavf-o', PlayerHost.connections(resumed: !plain && start > Duration.zero)));
         unawaited(_exactSeeks(start <= Duration.zero));
+        unawaited(_readOn());
+        native.onFarJump = _onFarJump;
         native.onTracksKnown = () async {
           if (stale()) return;
           await Future.wait([_hdr.tracksKnown(), _chooseTracks(native)]);
@@ -1757,6 +1779,8 @@ class PlaybackController {
       final n = player.platform;
       if (n is NativePlayer) {
         n.onTracksKnown = null;
+        n.onFarJump = null;
+        await _readOn();
         await _nextInMpv?.drop();
         await n.setProperty('secondary-sid', 'no');
         if (_soundOnly) _pictureWhenSeen(n);

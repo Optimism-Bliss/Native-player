@@ -760,6 +760,7 @@ class NativePlayer extends PlatformPlayer {
     if (_heading == null) _jumpedFrom = state.position;
     final far = roughFrom;
     final rough = !exact && far != null && (duration - _jumpedFrom).abs() > far;
+    if (rough) onFarJump?.call();
     _heading = duration;
     _jumpsAsked++;
     state = state.copyWith(position: duration);
@@ -3008,6 +3009,9 @@ class NativePlayer extends PlatformPlayer {
   /// TorBox STRM: jumps longer than this end at a key frame, a few seconds before the place asked for: the film
   /// between the two is neither fetched nor decoded. Null: every jump is exact.
   Duration? roughFrom;
+
+  /// TorBox STRM: told of each of those.
+  void Function()? onFarJump;
 
   /// TorBox STRM: called when the tracks of a file are known and no decoder is open yet (mpv's `on_preloaded` hook).
   /// mpv waits for it; events go on being handled meanwhile. It has to end soon also when another file takes over.

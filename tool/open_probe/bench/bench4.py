@@ -17,7 +17,7 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Local); threading.Thread
 def ask(c):
     c.request('GET', '/s/' + f, headers={'Range': 'bytes=0-0', 'User-Agent': 'libmpv'}); r = c.getresponse(); r.read(); found['url'] = r.getheader('Location'); found['ev'].set()
 new = mode != 'cũ'; opts = dict(BASE)
-if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
+if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=1048576,short_seek_size=1048576' if start != '0' else 'tcp_nodelay=1', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
 for a in sys.argv[4:]: k, v = a.split('=', 1); opts[k] = v
 if os.environ.get('TTFB'):
     c = http.client.HTTPSConnection(*O.split(':'), context=S); c.request('GET', '/ctl?ttfb=' + os.environ['TTFB']); c.getresponse().read(); c.close()

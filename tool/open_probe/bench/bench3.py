@@ -17,7 +17,7 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Local); threading.Thread
 def ask(c):
     c.request('GET', '/s/' + f, headers={'Range': 'bytes=0-0', 'User-Agent': 'libmpv'}); r = c.getresponse(); r.read(); found['url'] = r.getheader('Location'); found['ev'].set()
 new = mode != 'cũ'; opts = dict(BASE)
-if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
+if new: opts.update({'stream-lavf-o': 'tcp_nodelay=1,initial_request_size=1048576,short_seek_size=1048576' if start != '0' else 'tcp_nodelay=1', 'cache-secs': '300', 'demuxer-mkv-subtitle-preroll': 'no'})
 for a in sys.argv[4:]: k, v = a.split('=', 1); opts[k] = v
 for i in range(N):
     pl = p.P(opts); found['ev'].clear(); c = None
@@ -35,6 +35,7 @@ for i in range(N):
     r['_pos'] = pl.get('time-pos'); r['_tracks'] = pl.get('track-list/count')
     for s in os.environ.get('SEEKS', '').split():
         time.sleep(float(os.environ.get('GAP', '1.5'))); t1 = time.time()
+        if new: pl.set('cache-secs', '30'); pl.set('demuxer-readahead-secs', '30')
         pl.cmd('seek', s, 'absolute+keyframes' if new else 'absolute'); pl.wait([p.RESTART]); r[f'tua {s}'] = time.time() - t1; r[f'_p{s}'] = pl.get('time-pos')
     pl.close(); rows.append(r)
 print(f'{mode:10} {f:13} @{start:4}', ' · '.join(f"{k} {st.median([r[k] for r in rows])*1000:5.0f} ({min(r[k] for r in rows)*1000:.0f}–{max(r[k] for r in rows)*1000:.0f})" for k in rows[0] if not k.startswith('_')), '|', {k: v for k, v in rows[-1].items() if k.startswith('_')}, flush=True)

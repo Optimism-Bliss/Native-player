@@ -224,15 +224,22 @@ class PlayerHost {
   /// How FFmpeg connects (not on Windows, where mpv uses curl).
   ///
   /// `tcp_nodelay`: otherwise a request waits until the server has confirmed the handshake, and a server may put that
-  /// off for 40 ms. `initial_request_size` (FFmpeg 9, unknown to older ones): only the beginning of the film is asked for
-  /// at first, so that the same connection serves for the table of key frames and for the place it is resumed at, instead
-  /// of a new one each time. [plain]: without that, for a film that could not be opened.
-  static String connections({bool plain = false}) =>
-      plain ? 'tcp_nodelay=1' : 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288';
+  /// off for 40 ms. [resumed]: a film opened in its middle. mpv then goes from its beginning to the table of key frames
+  /// at the end and back to the place; `initial_request_size` (FFmpeg 9, unknown to older ones) makes it ask for a
+  /// piece each time, so that one connection serves for all of it. The piece has to hold the first second of film as
+  /// well: with 512 KB the film stood still after its first picture, until the next piece came. From the beginning
+  /// there is nothing to jump to, and the film comes in one go.
+  static String connections({bool resumed = false}) =>
+      resumed ? 'tcp_nodelay=1,initial_request_size=1048576,short_seek_size=1048576' : 'tcp_nodelay=1';
 
   /// Five minutes of film ahead are plenty. Without a limit mpv fetches all of it as fast as the line allows (the disk
   /// cache counts nothing towards demuxer-max-bytes), and while it does, a jump waits for what is still on its way.
   static const readAhead = {'cache-secs': '300', 'demuxer-readahead-secs': '60'};
+
+  /// Right after a jump to another scene. Whoever looks for a place in the film jumps again after a few seconds. With
+  /// mpv fetching as fast as the line allows, that jump has to wait behind film on its way for nothing (0.8 s instead of
+  /// 0.35 s, FFmpeg keeps the old connection until the new one answers).
+  static const readLittle = {'cache-secs': '30', 'demuxer-readahead-secs': '30'};
 
   static Future<PlayerHost> _create() async {
     final watch = Stopwatch()..start();

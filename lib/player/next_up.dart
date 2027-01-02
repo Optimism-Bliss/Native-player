@@ -112,7 +112,13 @@ class NextInMpv {
       if (stale()) return;
       _open = true;
       // keep-open: what comes at the end is decided by the app
-      await setAll({'keep-open': 'always', 'cache-secs': beginning, 'demuxer-readahead-secs': beginning, 'prefetch-playlist': 'yes'});
+      await setAll({
+        'keep-open': 'always',
+        'cache-secs': beginning,
+        'demuxer-readahead-secs': beginning,
+        'stream-lavf-o': PlayerHost.connections(),
+        'prefetch-playlist': 'yes',
+      });
       if (!stale()) await command(['loadfile', next, 'append']);
       appLog('next: opened behind this one');
     } catch (e) {

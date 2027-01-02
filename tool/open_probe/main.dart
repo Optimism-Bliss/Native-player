@@ -263,6 +263,13 @@ Future<void> run() async {
     await seek(s, 'tua xa', 700);
     await wait(1500);
     await seek(s, 'tua lùi xa', 100);
+    if (i == 0) {
+      await wait(500);
+      final soon = await s.c.prop('cache-secs');
+      await wait(11000);
+      await say('đọc trước: ngay sau khi tua $soon, 11 giây sau ${await s.c.prop('cache-secs')} giây');
+      await seek(s, 'tua xa', 700);
+    }
     await wait(400);
     await burst(s, 'bấm +10s sáu lần');
     await wait(1500);
