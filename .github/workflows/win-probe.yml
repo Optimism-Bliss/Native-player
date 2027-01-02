@@ -1,0 +1,93 @@
+name: Windows player probe
+
+# Test branch only: the real player on Windows (software Direct3D), log + screenshots.
+on:
+  push:
+    branches: ['test/cua-so']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-probe
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  clips:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          bash tool/win_probe/clips.sh work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: work
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release -t tool/win_probe/picker.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: build/windows/x64/runner/Release
+
+  probe:
+    needs: [clips, build]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [auto]
+        run: [1, 2]
+    env:
+      PROBE_RENDERER: ${{ matrix.renderer }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: clips, path: work }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
+      - shell: pwsh
+        run: |
+          pip install -q pillow
+          New-Item -ItemType Directory -Force out, dumps | Out-Null
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty $k DumpFolder "$PWD\dumps"; Set-ItemProperty $k DumpType 1
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
+          $h = Start-Process python -ArgumentList 'tool/win_probe/host.py','work','out','win' -PassThru -NoNewWindow
+          Start-Sleep 3
+          $exe = (Get-ChildItem app -Filter *.exe | Where-Object Name -notmatch 'crash|unins')[0].FullName
+          Write-Host $exe
+          $p = Start-Process $exe -PassThru
+          $null = $p.Handle
+          $end = (Get-Date).AddMinutes(16)
+          while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path out/done)) { Start-Sleep 2 }
+          if (Test-Path out/done) { $p.WaitForExit(20000) | Out-Null }
+          if ($p.HasExited) { "exit code $($p.ExitCode)" | Tee-Object out/exit.txt } else { "STILL RUNNING" | Tee-Object out/exit.txt; Stop-Process -Id $p.Id }
+          Stop-Process -Id $h.Id
+          Get-ChildItem dumps | Format-Table Name, Length | Out-String | Tee-Object out/dumps.txt
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message | Out-String | Tee-Object out/events.txt
+          if (-not (Test-Path out/done) -or $p.ExitCode -ne 0 -or (Get-ChildItem dumps)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-probe-${{ matrix.renderer }}-${{ matrix.run }}
+          path: |
+            out
+            dumps

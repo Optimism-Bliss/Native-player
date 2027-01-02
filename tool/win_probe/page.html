@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Trang</title>
+<body style="margin:0;background:linear-gradient(#143,#012);color:#fff;font:26px 'Segoe UI'">
+<h1 style="padding:20px;margin:0;background:#c22">TRANG WEB (đầu trang)</h1><input id="q" autofocus style="margin:20px;font-size:26px" placeholder="ô tìm"><p id="s" style="margin:20px"></p>
+<div style="position:fixed;right:0;bottom:0;padding:14px;background:#26c">góc dưới phải</div>
+<script>
+const it=k=>({key:k,url:location.origin+'/s/'+k+'.mkv',title:k});
+const log=m=>fetch('/log?m='+encodeURIComponent('  trang: '+m));
+const call=m=>window.webviewAll?webviewAll.callHandler('torboxStrm',m).then(r=>log(m.type+' -> '+JSON.stringify(r))):log('không có cầu nối');
+const cmd={multi:()=>call({v:1,type:'multiplay',items:['wide0000001','scop0000002','smal0000003','tenb0000004'].map(it)}),
+  pick:()=>call({v:1,type:'play',queue:[it('scop0000009')],index:0,start:20}),
+  state:()=>log('cỡ '+innerWidth+'x'+innerHeight+' dpr '+devicePixelRatio+' focus='+document.hasFocus()+' ô="'+q.value+'"')};
+const tick=()=>{s.textContent=innerWidth+' x '+innerHeight};addEventListener('resize',tick);tick();
+setInterval(async()=>{try{const c=await(await fetch('/page')).text();if(c&&cmd[c])cmd[c]()}catch{}},250);
+</script>
