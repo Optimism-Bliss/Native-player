@@ -378,6 +378,10 @@ class PlaybackController {
   /// "Xem tiếp" stay on the library entry.
   final Map<String, Uri> _urlOverride = {};
 
+  /// Name of the file now open, '' when the page did not say (older server).
+  String get fileName => _labelOverride[current.key] ?? current.file ?? '';
+  final Map<String, String> _labelOverride = {};
+
   /// Other versions of the file being played and other sources for the same movie / episode (asked from the page).
   final ValueNotifier<Alternatives?> alternatives = ValueNotifier(null);
   final ValueNotifier<bool> alternativesLoading = ValueNotifier(false);
@@ -427,6 +431,7 @@ class PlaybackController {
     final now = player.state.position;
     final pos = error.value == null && now > Duration.zero ? now : _point.at;
     _urlOverride[current.key] = url;
+    _labelOverride[current.key] = label;
     appLog('play: switch source -> $label at ${pos.inSeconds}s');
     _say('Chuyển sang: $label');
     await _open(start: pos > const Duration(seconds: 3) ? pos - const Duration(seconds: 2) : Duration.zero);
