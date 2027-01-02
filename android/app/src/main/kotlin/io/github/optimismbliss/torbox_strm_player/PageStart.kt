@@ -55,6 +55,7 @@ object PageStart {
     private val worker = Executors.newCachedThreadPool()
     private var warmed = false
     @Volatile private var copy: Future<Kept?>? = null
+    private var used = false
 
     /** The server of a phone or tablet that browses; null on TVs, and before anything is set up. */
     private fun server(c: Context): String? {
@@ -105,6 +106,7 @@ object PageStart {
      * old copy, or the server cannot be reached: the page has to be loaded again, from the server.
      */
     fun use(context: Context, view: WebView, page: String, outdated: () -> Unit): Boolean {
+        used = true
         val c = context.applicationContext
         val cookie = cookies(page)
         val known = cookie.split(';').any { it.trim() == "tbs_app=1" }
@@ -125,6 +127,14 @@ object PageStart {
     }
 
     private fun cookies(page: String) = CookieManager.getInstance().getCookie(page).orEmpty()
+
+    /**
+     * The app leaves the screen, after which the system may end it at any time. Cookies are written by the browser half a
+     * minute late: a login just made would be lost.
+     */
+    fun leave() {
+        if (used) worker.execute { CookieManager.getInstance().flush() }
+    }
 
     /** Read by [warmUp] already, unless this is another server or another screen. */
     private fun kept(c: Context, page: String): Kept? {

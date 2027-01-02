@@ -290,6 +290,7 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         started = false
         media3?.pause()
+        PageStart.leave()
         super.onStop()
     }
 
