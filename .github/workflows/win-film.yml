@@ -10,10 +10,10 @@ jobs:
     steps:
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg
-          ffmpeg -v error -f lavfi -i "color=c=0xC800C8:s=1920x1080:r=24:d=600" -f lavfi -i "sine=d=600" -vf "noise=alls=14:allf=t" -c:v libx264 -preset ultrafast -b:v 6M -maxrate 8M -bufsize 12M -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac film.mkv
+          ffmpeg -v error -f lavfi -i "color=c=0xC800C8:s=1920x1080:r=24:d=300" -f lavfi -i "sine=d=300" -vf "noise=alls=14:allf=t" -c:v libx264 -preset ultrafast -b:v 5M -maxrate 7M -bufsize 12M -g 120 -keyint_min 120 -sc_threshold 0 -pix_fmt yuv420p -c:a aac film.mkv
           ls -la film.mkv
       - uses: actions/upload-artifact@v4
-        with: { name: film, path: film.mkv, compression-level: 0 }
+        with: { name: film, path: film.mkv, compression-level: 0, retention-days: 1 }
   build:
     runs-on: windows-latest
     timeout-minutes: 30
