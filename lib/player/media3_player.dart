@@ -138,6 +138,7 @@ class Media3Player extends PlatformPlayer {
       colorlevels: input['range'] as String?,
     );
 
+    final sameParams = params == state.videoParams;
     state = state.copyWith(
       position: position,
       duration: duration,
@@ -166,7 +167,7 @@ class Media3Player extends PlatformPlayer {
     heightController.add(h);
     tracksController.add(tracks);
     trackController.add(track);
-    videoParamsController.add(params);
+    if (!sameParams) videoParamsController.add(params); // it comes twice a second, whoever hears it draws
   }
 
   /// Colour signalling, decoder type and Dolby Vision decision of the current file (Media3Host.kt `hdr`).

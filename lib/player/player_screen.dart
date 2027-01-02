@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
@@ -30,6 +31,7 @@ import 'page_link.dart';
 import 'playback_controller.dart';
 import 'player_host.dart';
 import 'widgets/debug_overlay.dart';
+import 'widgets/live.dart';
 import 'picture_session.dart';
 import 'skip_session.dart';
 import 'watch_guard.dart';
@@ -100,7 +102,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   static final List<_PlayerScreenState> _open = [];
 
-  bool _overlay = true;
+  /// The controls are shown. Showing or hiding them rebuilds what changes with it, not the whole screen.
+  final ValueNotifier<bool> _shown = ValueNotifier(true);
+  bool get _overlay => _shown.value;
   Timer? _hideTimer;
   bool _closing = false;
 
@@ -110,7 +114,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// ("Not Responding", last frame stuck, stream still downloading).
   bool _videoVisible = true;
   bool _resizing = false;
-  ({bool forward, int seconds})? _seekFlash;
+  final ValueNotifier<({bool forward, int seconds})?> _seekFlash = ValueNotifier(null);
   Timer? _seekFlashTimer;
   double? _volumeBeforeMute;
 
@@ -373,6 +377,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playFocus.dispose();
     _focus.dispose();
     _level.dispose();
+    _seekFlash.dispose();
+    _shown.dispose();
     super.dispose();
   }
 
@@ -391,7 +397,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _setOverlay(bool show) {
-    setState(() => _overlay = show);
+    _shown.value = show;
     // TV: hidden controls must not keep the D-pad focus
     if (!show && isTvDevice && _focus.canRequestFocus) _focus.requestFocus();
     if (c.initialized) c.raiseSubtitles(show);
@@ -793,11 +799,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _flashSeek(bool forward, int seconds) {
     _seekFlashTimer?.cancel();
-    final previous = _seekFlash;
+    final previous = _seekFlash.value;
     final total = previous != null && previous.forward == forward ? previous.seconds + seconds : seconds;
-    setState(() => _seekFlash = (forward: forward, seconds: total));
+    _seekFlash.value = (forward: forward, seconds: total);
     _seekFlashTimer = Timer(const Duration(milliseconds: 700), () {
-      if (mounted) setState(() => _seekFlash = null);
+      if (mounted) _seekFlash.value = null;
     });
   }
 
@@ -992,7 +998,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     if (Pip.active.value) {
       _hideTimer?.cancel();
-      setState(() => _overlay = false);
+      _shown.value = false;
+      setState(() {});
       if (c.initialized) c.raiseSubtitles(false);
       // Android lays the screen out again in the window's shape; on iOS the app does not draw meanwhile, and the window
       // has the film's shape: no black bars for subtitles to sit in
@@ -1043,16 +1050,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _playerStack(BuildContext context) {
-    return MouseRegion(
-      cursor: _overlay ? SystemMouseCursors.basic : SystemMouseCursors.none,
-      onHover: _touch ? null : (_) => _showOverlay(),
-      onExit: _touch ? null : (_) => _showOverlay(false),
+    return ValueListenableBuilder<bool>(
+      valueListenable: _shown,
+      builder: (context, shown, child) => MouseRegion(
+        cursor: shown ? SystemMouseCursors.basic : SystemMouseCursors.none,
+        onHover: _touch ? null : (_) => _showOverlay(),
+        onExit: _touch ? null : (_) => _showOverlay(false),
+        child: child,
+      ),
       child: Stack(
         fit: StackFit.expand,
         children: [
           if (_media3)
             const SizedBox.shrink()
-          else if (_videoVisible)
+          else if (_videoVisible && c.video != null)
             LayoutBuilder(
               builder: (context, box) {
                 // mpv's output has the screen's shape in every mode and mpv fits / crops / stretches inside it:
@@ -1078,18 +1089,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             )
           else
             const ColoredBox(color: Colors.black),
-          if (!Pip.active.value) ...[_gestureLayer(), _centerStatus()],
+          // the waiting circle turns on a layer of its own
+          if (!Pip.active.value) ...[_gestureLayer(), RepaintBoundary(child: _centerStatus())],
           if (PlayerSettings.debugOverlay && !Pip.active.value) DebugOverlay(c: c),
-          if (!Pip.active.value)
-            IgnorePointer(
-              ignoring: !_overlay,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 350),
-                opacity: _overlay ? 1 : 0,
-                child: Column(children: [_topBar(context), const Spacer(), _bottomPanel(context)]),
-              ),
-            ),
-          if (_skip != null && !_locked && !Pip.active.value) SkipButton(session: _skip!, raised: _overlay),
+          if (!Pip.active.value) _overlayBars(context),
+          if (_skip case final skip? when !_locked && !Pip.active.value)
+            ValueListenableBuilder<bool>(valueListenable: _shown, builder: (context, shown, _) => SkipButton(session: skip, raised: shown)),
           _seekIndicator(),
           if (_touch) _levelIndicator(),
           ValueListenableBuilder<String?>(
@@ -1127,6 +1132,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Title bar and control panel. Each fades by itself: one layer over both would be as large as the screen.
+  Widget _overlayBars(BuildContext context) {
+    final top = _topBar(context), bottom = _bottomPanel(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: _shown,
+      builder: (context, shown, _) {
+        Widget fading(Widget child) =>
+            AnimatedOpacity(duration: const Duration(milliseconds: 350), opacity: shown ? 1 : 0, child: child);
+        return IgnorePointer(
+          ignoring: !shown,
+          child: Column(children: [fading(top), const Spacer(), fading(bottom)]),
+        );
+      },
     );
   }
 
@@ -1228,32 +1249,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _seekIndicator() {
-    final flash = _seekFlash;
     return IgnorePointer(
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 150),
-        opacity: flash == null ? 0 : 1,
-        child: Align(
-          alignment: flash?.forward == false ? const Alignment(-0.6, 0) : const Alignment(0.6, 0),
-          child: flash == null
-              ? const SizedBox.shrink()
-              : Card(
-                  shape: const StadiumBorder(),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(flash.forward ? IconsaxPlusLinear.forward : IconsaxPlusLinear.backward),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${flash.forward ? '+' : '-'}${flash.seconds} giây',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
+      child: ValueListenableBuilder<({bool forward, int seconds})?>(
+        valueListenable: _seekFlash,
+        builder: (context, flash, _) => AnimatedOpacity(
+          duration: const Duration(milliseconds: 150),
+          opacity: flash == null ? 0 : 1,
+          child: Align(
+            alignment: flash?.forward == false ? const Alignment(-0.6, 0) : const Alignment(0.6, 0),
+            child: flash == null
+                ? const SizedBox.shrink()
+                : Card(
+                    shape: const StadiumBorder(),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(flash.forward ? IconsaxPlusLinear.forward : IconsaxPlusLinear.backward),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${flash.forward ? '+' : '-'}${flash.seconds} giây',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -1701,25 +1724,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _progressSection(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return StreamBuilder<Duration>(
-      stream: c.player.stream.position,
-      initialData: c.player.state.position,
-      builder: (context, posSnap) {
-        final position = posSnap.data ?? Duration.zero;
-        final state = c.player.state;
-        final duration = state.duration;
-        final remaining = duration - position;
-        final rate = state.rate <= 0 ? 1.0 : state.rate;
-        final endsAt = DateTime.now().add(Duration(milliseconds: (remaining.inMilliseconds / rate).round()));
+    // as fine as the bar can be seen to move
+    final pixels = View.of(context).physicalSize.width;
+    return FilmClock(
+      player: c.player,
+      shown: _shown,
+      builder: (context, clock) {
+        PlayerState film() => c.player.state;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    duration > Duration.zero ? 'Kết thúc lúc ${formatClock(endsAt)}' : '',
-                    style: text.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  child: Live(
+                    on: clock,
+                    read: () => _endsAt(film()),
+                    builder: (_, ends) => Text(ends, style: text.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
                   ),
                 ),
                 PlayingQuality(
@@ -1732,29 +1753,53 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ],
             ),
             const SizedBox(height: 4),
-            PlayerProgressBar(
-              position: position,
-              duration: duration,
-              buffer: state.buffer,
-              buffering: state.buffering,
-              onSeek: (d) {
-                c.player.seek(d);
-                _restartHideTimer();
+            Live(
+              on: clock,
+              read: () {
+                final s = film();
+                final step = s.duration.inMilliseconds / pixels;
+                int pixel(Duration d) => step > 0 ? d.inMilliseconds ~/ step : 0;
+                return (s.position.inSeconds, pixel(s.position), pixel(s.buffer), s.duration, s.buffering);
               },
-              onInteraction: _restartHideTimer,
+              builder: (context, _) => PlayerProgressBar(
+                position: film().position,
+                duration: film().duration,
+                buffer: film().buffer,
+                buffering: film().buffering,
+                onSeek: (d) {
+                  c.player.seek(d);
+                  _restartHideTimer();
+                },
+                onInteraction: _restartHideTimer,
+              ),
             ),
             const SizedBox(height: 4),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(formatDuration(position), style: text.bodyMedium),
-                Text('-${formatDuration(remaining.isNegative ? Duration.zero : remaining)}', style: text.bodyMedium),
+                Live(
+                  on: clock,
+                  read: () => film().position.inSeconds,
+                  builder: (_, s) => Text(formatDuration(Duration(seconds: s)), style: text.bodyMedium),
+                ),
+                Live(
+                  on: clock,
+                  read: () => max(0, (film().duration - film().position).inSeconds),
+                  builder: (_, s) => Text('-${formatDuration(Duration(seconds: s))}', style: text.bodyMedium),
+                ),
               ],
             ),
           ],
         );
       },
     );
+  }
+
+  static String _endsAt(PlayerState s) {
+    if (s.duration <= Duration.zero) return '';
+    final rate = s.rate <= 0 ? 1.0 : s.rate;
+    final left = Duration(milliseconds: ((s.duration - s.position).inMilliseconds / rate).round());
+    return 'Kết thúc lúc ${formatClock(DateTime.now().add(left))}';
   }
 }
 
