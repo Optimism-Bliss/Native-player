@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -101,9 +100,8 @@ Future<void> _afterwards() async {
     // which build runs where, how much RAM is free, and why the previous run ended
     // (a TV box killed for memory leaves no error of its own in this log)
     try {
-      final version = (await PackageInfo.fromPlatform()).version;
       final info = await appChannel.invokeMethod<String>('startInfo');
-      appLog('start info: app $version, ${isTvDevice ? 'TV' : 'phone'}; $info');
+      appLog('start info: ${isTvDevice ? 'TV' : 'phone'}, $info');
     } catch (e) {
       appLog('start info: $e');
     }

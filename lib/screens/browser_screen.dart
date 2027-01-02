@@ -92,7 +92,8 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
         _checkUpdate(automatic: true);
       },
     );
-    Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
+    // for the menu; asking takes Android a while, so not while the page comes up
+    EmbeddedPage.settled.then((_) => Updater.currentVersion()).then((v) => mounted ? setState(() => _version = v) : null);
     if (_canCast) _initTv();
   }
 
