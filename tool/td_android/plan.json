@@ -1,28 +1,37 @@
 {
  "builds": [
   {
-   "name": "goc",
-   "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05",
+   "name": "cu",
+   "ref": "f70b746d774feaf76cf138b2e4c91423603847f6",
    "args": "",
-   "env": ""
+   "env": "TD_LOG=1"
   },
   {
    "name": "moi",
-   "ref": "f70b746d774feaf76cf138b2e4c91423603847f6",
+   "ref": "bba031e954c8fe3f20ad7138d5fc039011cf93ad",
    "args": "",
-   "env": ""
+   "env": "TD_LOG=1"
   }
  ],
  "runs": [
   {
-   "name": "a361",
-   "api": "36.1",
-   "ram": "6144M",
-   "cold": 7,
+   "name": "vach-a14",
+   "api": 34,
+   "cold": 12,
    "warm": 0,
-   "apps": "goc moi",
-   "servers": "c\u0169 m\u1edbi",
-   "check": "moi"
+   "apps": "cu moi",
+   "servers": "m\u1edbi",
+   "eyes": "6"
+  },
+  {
+   "name": "vach-a14-2",
+   "api": 34,
+   "cores": 2,
+   "ram": "2048M",
+   "cold": 10,
+   "warm": 0,
+   "apps": "cu moi",
+   "servers": "m\u1edbi"
   }
  ]
 }
