@@ -86,7 +86,7 @@ def main():
     print(sh('getprop ro.build.version.release; dumpsys webviewupdate | grep -i "current webview"; nproc; cat /proc/meminfo | head -2; wm size; wm density'))
     rows = []
     for v in vs:  # lượt mồi: cookie, kho tạm của WebView, tối ưu dex
-        for i in range(2): x = launch(v, 'moi', f'moi-{v}-{i}'); print('mồi', v, i, x.get('w:home'), x['ok'], x['err'], x['reqs'], flush=True); sh(f'am force-stop {pkg(v)}')
+        for i in range(2): x = launch(v, 'moi', f'moi-{v}-{i}'); print('mồi', v, i, x.get('w:home'), x['ok'], x['err'], x['reqs'], flush=True); time.sleep(9); sh('input keyevent HOME'); time.sleep(1.5); sh(f'am force-stop {pkg(v)}')
         if os.environ.get('TD_DEXOPT'): print(sh(f'cmd package compile -m speed-profile -f {pkg(v)}', 120).strip())
     for i in range(cold):
         for v in vs[i % len(vs):] + vs[:i % len(vs)]:

@@ -13,7 +13,7 @@ def pages(r): return [q for q in r if q[1].split('?')[0] in ('/', '/app', '/logi
 W, H = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups())
 prefs(v); stop(); sh(f'rm -rf /data/data/{pkg(v)}/app_webview /data/data/{pkg(v)}/no_backup/page')
 x = launch(v, 'k', 'k1'); ok('lần đầu: qua /app, trang chạy, cầu nối trả lời', x['ok'] and not x['err'] and ['GET', '/app?next=%2F', 302] in x['reqs'], str(pages(x['reqs'])) + str(x['caps'])); shot('1-lan-dau')
-time.sleep(9); stop()
+time.sleep(10); sh('input keyevent HOME'); time.sleep(1.5); stop()
 x = launch(v, 'k', 'k2'); ok('lần sau: không qua /app', x['ok'] and not x['err'] and not any('/app' in q[1] for q in x['reqs']), str(x['reqs'])); print('   app báo cho trang:', x['appjs'])
 # nút trên trang gọi bảng chọn của app; Back đóng nó; Back ở trang chủ mở nó
 sh(f'input tap {int(W*.19)} {int(H*.436)}'); time.sleep(2.5); shot('2-bang-chon'); sh('input keyevent BACK'); time.sleep(1.5); shot('3-dong-bang'); sh('input keyevent BACK'); time.sleep(2); shot('4-back'); sh('input keyevent BACK'); time.sleep(1)
@@ -30,7 +30,7 @@ local('/td/run?k6'); sh(f"am start -a android.intent.action.VIEW -d 'torboxstrm:
 stop(); local('/td/login?out'); local('/td/run?k7'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(6); r = reqs(); shot('8-het-phien'); ok('hết phiên: tới trang đăng nhập', any(q[1].startswith('/login') for q in r), str(r))
 stop(); local('/td/run?k8'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(5); r = reqs(); ok('hết phiên, lần sau: thẳng tới đăng nhập', not any(q[1].startswith('/api') for q in r), str(r)); local('/td/login?in')
 stop(); x = launch(v, 'k', 'k9'); ok('vào lại được', x['ok'] and not x['err'])
-time.sleep(9)
+time.sleep(10)
 # mất máy chủ
 stop(); subprocess.run('kill $(cat /tmp/td-nginx.pid)', shell=True); time.sleep(1); sh('logcat -c'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(6); shot('9-mat-may-chu'); l = log(); ok('mất máy chủ: báo lỗi của app', 'page error' in l)
 subprocess.run(['nginx', '-c', '/tmp/td-nginx.conf']); time.sleep(1)
