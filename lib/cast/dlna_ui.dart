@@ -116,7 +116,6 @@ class DlnaRemoteScreen extends StatefulWidget {
 }
 
 class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
-  double? _drag;
   int? _volume;
   bool _muted = false;
   bool _busy = false;
@@ -216,8 +215,6 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
       body: ValueListenableBuilder<DlnaStatus>(
         valueListenable: s.status,
         builder: (context, st, _) {
-          final dur = st.duration.inMilliseconds.toDouble();
-          final pos = _drag ?? st.position.inMilliseconds.toDouble().clamp(0, dur <= 0 ? 0 : dur);
           final over = s.closed; // the TV is done with the film: nothing left to control
           return ListView(
             padding: const EdgeInsets.all(20),
@@ -252,18 +249,11 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
                   child: Text(st.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 ),
               const SizedBox(height: 24),
-              Slider(
-                value: dur <= 0 ? 0 : pos.toDouble(),
-                max: dur <= 0 ? 1 : dur,
-                onChanged: dur <= 0 || over ? null : (v) => setState(() => _drag = v),
-                onChangeEnd: (v) async {
-                  setState(() => _drag = null);
-                  await _run(() => s.seekTo(Duration(milliseconds: v.round())));
-                },
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [Text(formatDuration(Duration(milliseconds: pos.round()))), Text(formatDuration(st.duration))],
+              _TimeBar(
+                key: const ValueKey('time'),
+                position: st.position,
+                duration: st.duration,
+                onSeek: over ? null : (to) => _run(() => s.seekTo(to)),
               ),
               const SizedBox(height: 16),
               Row(
@@ -351,6 +341,43 @@ class _DlnaRemoteScreenState extends State<DlnaRemoteScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+/// Thanh thời gian của remote: kéo thì chỉ phần này dựng lại, không phải cả màn.
+class _TimeBar extends StatefulWidget {
+  const _TimeBar({super.key, required this.position, required this.duration, required this.onSeek});
+  final Duration position, duration;
+  final ValueChanged<Duration>? onSeek;
+
+  @override
+  State<_TimeBar> createState() => _TimeBarState();
+}
+
+class _TimeBarState extends State<_TimeBar> {
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final dur = widget.duration.inMilliseconds.toDouble();
+    final pos = _drag ?? widget.position.inMilliseconds.toDouble().clamp(0, dur <= 0 ? 0 : dur).toDouble();
+    return Column(
+      children: [
+        Slider(
+          value: dur <= 0 ? 0 : pos,
+          max: dur <= 0 ? 1 : dur,
+          onChanged: dur <= 0 || widget.onSeek == null ? null : (v) => setState(() => _drag = v),
+          onChangeEnd: (v) {
+            setState(() => _drag = null);
+            widget.onSeek?.call(Duration(milliseconds: v.round()));
+          },
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [Text(formatDuration(Duration(milliseconds: pos.round()))), Text(formatDuration(widget.duration))],
+        ),
+      ],
     );
   }
 }
