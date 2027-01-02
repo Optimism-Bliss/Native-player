@@ -19,6 +19,7 @@ import '../cast/dlna/session.dart';
 import '../cast/dlna_ui.dart';
 import '../cast/dlna/compat.dart';
 import '../cast/dlna/device.dart';
+import 'alt_confirm.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'picture_zoom.dart';
@@ -218,6 +219,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _guard.attach(pause: _guardPause, say: c.say);
     c.index.addListener(_guardAnswered);
     c.error.addListener(_unlockOnError);
+    c.altConfirm.addListener(_askUncached);
   }
 
   void _stopGuard() {
@@ -227,6 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_skip == null) return;
     c.index.removeListener(_guardAnswered);
     c.error.removeListener(_unlockOnError);
+    c.altConfirm.removeListener(_askUncached);
   }
 
   void _unlockOnError() {
@@ -731,6 +734,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
     if (picked != null && mounted) await c.pickAlternative(picked.$2, key: picked.$1);
+  }
+
+  /// The picked source is not cached: opening it may start a download on the account, so the viewer decides.
+  Future<void> _askUncached() async {
+    final a = c.altConfirm.value;
+    if (a == null || !mounted) return;
+    c.altConfirm.value = null;
+    if (await confirmUncached(context, a.reason) && mounted) {
+      await c.pickAlternative(a.option, key: a.key, confirm: true);
+    }
   }
 
   Future<void> _pickFit() async {

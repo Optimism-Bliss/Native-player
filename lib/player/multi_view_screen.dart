@@ -9,6 +9,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../bridge.dart';
 import '../util/format.dart';
 import '../util/fullscreen.dart';
+import 'alt_confirm.dart';
+import 'page_browser.dart';
 import 'page_link.dart';
 import 'player_host.dart';
 import '../util/log.dart';
@@ -18,7 +20,7 @@ import 'real_tracks.dart';
 /// Một ô: trình phát mpv riêng (giải mã phần cứng), âm lượng riêng.
 class _Tile {
   _Tile(this.item)
-    : player = Player(
+    : player = MultiViewScreen.testPlayer?.call() ?? Player(
         configuration: const PlayerConfiguration(title: 'TorBox STRM', bufferSize: 32 * 1024 * 1024, logLevel: MPVLogLevel.warn),
       );
 
@@ -36,11 +38,10 @@ class _Tile {
   Future<void> open() async {
     final native = player.platform;
     if (video == null) {
-      if (native is NativePlayer) {
-        try {
-          await native.setProperty('user-data/torbox/renderer-request', PlayerHost.desktopRendererRequest(multiView: true));
-        } catch (_) {}
-      }
+      if (native is! NativePlayer) return player.open(Media(url.toString())); // test
+      try {
+        await native.setProperty('user-data/torbox/renderer-request', PlayerHost.desktopRendererRequest(multiView: true));
+      } catch (_) {}
       video = VideoController(player, configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true));
     }
     if (native is NativePlayer) {
@@ -67,19 +68,32 @@ class _Tile {
     await player.open(Media(url.toString()));
   }
 
-  /// Đổi sang phim khác (từ đầu).
-  Future<void> replace(QueueItem next) async {
+  /// Chỗ đang xem cuối cùng còn biết: link hỏng thì trình phát báo 0, đổi nguồn lúc đó vẫn phải về đúng chỗ.
+  Duration lastPos = Duration.zero;
+
+  /// Lượt đổi nguồn gần nhất: chọn nguồn khác trong lúc chờ thì câu trả lời của lượt trước bỏ đi.
+  int altTurn = 0;
+
+  void remember() {
+    final s = player.state;
+    if (error == null && s.duration > Duration.zero && s.position > Duration.zero) lastPos = s.position;
+  }
+
+  /// Đổi sang phim khác, từ đầu hoặc từ chỗ đang xem dở [start].
+  Future<void> replace(QueueItem next, {Duration start = Duration.zero}) async {
+    lastPos = start;
     item = next;
     url = next.url;
     error = null;
     note = null;
     appLog('multiview: đổi phim -> ${next.title}');
-    await player.open(Media(next.url.toString()));
+    await player.open(Media(next.url.toString(), start: start > Duration.zero ? start : null));
   }
 
   /// Đổi bản / nguồn giữa chừng: mở link mới ở vị trí đang xem.
   Future<void> switchTo(Uri u, String label) async {
-    final pos = player.state.position;
+    remember();
+    final pos = lastPos;
     url = u;
     error = null;
     note = 'Chuyển sang: $label';
@@ -93,14 +107,20 @@ class _Tile {
 /// Windows, thử nghiệm (ẩn): 2–4 video phát cùng lúc, chia đều màn hình (2 ô: hai nửa; 3–4 ô: lưới 2×2).
 /// Mọi ô đều có tiếng; ô đang chọn (viền sáng) nhận phím tua / dừng / phóng to.
 class MultiViewScreen extends StatefulWidget {
-  const MultiViewScreen({super.key, required this.items, required this.onProgress, required this.onClosed, this.page});
+  const MultiViewScreen({super.key, required this.items, required this.onProgress, required this.onClosed, this.page, this.browser});
 
   final List<QueueItem> items;
 
   /// Trang web: danh sách nguồn khác / phụ đề máy chủ, theo khoá file của từng ô.
   final PageLink? page;
+
+  /// Trang web mở ngay trong một ô để duyệt phim; null hoặc chưa dùng được thì "Đổi phim" là hộp tìm.
+  final PageBrowser? browser;
   final void Function(String key, Duration pos, Duration dur) onProgress;
   final void Function(String key) onClosed;
+
+  @visibleForTesting
+  static Player Function()? testPlayer;
 
   @override
   State<MultiViewScreen> createState() => _MultiViewScreenState();
@@ -116,6 +136,13 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
   StreamSubscription<Object>? _pageSub;
   final Map<String, Completer<Object>> _waiting = {};
   bool _videoVisible = true;
+
+  /// Ô đang mở trang duyệt phim, và ô đó có đang phát lúc mở không (thôi chọn thì phát tiếp).
+  int? _browse;
+  bool _browseResume = false;
+
+  /// Bảng chọn đang mở: trang web là cửa sổ riêng nằm trên mọi thứ app vẽ, phải tránh đi.
+  int _sheets = 0;
   bool _resizing = false;
 
   @override
@@ -133,7 +160,9 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     _pageSub = widget.page?.incoming.listen((m) {
       final String? key = switch (m) {
         Alternatives a => 'alts:${a.key}',
-        AltUrl a => 'url:${a.key}',
+        // trang cũ không nhắc lại lựa chọn nào: nhận cho lượt đang chờ của file đó
+        AltUrl(token: final k?, :final key) => 'url:$key:$k',
+        AltUrl a => _waiting.keys.where((k) => k.startsWith('url:${a.key}:')).lastOrNull,
         SubtitleList l => 'subs:${l.key}',
         SubtitleText t => 'sub:${t.key}:${t.id}',
         MvList l => 'mv:${l.rid}',
@@ -147,6 +176,9 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     var n = 0;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
+      for (final t in _tiles) {
+        t.remember();
+      }
       setState(() {});
       if (++n % 10 == 0) _report();
     });
@@ -159,18 +191,22 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     }
   }
 
-  /// Gửi lệnh cho trang rồi chờ câu trả lời đúng ô (tối đa 40 giây).
-  Future<T?> _ask<T extends Object>(String waitKey, Map<String, Object?> msg) async {
+  /// Gửi lệnh cho trang rồi chờ câu trả lời đúng ô.
+  Future<T?> _ask<T extends Object>(
+    String waitKey,
+    Map<String, Object?> msg, {
+    Duration timeout = const Duration(seconds: 40),
+  }) async {
     final link = widget.page;
     if (link == null) return null;
     final c = Completer<Object>();
     _waiting[waitKey] = c;
     await link.send(msg);
     try {
-      final r = await c.future.timeout(const Duration(seconds: 40));
+      final r = await c.future.timeout(timeout);
       return r is T ? r : null;
     } on TimeoutException {
-      _waiting.remove(waitKey);
+      if (identical(_waiting[waitKey], c)) _waiting.remove(waitKey);
       return null;
     }
   }
@@ -183,7 +219,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
   }
 
   Future<T?> _sheet<T>(String title, List<(String, T)> options, {String? empty}) {
-    return showModalBottomSheet<T>(
+    return _covering(() => showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 720),
@@ -200,7 +236,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// Đổi bản / nguồn của một ô (bản khác trong kho, nguồn addon, JAV tìm theo mã…).
@@ -218,17 +254,108 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     if (o.library && o.url != null) {
       await t.switchTo(o.url!, o.label);
     } else if (o.token != null) {
-      _toast('Đang lấy link…');
-      final u = await _ask<AltUrl>('url:${t.item.key}', {'type': 'altPick', 'key': t.item.key, 'token': o.token, 'label': o.label});
-      if (u == null || u.url == null) return _toast('Không lấy được link: ${u?.error ?? 'hết thời gian chờ'}');
-      await t.switchTo(u.url!, o.label);
+      final u = await _altLink(t, o);
+      if (u != null) await t.switchTo(u, o.label);
     }
     if (mounted) setState(() {});
   }
 
+  /// Link của nguồn vừa chọn; null = không lấy được (đã báo), hoặc ô đã sang phim / nguồn khác trong lúc chờ. Nguồn JAV có
+  /// thể phải chép về kho trước, gần một phút: ba ô kia và chính ô này vẫn phát trong lúc đó.
+  Future<Uri?> _altLink(_Tile t, AltOption o) async {
+    final item = t.item;
+    final turn = ++t.altTurn;
+    bool gone() => !mounted || t.item != item || t.altTurn != turn;
+    final before = t.note;
+    setState(() => t.note = 'Đang lấy nguồn khác…');
+    Uri? url;
+    String? failed;
+    for (var confirm = false; ; confirm = true) {
+      final u = await _ask<AltUrl>('url:${item.key}:${o.token}', {
+        'type': 'altPick',
+        'key': item.key,
+        'token': o.token,
+        'label': o.label,
+        'confirm': confirm,
+      }, timeout: altLinkTimeout);
+      if (gone()) return null;
+      url = u?.url;
+      if (url != null) break;
+      if (u != null && u.confirm && !confirm) {
+        final agreed = await _covering(() => confirmUncached(context, u.error));
+        if (gone()) return null;
+        if (agreed) continue;
+      } else {
+        failed = u == null ? 'máy chủ không trả lời' : u.error;
+      }
+      break;
+    }
+    setState(() => t.note = before);
+    if (failed != null) _toast('Ô ${_tiles.indexOf(t) + 1}: không lấy được link: ${failed.isEmpty ? 'nguồn không trả link' : failed}');
+    return url;
+  }
+
+  /// Mở bảng / hộp thoại của app: trang đang duyệt trong ô tránh đi tới khi đóng.
+  Future<T> _covering<T>(Future<T> Function() show) async {
+    setState(() => _sheets++);
+    try {
+      return await show();
+    } finally {
+      _sheets--;
+      if (mounted) setState(() {});
+    }
+  }
+
   int _rid = 0;
 
-  /// Đổi phim của một ô: tìm (trống = Xem tiếp + Danh sách của tôi), chọn → trang trả file sẽ phát.
+  /// Đổi phim của một ô: mở trang web ngay trong ô để duyệt như bình thường, bấm ▶ thì phim vào ô đó.
+  void _pickFilm(int i) {
+    final b = widget.browser;
+    final open = _browse;
+    if (open != null) _stopBrowse();
+    if (open == i) return;
+    if (b == null || !b.available) {
+      unawaited(_changeFilm(i));
+      return;
+    }
+    final t = _tiles[i];
+    _browseResume = t.player.state.playing;
+    if (_browseResume) unawaited(t.player.pause());
+    b.begin('ô ${i + 1}', (r) {
+      if (!mounted || _browse != i) return;
+      _stopBrowse(resume: false);
+      unawaited(_replace(i, r.queue[r.index], start: r.start));
+    });
+    setState(() {
+      _browse = _sel = i;
+      if (_zoom != null) _zoom = i;
+    });
+  }
+
+  void _stopBrowse({bool resume = true}) {
+    final i = _browse;
+    if (i == null) return;
+    setState(() => _browse = null);
+    widget.browser?.end();
+    if (resume && _browseResume) unawaited(_tiles[i].player.play());
+    _focus.requestFocus();
+  }
+
+  Future<void> _replace(int i, QueueItem next, {Duration start = Duration.zero}) async {
+    final t = _tiles[i];
+    final s = t.player.state;
+    if (s.duration > Duration.zero) widget.onProgress(t.item.key, s.position, s.duration);
+    widget.onClosed(t.item.key);
+    try {
+      await t.replace(next, start: start);
+    } catch (e) {
+      appLog('multiview: ${next.title}: $e');
+      t.error = '$e';
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Không mở được trang trong ô (trang ở cửa sổ riêng, đang lỗi): hộp tìm (trống = Xem tiếp + Danh sách của tôi), chọn → trang trả file sẽ phát.
   Future<void> _changeFilm(int i) async {
     final picked = await showDialog<(String, String)>(context: context, builder: (c) => _FilmPicker(search: _search));
     if (picked == null || !mounted) return;
@@ -238,12 +365,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     if (!mounted) return;
     final next = r?.item;
     if (next == null) return _toast('Không mở được: ${r?.error.isNotEmpty == true ? r!.error : 'trang không trả lời'}');
-    final t = _tiles[i];
-    final s = t.player.state;
-    if (s.duration > Duration.zero) widget.onProgress(t.item.key, s.position, s.duration);
-    widget.onClosed(t.item.key);
-    await t.replace(next);
-    if (mounted) setState(() {});
+    await _replace(i, next);
   }
 
   Future<List<(String, String, String)>> _search(String q) async {
@@ -299,6 +421,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   @override
   void dispose() {
+    if (_browse != null) widget.browser?.end();
     _pageSub?.cancel();
     _tick?.cancel();
     _report();
@@ -356,7 +479,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   void _toggleAll() {
     final anyPlaying = _tiles.any((t) => t.player.state.playing);
-    for (final t in _tiles) {
+    for (final (i, t) in _tiles.indexed) {
+      if (i == _browse) continue; // đang chọn phim khác cho ô này
       anyPlaying ? t.player.pause() : t.player.play();
     }
   }
@@ -405,13 +529,15 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     } else if (k == LogicalKeyboardKey.keyS) {
       _subs(_cur);
     } else if (k == LogicalKeyboardKey.keyC) {
-      _changeFilm(_sel.clamp(0, _tiles.length - 1));
+      _pickFilm(_sel.clamp(0, _tiles.length - 1));
     } else if (k == LogicalKeyboardKey.keyA) {
       _alts(_cur);
     } else if (k == LogicalKeyboardKey.keyF) {
       _toggleFullscreen();
     } else if (k == LogicalKeyboardKey.escape) {
-      if (_zoom != null) {
+      if (_browse != null) {
+        _stopBrowse();
+      } else if (_zoom != null) {
         setState(() => _zoom = null);
       } else {
         _close();
@@ -466,7 +592,52 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     );
   }
 
+  /// Ô đang chọn phim: một thanh nhỏ của app, bên dưới là trang web.
+  Widget _browseView(int i) {
+    return ColoredBox(
+      color: const Color(0xFF141414),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Ô ${i + 1}: bấm ▶ ở phim muốn xem',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                ),
+                if (_tiles.length > 1)
+                  _btn(
+                    _zoom == null ? 'Mở rộng trang' : 'Thu về ô',
+                    _zoom == null ? IconsaxPlusLinear.maximize_4 : IconsaxPlusLinear.minus_square,
+                    () => setState(() => _zoom = _zoom == null ? i : null),
+                  ),
+                _btn('Thôi chọn, xem tiếp phim cũ', IconsaxPlusLinear.close_circle, _stopBrowse),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const Center(child: Text('Trang web đang bận hoặc chưa tải được', style: TextStyle(color: Colors.white54))),
+                if (_sheets == 0) PageSlot(browser: widget.browser!),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _tileView(int i) {
+    if (i == _browse) return _browseView(i);
     final t = _tiles[i];
     final s = t.player.state;
     final selected = i == _sel && _tiles.length > 1;
@@ -560,7 +731,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           _btn('Phụ đề (S)', IconsaxPlusLinear.subtitle, () => _subs(t)),
           _btn('Âm thanh / tốc độ', IconsaxPlusLinear.music, () => _audio(t)),
           _btn('Đổi bản / nguồn (A)', IconsaxPlusLinear.arrow_swap_horizontal, () => _alts(t)),
-          _btn('Đổi phim (C)', IconsaxPlusLinear.video_play, () => _changeFilm(_tiles.indexOf(t))),
+          _btn('Đổi phim (C)', IconsaxPlusLinear.video_play, () => _pickFilm(_tiles.indexOf(t))),
           IconButton(
             tooltip: t.muted ? 'Bật tiếng' : 'Tắt tiếng',
             icon: Icon(t.muted ? IconsaxPlusLinear.volume_slash : IconsaxPlusLinear.volume_high, color: Colors.white, size: 20),

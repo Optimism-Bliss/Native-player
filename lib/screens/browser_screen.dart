@@ -17,6 +17,7 @@ import '../cast/dlna/session.dart';
 import '../cast/dlna_ui.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
+import '../player/page_browser.dart';
 import '../player/page_link.dart';
 import '../player/playback_controller.dart';
 import '../player/multi_view_screen.dart';
@@ -283,7 +284,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (!_external || !_placed) return;
     final page = _over == 0 && !_playerOpen && _loadError == null && !_retrying && _window!.isOpen.value;
     if (WebWindowNative.embedded) {
-      page ? WebWindowNative.showPage() : WebWindowNative.hidePage();
+      final pick = _pick;
+      if (page) {
+        WebWindowNative.showPage();
+      } else if (pick?.at != null && _over == 0 && _pickable) {
+        WebWindowNative.showPageIn(pick!.at!);
+      } else {
+        WebWindowNative.hidePage();
+      }
       return;
     }
     if (_playerOpen) return; // full screen above the web window: _raisePlayerWindow
@@ -841,6 +849,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
         if (!Platform.isWindows) return {'ok': false, 'error': 'Xem nhiều ô chỉ có trên app Windows'};
         final mv = MultiPlayRequest.parse(raw, widget.server);
         appLog('multiview: ${mv.items.length} ô, trình phát đang mở: $_playerOpen');
+        final pick = _pick;
+        if (pick != null) return {'ok': false, 'error': 'Đang chọn phim cho ${pick.what} — bấm ▶ ở phim muốn xem'};
         if (_playerOpen) {
           if (_external) unawaited(_raisePlayerWindow());
           return {'ok': false, 'error': 'Trình phát đang mở — đóng trình phát rồi bấm lại'};
@@ -849,6 +859,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return {'ok': true};
       }
       final request = PlayRequest.parse(raw, widget.server);
+      final pick = _pick;
+      if (pick != null) {
+        pick.onPicked(request);
+        return {'ok': true};
+      }
       if (_routing && !_playerOpen) return {'ok': true}; // pressed twice: the first press is being served
       if (_playerOpen) {
         // Windows: the player may sit behind the web window; bring it back instead of refusing
@@ -901,9 +916,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openMultiView(MultiPlayRequest request) {
     final page = PageLink(incoming: _toPlayer.stream, send: _sendEvent);
     return _openPlayerPage(
-      () => MultiViewScreen(items: request.items, page: page, onProgress: page.progress, onClosed: page.closed),
+      () => MultiViewScreen(
+        items: request.items,
+        page: page,
+        browser: _PagePicker(this),
+        onProgress: page.progress,
+        onClosed: page.closed,
+      ),
     );
   }
+
+  /// A player picks a film on the page ([PageBrowser]): what for, whom to tell, and where the page is meanwhile.
+  _Pick? _pick;
+
+  /// The page can be used inside the player window.
+  bool get _pickable =>
+      _external && WebWindowNative.embedded && _loadError == null && !_retrying && _window?.isOpen.value == true;
 
   Future<void> _openPlayerPage(Widget Function() page) async {
     _playerOpen = true;
@@ -915,6 +943,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       cast = await Navigator.of(context).push(playerRoute(page));
     } finally {
       _playerOpen = false;
+      _pick = null;
       if (cast == null) await _backToPage();
     }
     // the film goes on on a DLNA TV: its remote comes next, then the page
@@ -1488,3 +1517,36 @@ const _tvFieldScript = r'''
   };
 })();
 ''';
+
+class _Pick {
+  _Pick(this.what, this.onPicked);
+  final String what;
+  final void Function(PlayRequest request) onPicked;
+  Rect? at;
+}
+
+class _PagePicker implements PageBrowser {
+  _PagePicker(this._s);
+  final _BrowserScreenState _s;
+
+  @override
+  bool get available => _s.mounted && _s._pickable;
+
+  @override
+  void begin(String what, void Function(PlayRequest request) onPicked) => _s._pick = _Pick(what, onPicked);
+
+  @override
+  void place(Rect? r) {
+    final pick = _s._pick;
+    if (pick == null || !_s.mounted) return;
+    pick.at = r;
+    unawaited(_s._place());
+  }
+
+  @override
+  void end() {
+    if (_s._pick == null) return;
+    _s._pick = null;
+    if (_s.mounted) unawaited(_s._place());
+  }
+}
