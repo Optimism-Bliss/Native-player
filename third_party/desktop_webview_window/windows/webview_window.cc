@@ -70,29 +70,23 @@ void WebviewWindow::CreateAndShow(const Options& options,
   create_callback_ = std::move(callback);
   RegisterWindowClass(kWebViewWindowClassName, WebviewWindow::WndProc);
 
-  // Size the window for the monitor it will open on: the requested position,
-  // or the monitor showing the cursor for a centred window.
-  POINT target_point = {static_cast<LONG>(options.x), static_cast<LONG>(options.y)};
-  if (!options.use_position) GetCursorPos(&target_point);
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  double scale_factor = FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
-  DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-  if (options.open_maximized) {
-    style |= WS_MAXIMIZE;
+  background_ = options.background;
+  const bool embedded = options.parent != nullptr;
+  if (embedded) {
+    RECT area;
+    GetClientRect(options.parent, &area);
+    hwnd_ = wil::unique_hwnd(::CreateWindow(
+        kWebViewWindowClassName, options.title.c_str(),
+        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, options.top,
+        area.right, std::max<LONG>(0, area.bottom - options.top),
+        options.parent, nullptr, GetModuleHandle(nullptr), this));
+  } else {
+    hwnd_ = CreateTopLevel(options);
   }
-  hwnd_ = wil::unique_hwnd(::CreateWindow(
-      kWebViewWindowClassName, options.title.c_str(), style,
-      options.use_position ? options.x : CW_USEDEFAULT,
-      options.use_position ? options.y : CW_USEDEFAULT,
-      Scale(options.width, scale_factor), Scale(options.height, scale_factor),
-      nullptr, nullptr, GetModuleHandle(nullptr), this));
   if (!hwnd_) {
     CompleteCreation(CreateOutcome::kFailed, "Failed to create the browser window.");
     OnClosed();
     return;
-  }
-  if (!options.use_position && !options.open_maximized) {
-    ClipOrCenterWindowToMonitor(hwnd_.get(), MONITOR_CENTER);
   }
 
   std::weak_ptr<WebviewWindow> weak = weak_from_this();
@@ -103,6 +97,9 @@ void WebviewWindow::CreateAndShow(const Options& options,
       },
       window_id_, options.user_data_folder, options.deny_camera_and_microphone,
       options.javascript_bridge);
+  web_view_->SetFirstPage(options.first_page);
+  web_view_->SetEmbedded(embedded);
+  web_view_->SetFixedBackground(options.background);
   SetBrightness(options.brightness);
   web_view_->SetVisible(!options.open_hidden);
   HWND view = web_view_->NativeWindow().get();
@@ -126,7 +123,7 @@ void WebviewWindow::CreateAndShow(const Options& options,
     return;
   }
   if (!options.open_hidden) {
-    ShowWindow(hwnd_.get(), options.open_maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+    ShowWindow(hwnd_.get(), options.open_maximized && !embedded ? SW_SHOWMAXIMIZED : SW_SHOW);
     UpdateWindow(hwnd_.get());
   }
 
@@ -146,6 +143,29 @@ void WebviewWindow::CreateAndShow(const Options& options,
       window->Close();
     }
   });
+}
+
+wil::unique_hwnd WebviewWindow::CreateTopLevel(const Options& options) {
+  // Size the window for the monitor it will open on: the requested position,
+  // or the monitor showing the cursor for a centred window.
+  POINT target_point = {static_cast<LONG>(options.x), static_cast<LONG>(options.y)};
+  if (!options.use_position) GetCursorPos(&target_point);
+  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
+  double scale_factor = FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
+  DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+  if (options.open_maximized) {
+    style |= WS_MAXIMIZE;
+  }
+  wil::unique_hwnd window(::CreateWindow(
+      kWebViewWindowClassName, options.title.c_str(), style,
+      options.use_position ? options.x : CW_USEDEFAULT,
+      options.use_position ? options.y : CW_USEDEFAULT,
+      Scale(options.width, scale_factor), Scale(options.height, scale_factor),
+      nullptr, nullptr, GetModuleHandle(nullptr), this));
+  if (window && !options.use_position && !options.open_maximized) {
+    ClipOrCenterWindowToMonitor(window.get(), MONITOR_CENTER);
+  }
+  return window;
 }
 
 void WebviewWindow::CompleteCreation(CreateOutcome outcome,
@@ -335,7 +355,8 @@ WebviewWindow::MessageHandler(
       GetClientRect(hwnd, &bounds);
       const bool dark = reinterpret_cast<INT_PTR>(
           GetPropW(hwnd, L"DesktopWebviewDark")) == 1;
-      HBRUSH brush = CreateSolidBrush(ContentBackgroundColor(dark));
+      HBRUSH brush = CreateSolidBrush(
+          background_.value_or(ContentBackgroundColor(dark)));
       FillRect(reinterpret_cast<HDC>(wparam), &bounds, brush);
       DeleteObject(brush);
       return 1;

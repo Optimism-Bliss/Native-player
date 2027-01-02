@@ -43,6 +43,14 @@ class WebviewWindow : public std::enable_shared_from_this<WebviewWindow>,
     int brightness = -1;
     uint32_t title_bar = 0xF;
     bool deny_camera_and_microphone = false;
+    // The browser fills this window of the application, below its first |top|
+    // pixels, instead of being a window of its own.
+    HWND parent = nullptr;
+    int top = 0;
+    // Seen until the page is, and under pages without a colour of their own.
+    std::optional<COLORREF> background;
+    // Opened as soon as WebView2 is there; see WebView::FirstPage.
+    webview_window::WebView::FirstPage first_page;
     std::wstring user_data_folder;
     std::wstring javascript_bridge;
     std::optional<std::string> composer_arguments;
@@ -110,7 +118,11 @@ class WebviewWindow : public std::enable_shared_from_this<WebviewWindow>,
   // and the default title bar agree.
   int brightness_ = -1;
 
+  std::optional<COLORREF> background_;
+
   std::optional<webview_window::WebView::NavigationState> published_;
+
+  wil::unique_hwnd CreateTopLevel(const Options& options);
 
   void CompleteCreation(CreateOutcome outcome, const std::string& error = "");
 

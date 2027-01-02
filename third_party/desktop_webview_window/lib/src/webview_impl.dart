@@ -64,6 +64,9 @@ class WebviewImpl extends Webview {
   Future<void> get onClose => _closeCompleter.future;
 
   @override
+  Future<void> listen() => _invoke('listen');
+
+  @override
   int get nativeWindowHandle => _closed ? 0 : _windowHandle;
 
   void onClosed() {

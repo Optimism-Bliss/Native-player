@@ -8,8 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'package:webview_all_windows/webview_all_windows.dart';
-
 import 'screens/role_screen.dart';
 import 'connect_code.dart';
 import 'settings.dart';
@@ -19,6 +17,7 @@ import 'util/fullscreen.dart';
 import 'util/links.dart';
 import 'util/log.dart';
 import 'util/quit.dart';
+import 'util/start_up.dart';
 import 'util/tv_mode.dart';
 import 'news/episode_news.dart';
 import 'util/window_frame.dart';
@@ -34,6 +33,7 @@ Future<void> main() async {
 
 Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
+  StartUp.mark('dart');
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     appLog('flutter: ${details.exceptionAsString()}\n${details.stack}');
@@ -49,7 +49,13 @@ Future<void> _start() async {
     } catch (_) {}
   }
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
-  if (isDesktop) {
+  if (Platform.isWindows) {
+    // the runner has made the window, and shown it with the page in it (windows/runner/start_up.cpp)
+    await windowManager.ensureInitialized();
+    await AppQuit.watchCloseButton();
+    await windowManager.setMinimumSize(const Size(720, 480));
+    appWindowShown.complete();
+  } else if (isDesktop) {
     await windowManager.ensureInitialized();
     await AppQuit.watchCloseButton();
     // Not awaited: the Linux runner only maps the window after Flutter's first
@@ -65,13 +71,12 @@ Future<void> _start() async {
       ),
     );
   }
-  if (Platform.isWindows) await prepareWindowsWebView();
   await detectTv();
   await TvPlaybackPrefs.load();
   await SubtitleStyle.load();
   await PlayerSettings.load();
   await EpisodeNews.load();
-  MpvLibrary.ensureInitialized();
+  if (!Platform.isWindows) MpvLibrary.ensureInitialized(); // there: StartUp.loadPlayer
   await Pip.prepare();
   if (Platform.isAndroid) {
     // which build runs where, how much RAM is free, and why the previous run ended
@@ -97,7 +102,9 @@ Future<void> _start() async {
       }
     }
   }
+  if (server == null || isTvDevice || roleUnset) StartUp.dropPage();
   runApp(TorboxStrmApp(server: server));
+  if (Platform.isWindows) Timer(const Duration(seconds: 15), StartUp.loadPlayer); // should no page come
 }
 
 class TorboxStrmApp extends StatelessWidget {
@@ -113,23 +120,5 @@ class TorboxStrmApp extends StatelessWidget {
       builder: (_, child) => WindowFrame(child: child!),
       home: roleUnset ? RoleScreen(server: server) : RoleScreen.homeFor(server),
     );
-  }
-}
-
-/// WebView2 keeps its profile in a folder we own (not next to the exe, which
-/// may be read-only), and a missing runtime is reported instead of a blank page.
-Future<void> prepareWindowsWebView() async {
-  try {
-    final version = await WindowsWebViewController.getWebViewVersion();
-    appLog('WebView2 runtime: ${version ?? 'missing'}');
-    if (version == null || version.isEmpty) {
-      webViewProblem = 'Máy chưa có Microsoft Edge WebView2 Runtime. Tải tại https://go.microsoft.com/fwlink/p/?LinkId=2124703 rồi mở lại app.';
-      return;
-    }
-    final data = '${Platform.environment['LOCALAPPDATA']}\\TorBoxSTRM\\WebView2';
-    await WindowsWebViewController.ensureEnvironment(userDataPath: data);
-  } catch (e, st) {
-    appLog('WebView2 setup failed: $e\n$st');
-    webViewProblem = 'Không khởi tạo được WebView2: $e';
   }
 }

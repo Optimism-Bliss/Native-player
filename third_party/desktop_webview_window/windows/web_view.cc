@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "progress.h"
 #include "strconv.h"
 #include "utils.h"
 
@@ -57,6 +58,43 @@ static LRESULT CALLBACK WndProc(HWND const window, UINT const message,
 const auto kWebViewClassName = _T("web_view_window_web_view");
 
 using namespace Microsoft::WRL;
+
+namespace {
+
+// "https://example.com" of "https://Example.com/a?b".
+std::wstring OriginOf(const std::wstring& url) {
+  const auto scheme = url.find(L"://");
+  if (scheme == std::wstring::npos) return {};
+  std::wstring origin = url.substr(0, url.find_first_of(L"/?#", scheme + 3));
+  CharLowerBuffW(origin.data(), static_cast<DWORD>(origin.size()));
+  return origin;
+}
+
+// Posted by a page of WebView::FirstPage once the first of its contents are on
+// the screen.
+constexpr wchar_t kPainted[] = L"@painted";
+constexpr wchar_t kTellPainted[] = LR"(
+;if (window === top && window.chrome && chrome.webview) {
+  const post = chrome.webview.postMessage.bind(chrome.webview);
+  new PerformanceObserver((list, observer) => {
+    if (!list.getEntriesByName('first-contentful-paint').length) return;
+    observer.disconnect();
+    post('@painted');
+  }).observe({type: 'paint', buffered: true});
+})";
+
+// 0 when no response arrived.
+int HttpStatus(ICoreWebView2NavigationCompletedEventArgs* args) {
+  wil::com_ptr<ICoreWebView2NavigationCompletedEventArgs2> args2;
+  int status = 0;
+  if (FAILED(args->QueryInterface(IID_PPV_ARGS(&args2))) ||
+      FAILED(args2->get_HttpStatusCode(&status))) {
+    return 0;
+  }
+  return status;
+}
+
+}  // namespace
 
 WebView::WebView(EventSink emit, NavigationRequest request_navigation,
                  std::function<void()> state_changed, int64_t web_view_id,
@@ -123,9 +161,11 @@ void WebView::Create(std::function<void(HRESULT)> callback) {
               return S_OK;
             }
             if (FAILED(result) || !env) {
+              dww::Progress("failed");
               self->CompleteCreation(FAILED(result) ? result : E_FAIL);
               return S_OK;
             }
+            dww::Progress("environment");
             if (self->deny_camera_and_microphone_) {
               // SavesInProfile is available in Runtime 111 and later. Do not
               // silently turn a window-scoped policy into a persistent denial
@@ -159,6 +199,7 @@ void WebView::Create(std::function<void(HRESULT)> callback) {
                         return S_OK;
                       }
                       self->webview_controller_ = controller;
+                      dww::Progress("controller");
                       // Configure the browser before completing the Dart create.
                       self->CompleteCreation(self->OnWebviewControllerCreated());
                       return S_OK;
@@ -231,6 +272,7 @@ HRESULT WebView::OnWebviewControllerCreated() {
   settings->put_AreDevToolsEnabled(FALSE);
   settings->put_IsStatusBarEnabled(false);
   settings->put_IsWebMessageEnabled(true);
+  if (embedded_) settings->put_IsBuiltInErrorPageEnabled(FALSE);
 
   wil::com_ptr<ICoreWebView2Settings2> settings2;
   hr = settings->QueryInterface(IID_PPV_ARGS(&settings2));
@@ -369,6 +411,7 @@ HRESULT WebView::OnWebviewControllerCreated() {
           [weak = weak_from_this()](ICoreWebView2 *,
                                    ICoreWebView2ContentLoadingEventArgs *args) {
             auto self = weak.lock();
+            dww::Progress("content");
             if (!self || self->closed_ || !self->startup_background_) return S_OK;
             UINT64 navigation_id;
             if (SUCCEEDED(args->get_NavigationId(&navigation_id))) {
@@ -399,6 +442,12 @@ HRESULT WebView::OnWebviewControllerCreated() {
               return S_OK;
             }
             if (!self->url_request_enabled_ || !self->request_navigation_) {
+              // Nobody to ask yet: the first page keeps to its own site.
+              if (!self->first_page_.url.empty() &&
+                  OriginOf(self->navigation_uri_) != OriginOf(self->first_page_.url)) {
+                self->left_first_site_ = true;
+                args->put_Cancel(true);
+              }
               return S_OK;
             }
             wil::unique_cotaskmem_string uri;
@@ -453,6 +502,13 @@ HRESULT WebView::OnWebviewControllerCreated() {
                  ICoreWebView2NavigationCompletedEventArgs *args) {
             auto self = weak.lock();
             if (!self || self->closed_) return S_OK;
+            const std::wstring fallback =
+                std::exchange(self->first_page_.fallback_url, std::wstring());
+            if (!fallback.empty() && HttpStatus(args) == 404) {
+              self->Navigate(fallback);
+              return S_OK;
+            }
+            dww::Progress("loaded");
             UINT64 navigation_id = 0;
             // Restore only a committed document, including about:blank and
             // a document whose subresources the user stopped loading.
@@ -460,7 +516,8 @@ HRESULT WebView::OnWebviewControllerCreated() {
                 SUCCEEDED(args->get_NavigationId(&navigation_id)) &&
                 self->startup_navigation_id_ == navigation_id) {
               self->startup_background_ = false;
-              self->SetBackgroundColor(RGB(255, 255, 255));
+              self->SetBackgroundColor(
+                  self->fixed_background_.value_or(RGB(255, 255, 255)));
             }
             self->ReportLoadError(args);
             self->loading_ = false;
@@ -481,6 +538,10 @@ HRESULT WebView::OnWebviewControllerCreated() {
             if (FAILED(args->TryGetWebMessageAsString(&message)) || !message) {
               return S_OK;
             }
+            if (wcscmp(message.get(), kPainted) == 0) {
+              dww::Progress("painted");
+              return S_OK;
+            }
             // Only the top-level document reaches this event; iframes post
             // to their own CoreWebView2Frame.
             wil::unique_cotaskmem_string source;
@@ -497,6 +558,35 @@ HRESULT WebView::OnWebviewControllerCreated() {
           })
           .Get(),
       nullptr);
+
+  if (embedded_) {
+    // Without the browser's own error page a page whose process died would
+    // stay blank.
+    webview_->add_ProcessFailed(
+        Callback<ICoreWebView2ProcessFailedEventHandler>(
+            [](ICoreWebView2 *sender, ICoreWebView2ProcessFailedEventArgs *args) {
+              COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+              if (SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+                  kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+                sender->Reload();
+              }
+              return S_OK;
+            })
+            .Get(),
+        nullptr);
+    if (visible_ && GetForegroundWindow() == GetAncestor(view_window_.get(), GA_ROOT)) {
+      Focus();
+    }
+  }
+  if (!first_page_.script.empty()) {
+    const std::wstring script = first_page_.script + kTellPainted;
+    hr = webview_->AddScriptToExecuteOnDocumentCreated(script.c_str(), nullptr);
+    if (FAILED(hr)) return hr;
+  }
+  if (!first_page_.url.empty()) {
+    dww::Progress("navigate");
+    return webview_->Navigate(first_page_.url.c_str());
+  }
   return S_OK;
 }
 
@@ -586,18 +676,14 @@ void WebView::ReportLoadError(ICoreWebView2NavigationCompletedEventArgs *args) {
   std::string description = LoadErrorDescription(status);
   if (status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN) {
     // HTTP error responses and window.stop() are not load failures.
-    wil::com_ptr<ICoreWebView2NavigationCompletedEventArgs2> args2;
-    int http_status = 0;
-    if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&args2))) &&
-        SUCCEEDED(args2->get_HttpStatusCode(&http_status)) && http_status != 0) {
-      return;
-    }
+    if (HttpStatus(args) != 0) return;
     // WebView2 reports some connection failures, such as a refused
     // connection, without a status. No response arrived.
     kind = "connection";
     description = "The server could not be reached.";
   }
   if (kind == nullptr) return;
+  dww::Progress("failed");
   Emit("onLoadError", flutter::EncodableMap{
       {flutter::EncodableValue("url"),
        flutter::EncodableValue(wide_to_utf8(navigation_uri_))},
@@ -636,7 +722,7 @@ void WebView::SetBackgroundColor(COLORREF color) {
 
 void WebView::SetBrightness(int brightness, bool dark) {
   brightness_ = brightness;
-  host_background_color_ = ContentBackgroundColor(dark);
+  host_background_color_ = fixed_background_.value_or(ContentBackgroundColor(dark));
   if (view_window_) InvalidateRect(view_window_.get(), nullptr, TRUE);
   if (startup_background_) SetBackgroundColor(host_background_color_);
   ApplyPreferredColorScheme();

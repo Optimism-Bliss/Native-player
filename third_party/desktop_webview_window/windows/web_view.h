@@ -47,6 +47,15 @@ class WebView : public std::enable_shared_from_this<WebView> {
     }
   };
 
+  // Opened as soon as WebView2 is there, without a round trip through Dart.
+  struct FirstPage {
+    std::wstring url;
+    // Run at the start of every document.
+    std::wstring script;
+    // Opened instead when the server answers 404 to |url|.
+    std::wstring fallback_url;
+  };
+
   // |state_changed| is called whenever State() may have changed.
   WebView(EventSink emit, NavigationRequest request_navigation,
           std::function<void()> state_changed, int64_t web_view_id,
@@ -87,6 +96,20 @@ class WebView : public std::enable_shared_from_this<WebView> {
   // Delivers a bridge message to window.desktopWebview listeners.
   void PostJavaScriptMessage(const std::wstring &message,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> completer);
+
+  // Before Create.
+  void SetFirstPage(FirstPage page) { first_page_ = std::move(page); }
+
+  // Before Create. The view lies in a window of the application: the
+  // application says what went wrong (not the browser's own page, which shows
+  // the address), and the page takes the keyboard when it is ready.
+  void SetEmbedded(bool embedded) { embedded_ = embedded; }
+
+  // Before Create. The colour seen until the page is, and under it.
+  void SetFixedBackground(std::optional<COLORREF> color) { fixed_background_ = color; }
+
+  // The first page led to another site while Dart was not there to be asked.
+  [[nodiscard]] bool LeftFirstSite() const { return left_first_site_; }
 
   // Returns keyboard focus to the page when its window is activated.
   void Focus();
@@ -148,6 +171,11 @@ class WebView : public std::enable_shared_from_this<WebView> {
   bool triggerOnUrlRequestedEvent{true};
 
   bool deny_camera_and_microphone_{false};
+
+  FirstPage first_page_;
+  bool embedded_ = false;
+  bool left_first_site_ = false;
+  std::optional<COLORREF> fixed_background_;
 
   // Applied when the controller is created, if SetVisible came first.
   bool visible_{true};

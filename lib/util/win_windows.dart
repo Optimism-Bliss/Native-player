@@ -27,7 +27,7 @@ final class _Rect extends Struct {
 }
 
 /// Windows only: one app window. The web UI's WebView2 window (desktop_webview_window, class
-/// "WebviewWindow") becomes a child of the Flutter window and fills its client area. Playback
+/// "WebviewWindow") is a child of the Flutter window and fills its client area. Playback
 /// hides that child, so the player (drawn by Flutter) is simply what the window shows; closing
 /// the player shows the page again. No second top-level window, no always-on-top, no z-order
 /// fights: minimize, Win+D, Alt+Tab and the taskbar all treat the app as one window. The one exception is picking a film
@@ -54,9 +54,6 @@ class WebWindowNative {
   );
   static final _setLong = _user32!.lookupFunction<IntPtr Function(IntPtr, Int32, IntPtr), int Function(int, int, int)>(
     'SetWindowLongPtrW',
-  );
-  static final _setParent = _user32!.lookupFunction<IntPtr Function(IntPtr, IntPtr), int Function(int, int)>(
-    'SetParent',
   );
   static final _clientRect = _user32!
       .lookupFunction<Int32 Function(IntPtr, Pointer<_Rect>), int Function(int, Pointer<_Rect>)>('GetClientRect');
@@ -89,13 +86,6 @@ class WebWindowNative {
   static const _swShow = 5;
   static const _gwlStyle = -16;
   static const _gwlExStyle = -20;
-  static const _wsChild = 0x40000000;
-  static const _wsPopup = 0x80000000;
-  static const _wsVisible = 0x10000000;
-  static const _wsClipSiblings = 0x04000000;
-  static const _wsOverlappedWindow = 0x00CF0000; // caption, sysmenu, thick frame, min/max boxes
-  static const _wsMinMax = 0x21000000; // WS_MINIMIZE | WS_MAXIMIZE (opened maximized)
-  static const _wsExAppWindow = 0x00040000;
   static const _swpNoZOrder = 0x0004;
   static const _swpNoActivate = 0x0010;
   static const _swpFrameChanged = 0x0020;
@@ -108,14 +98,31 @@ class WebWindowNative {
   /// kPickerWindow in windows/runner/picker_window.h.
   static const _wmPicker = 0x8000 + 72;
 
+  /// kCoverWindow in windows/runner/cover_window.h: the outline of the page, over the page until that has drawn itself.
+  static const _wmCover = 0x8000 + 73;
+
+  static void cover(bool on) {
+    final h = appWindow;
+    if (h != 0) _sendMessage(h, _wmCover, on ? 1 : 0, 0);
+  }
+
   /// The app's own title bar (logical pixels), absent in full screen.
   static const captionHeight = 32.0;
 
   /// The page is in a window of its own, until [_back]; called when the viewer closes that.
   static void Function()? _onPickerClosed;
 
-  /// The page fills the app window (true once [embed] worked).
+  /// The page fills the app window (true once [adopt] worked).
   static bool get embedded => _web != 0 && _main != 0;
+
+  /// The app's window, 0 elsewhere than on Windows.
+  static int get appWindow => Platform.isWindows ? _app() : 0;
+
+  /// The title bar in physical pixels: where the page begins.
+  static int get captionPixels {
+    final h = appWindow;
+    return h == 0 || _full ? 0 : (captionHeight * _dpiForWindow(h) / 96).round();
+  }
 
   /// This process's top-level window of [cls], 0 when none.
   static int _find(String cls) {
@@ -136,43 +143,19 @@ class WebWindowNative {
     }
   }
 
-  /// Puts the web window inside the app window. Returns false (nothing changed) when either
-  /// window cannot be found; the caller keeps the two-window behaviour then.
-  static Future<bool> embed() async {
-    if (!Platform.isWindows) return false;
-    try {
-      // the WebView window appears a moment after create(); wait for it
-      var web = 0;
-      for (var i = 0; i < 40 && web == 0; i++) {
-        web = _find('WebviewWindow');
-        if (web == 0) await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      final main = _find('FLUTTER_RUNNER_WIN32_WINDOW');
-      if (web == 0 || main == 0) {
-        appLog('single window: not found (web $web, app $main)');
-        return false;
-      }
-      final style = _getLong(web, _gwlStyle);
-      _setLong(
-        web,
-        _gwlStyle,
-        (style & ~(_wsPopup | _wsOverlappedWindow | _wsMinMax)) | _wsChild | _wsVisible | _wsClipSiblings,
-      );
-      _setLong(web, _gwlExStyle, _getLong(web, _gwlExStyle) & ~_wsExAppWindow);
-      _setParent(web, main);
-      _web = web;
-      _main = main;
-      _w = _h = -1;
-      fit();
-      // follow the app window's size (maximize, restore, drag, DPI change)
-      _fit?.cancel();
-      _fit = Timer.periodic(const Duration(milliseconds: 250), (_) => fit());
-      appLog('single window: web page embedded in the app window');
-      return true;
-    } catch (e) {
-      appLog('single window: $e');
-      return false;
-    }
+  /// [web], the page's window, lies in the app window (it was made there: WebWindow.open). False when it does not; the
+  /// caller then goes on with two windows.
+  static bool adopt(int web) {
+    final main = appWindow;
+    if (web == 0 || main == 0) return false;
+    _web = web;
+    _main = main;
+    _w = _h = -1;
+    fit();
+    // the runner sizes the page with the window (win32_window.cpp); this is for what happens to either by itself
+    _fit?.cancel();
+    _fit = Timer.periodic(const Duration(milliseconds: 250), (_) => fit());
+    return true;
   }
 
   /// Sizes the page to the app window's client area. While it is out of it ([showPageOut]): has the viewer closed that window?
@@ -214,6 +197,7 @@ class WebWindowNative {
   static void hidePage() {
     if (!embedded) return;
     _back();
+    cover(false);
     _showWindow(_web, _swHide);
     _moveKeyboard();
   }

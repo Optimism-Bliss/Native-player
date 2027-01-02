@@ -5,6 +5,12 @@ class WindowsWebviewOptions {
   const WindowsWebviewOptions({
     this.userDataFolder = 'webview_window_WebView2',
     this.denyCameraAndMicrophone = false,
+    this.parentWindow = 0,
+    this.parentTop = 0,
+    this.background,
+    this.url,
+    this.fallbackUrl,
+    this.documentScript,
   });
 
   /// WebView2 user data folder. A relative path is resolved against the
@@ -20,9 +26,36 @@ class WindowsWebviewOptions {
   /// enabled.
   final bool denyCameraAndMicrophone;
 
+  /// Handle of a window of the application. The browser fills it, below its
+  /// first [parentTop] physical pixels, instead of being a window of its own.
+  /// The application then says when a page does not load: the browser's own
+  /// error page is off.
+  final int parentWindow;
+  final int parentTop;
+
+  /// 0xRRGGBB, seen until the page is, and under pages without a colour.
+  final int? background;
+
+  /// Opened as soon as WebView2 is there, without a round trip through Dart,
+  /// with [documentScript] run at the start of every document. What the page
+  /// reports waits until [Webview.listen] is called. A browser for the very
+  /// same page that the runner opened before the engine was there
+  /// (`early_browser.h`) is taken over as it is.
+  final String? url;
+  final String? documentScript;
+
+  /// Opened instead when the server answers 404 to [url].
+  final String? fallbackUrl;
+
   Map<String, Object?> toMap() => {
         'userDataFolderWindows': userDataFolder,
         'denyCameraAndMicrophone': denyCameraAndMicrophone,
+        if (parentWindow != 0) 'parentWindow': parentWindow,
+        if (parentWindow != 0) 'parentTop': parentTop,
+        if (background != null) 'background': background,
+        if (url != null) 'url': url,
+        if (fallbackUrl != null) 'fallbackUrl': fallbackUrl,
+        if (documentScript != null) 'documentScript': documentScript,
       };
 }
 

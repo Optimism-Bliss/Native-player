@@ -143,6 +143,11 @@ abstract class Webview {
   /// Completes once the native window has closed.
   Future<void> get onClose;
 
+  /// Windows, for a browser created with [WindowsWebviewOptions.url]: the
+  /// handlers are in place. What the page reported until now arrives, and
+  /// everything from now on.
+  Future<void> listen();
+
   ValueListenable<WebviewNavigationState> get navigationState;
 
   /// Reports top-level navigations that failed to load, such as an unknown

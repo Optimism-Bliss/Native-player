@@ -31,6 +31,7 @@ class WebviewWindow {
     final arguments = configuration.toMap();
     final bridgeToken = createJavaScriptBridgeToken();
     arguments['javaScriptBridge'] = javaScriptBridgeSource(bridgeToken);
+    arguments['bridgeToken'] = bridgeToken;
     final transport = attachTransport();
     pendingCreates++;
     try {
@@ -42,7 +43,7 @@ class WebviewWindow {
       }
       final webview = WebviewImpl(id,
           windowHandle: result!['windowHandle'] as int? ?? 0,
-          bridgeToken: bridgeToken,
+          bridgeToken: result['bridgeToken'] as String? ?? bridgeToken,
           transport: transport);
       if (result['closed'] == true || closedDuringCreate.remove(id)) {
         webview.onClosed();
@@ -55,6 +56,10 @@ class WebviewWindow {
       if (pendingCreates == 0) closedDuringCreate.clear();
     }
   }
+
+  /// The JavaScript bridge as the runner hands it to an early browser
+  /// (`early_browser.h`), which puts a token of its own in.
+  static final String earlyBridge = javaScriptBridgeSource('@TOKEN@');
 
   /// Clear all cookies and storage. Closes every open browser on Windows and
   /// Linux first.
