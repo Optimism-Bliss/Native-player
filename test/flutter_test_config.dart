@@ -7,7 +7,7 @@ class _AsWritten extends FilmLinks {
   @override
   void look(Uri url, {bool guess = false}) {}
   @override
-  Future<String> forPlayer(Uri url) async => url.toString();
+  Future<String> forPlayer(Uri url, {bool ahead = false}) async => url.toString();
 }
 
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {

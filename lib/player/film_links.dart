@@ -148,7 +148,8 @@ class FilmLinks {
 
   HttpServer? _server;
   Future<HttpServer?>? _starting;
-  final _given = <String, Uri>{};
+  final _paths = <Uri, String>{};
+  int _count = 0;
   static final _secret = _random();
 
   static String _random() {
@@ -156,26 +157,28 @@ class FilmLinks {
     return List.generate(32, (_) => r.nextInt(16).toRadixString(16)).join();
   }
 
-  /// What to give the player for [url]. Starts asking for it; the player may open it right away, its request waits for
-  /// the answer.
+  /// What to give the player for [url], the same each time. Starts asking for it; the player may open it right away, its
+  /// request waits for the answer. [ahead]: opened before the viewer gets to it, which is no play yet.
   ///
   /// iOS closes the sockets of an app that left the screen: there the player gets the film's own address.
-  Future<String> forPlayer(Uri url) async {
+  Future<String> forPlayer(Uri url, {bool ahead = false}) async {
     if (!isStable(url)) return url.toString();
-    look(url);
-    _played(url);
-    if (Platform.isIOS) return _address(url);
-    // FFmpeg would send even this through a proxy set for the whole system
-    if ((Platform.environment['http_proxy'] ?? '').isNotEmpty) return url.toString();
+    look(url, guess: ahead);
+    if (!ahead) _played(url);
+    if (Platform.isIOS || _proxied) return _address(url);
     final server = _server ?? await (_starting ??= _start());
     if (server == null) return url.toString();
     final name = url.pathSegments.last, dot = name.lastIndexOf('.');
-    final path = '/$_secret/${url.toString().hashCode.toRadixString(16)}-${_given.length}${dot < 0 ? '' : name.substring(dot)}';
-    _given.removeWhere((_, u) => u == url);
-    _given[path] = url;
-    if (_given.length > 24) _given.remove(_given.keys.first);
+    final path = _paths.remove(url) ?? '/$_secret/${++_count}${dot < 0 ? '' : name.substring(dot)}';
+    _paths[url] = path;
+    if (_paths.length > 24) _paths.remove(_paths.keys.first);
     return 'http://127.0.0.1:${server.port}$path';
   }
+
+  /// FFmpeg and curl would send even the request to this device through a proxy set for the whole system.
+  static final bool _proxied = const ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'].any(
+    (name) => (Platform.environment[name] ?? '').isNotEmpty,
+  );
 
   Future<String> _address(Uri stable) async {
     try {
@@ -206,7 +209,7 @@ class FilmLinks {
   Future<void> _repeat(HttpRequest req) async {
     final res = req.response;
     try {
-      final stable = _given[req.uri.path];
+      final stable = _paths.entries.where((e) => e.value == req.uri.path).firstOrNull?.key;
       if (stable == null) {
         res.statusCode = HttpStatus.notFound;
         return;
@@ -239,7 +242,7 @@ class FilmLinks {
     await _server?.close(force: true);
     _server = null;
     _known.clear();
-    _given.clear();
+    _paths.clear();
   }
 }
 

@@ -124,6 +124,16 @@ Có hình sau 2,7 s (tập đang xem dở, đã xin sẵn link) / 6,0 s / 9,8 s 
 - **Máy chủ cho TV:** khi điện thoại ghép đôi với TV (QR trên TV hoặc nhập mã), điện thoại gửi mã máy chủ (`POST /server` trên TV). TV lưu như khi kết nối bằng mã, nên cũng không hiện địa chỉ.
 - **Đăng nhập trên TV** (server, nhánh `feat/device-login`): trang /login có nút "📱 Đăng nhập bằng điện thoại", hiện QR + mã 8 ký tự (`POST /login/device/start`). Điện thoại mở `/device?c=MÃ` (đăng nhập nếu chưa) và bấm "Cho phép". TV hỏi `/login/device/poll`; câu trả lời "approved" đặt cookie phiên 30 ngày. Mã sống 10 phút, dùng một lần, giới hạn 20 yêu cầu / 10 phút / IP. Đã thử trọn luồng bằng curl và trong app Linux: bấm Cho phép, app tự vào trang chủ.
 
+## Thứ tự mở phim (01/2027)
+
+- Trang gửi lệnh phát → app hỏi `/s/…` **một lần** (`lib/player/film_links.dart`, kết nối giữ giữa các phim). Trình phát nhận `http://127.0.0.1:<cổng>/<khoá ngẫu nhiên>/<n>.mkv`; app trả lại đúng chuyển hướng đó ngay tại máy. Trước đây mpv quay lại máy chủ ở mỗi lần nhảy: đầu file, bảng tua, chỗ xem dở, từng lần tua.
+- Link giữ 40 phút; quá hạn, hoặc phim báo lỗi mạng, thì hỏi lại. Mở lại lần thứ hai trở đi dùng thẳng `/s/…` như cũ. iPhone và máy có đặt proxy: đưa thẳng link CDN.
+- Mỗi lượt phát gửi máy chủ đúng một câu hỏi để đếm; câu hỏi trước khi bấm mang `Sec-Purpose: prefetch`.
+- Android: đọc đầu file (HDR / Dolby Vision) song song với mở; mpv chờ ở hook `on_preloaded`. Xem `docs/hdr-dolby-vision.md`.
+- Xem tiếp và tua xa hơn 60 giây dừng ở khung khoá ngay trước; tua ngắn, bỏ qua mở đầu, khớp phụ đề vẫn đúng khung.
+- Tập kế: 2 giây sau khi có hình hỏi link; 3 phút cuối đọc đầu file + phụ đề (`next_up.dart`); 2 phút cuối, khi tập này đã tải hết, mpv mở sẵn tập kế sau lưng (`prefetch-playlist`, 30 giây đầu). mpv nhận ra theo **địa chỉ**, nên `FilmLinks.forPlayer` phải trả cùng một địa chỉ cho cùng một link.
+- Trang báo trước phim sắp bấm (tuỳ chọn, máy chủ cũ không gửi cũng chạy): `{type:'soon', v:1, url:'https://…/s/….mkv'}`.
+
 ## Gõ chữ cho TV từ điện thoại, chọn vai trò thiết bị
 
 - **Gõ trên TV** (`lib/tv/tv_input.dart`): trên TV, trang web có script báo ô đang được chọn (bridge `tvField`). Màn hình nhập địa chỉ máy chủ cũng báo. TV đưa ô đó vào trạng thái gửi cho điện thoại (`input`) và nhận `POST /input {action: set|enter, text}`. Script đặt giá trị bằng setter gốc rồi phát sự kiện `input`/`change`; Enter phát `keydown` rồi `requestSubmit` form. Màn hình điều khiển trên điện thoại hiện khung "⌨ Gõ trên TV" khi TV có ô đang chọn: gửi cả chuỗi sau 250 ms, ô mật khẩu thì che chữ. Menu "Điều khiển / gõ chữ trên TV" mở được cả khi TV không phát gì. Đã thử trên Linux ở chế độ TV: điện thoại gõ mã máy chủ, TV kết nối; gõ tài khoản, Enter tự sang ô mật khẩu, gõ mật khẩu, Enter là đăng nhập.

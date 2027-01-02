@@ -103,6 +103,19 @@ void main() {
     expect(cloud.asked, 4, reason: 'asked for this very play');
   });
 
+  test('opened ahead: the same address later on, and no play until then', () async {
+    final url = cloud.stable('a.mkv');
+    final ahead = await links.forPlayer(url, ahead: true);
+    await connect(ahead);
+    expect(cloud.guesses, [true]);
+    expect(await links.forPlayer(url), ahead, reason: 'mpv knows by the address that it has this one open');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(cloud.guesses, [true, false]);
+    final other = await links.forPlayer(cloud.stable('b.mkv'));
+    expect(other, isNot(ahead));
+    await connect(other);
+  });
+
   test('a link that stopped working is asked for again, one on its way is not', () async {
     final url = cloud.stable('a.mkv');
     final from = await links.forPlayer(url);

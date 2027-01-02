@@ -76,6 +76,7 @@ Uint8List mkv({
     [
       ...el([0xD7], [1]),
       ...el([0x83], [1]),
+      ...el([0x23, 0xE3, 0x83], [0x02, 0x7C, 0x6A, 0x5D]), // 41,708,125 ns
       ...el([0x86], 'V_MPEGH/ISO/HEVC'.codeUnits),
       ...mapping,
     ],
@@ -244,6 +245,12 @@ void main() {
       );
       expect(await probeDolbyVision(MemorySource(mkv())), isNull);
     });
+  });
+
+  test('the frame rate of a Matroska file, only that of its picture', () async {
+    final rates = <double>[];
+    await probeDolbyVision(MemorySource(mkv()), onRate: rates.add);
+    expect(rates.single, closeTo(23.976, 0.001));
   });
 
   test('unknown container and failing source give null', () async {
