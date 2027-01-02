@@ -1,49 +1,8 @@
 name: Episode news probe
-on: { push: { branches: ['test/tap-moi'] } }
+on: { push: { branches: ['test/tap-moi-ios'] } }
 permissions: { contents: read }
-concurrency: { group: news-probe, cancel-in-progress: true }
+concurrency: { group: news-probe-ios, cancel-in-progress: true }
 jobs:
-  apk:
-    runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { t: [news_probe/main, player_probe/lock] } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: for i in 1 2 3; do flutter build apk --release --dart-define=EMULATOR_HWDEC=true --target-platform android-x64 -t tool/${{ matrix.t }}.dart && break; [ $i = 3 ] && exit 1; sleep 20; done; cp build/app/outputs/flutter-apk/app-release.apk $(basename ${{ matrix.t }}).apk
-      - id: n
-        run: echo "n=$(basename ${{ matrix.t }})" >> $GITHUB_OUTPUT
-      - uses: actions/upload-artifact@v4
-        with: { name: 'apk-${{ steps.n.outputs.n }}', path: '*.apk' }
-  android:
-    needs: apk
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { include: [{t: main, api: 28}, {t: main, api: 31}, {t: main, api: 34}, {t: main, api: 36}, {t: lock, api: 31}, {t: lock, api: 34}] } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: 'apk-${{ matrix.t }}', path: apk }
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; mkdir -p out
-          if [ ${{ matrix.t }} = lock ]; then sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null; bash tool/player_probe/clips.sh work; echo copy > work/renderer.txt; fi
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          cores: 4
-          ram-size: 4096M
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash tool/${{ matrix.t == 'lock' && 'player_probe' || 'news_probe' }}/android.sh apk/${{ matrix.t }}.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: 'news-${{ matrix.t }}-${{ matrix.api }}', path: out }
   ios:
     runs-on: macos-15-intel
     timeout-minutes: 50
