@@ -54,7 +54,7 @@ object PageStart {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newCachedThreadPool()
     private var warmed = false
-    private var copy: Future<Kept?>? = null
+    @Volatile private var copy: Future<Kept?>? = null
 
     /** The server of a phone or tablet that browses; null on TVs, and before anything is set up. */
     private fun server(c: Context): String? {
@@ -106,22 +106,35 @@ object PageStart {
      */
     fun use(context: Context, view: WebView, page: String, outdated: () -> Unit): Boolean {
         val c = context.applicationContext
-        val cookie = CookieManager.getInstance().getCookie(page).orEmpty()
+        val cookie = cookies(page)
         val known = cookie.split(';').any { it.trim() == "tbs_app=1" }
-        if (Build.VERSION.SDK_INT < 26 || !known) return known
-        val kept = try {
-            (copy ?: worker.submit<Kept?> { Kept.read(c, page) }).get()
-        } catch (e: Exception) {
-            null
-        }
-        copy = null
+        if (Build.VERSION.SDK_INT < 26) return known
+        val kept = if (known) kept(c, page) else null
         val agent = view.settings.userAgentString
         view.webViewClient = Client(view.webViewClient, Uri.parse(page), kept) {
             worker.execute { if (!refresh(c, page, kept, cookie, agent)) main.post(outdated) }
         }
         // nothing kept yet: fetched for the next start once this one is over
-        if (kept == null) main.postDelayed({ worker.execute { refresh(c, page, null, cookie, agent) } }, 8_000)
-        return true
+        if (kept == null) {
+            main.postDelayed({
+                val now = cookies(page)
+                worker.execute { refresh(c, page, null, now, agent) }
+            }, 8_000)
+        }
+        return known
+    }
+
+    private fun cookies(page: String) = CookieManager.getInstance().getCookie(page).orEmpty()
+
+    /** Read by [warmUp] already, unless this is another server or another screen. */
+    private fun kept(c: Context, page: String): Kept? {
+        val read = copy ?: worker.submit<Kept?> { Kept.read(c, page) }
+        copy = null
+        return try {
+            read.get()?.takeIf { it.page == page }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Asks the server for the page. True when [kept] is what it has. */
@@ -159,7 +172,7 @@ object PageStart {
     }
 
     /** The page's HTML with its headers, as the server sent it last time. */
-    private class Kept(val tag: String, private val headers: Map<String, String>, private val body: ByteArray) {
+    private class Kept(val page: String, val tag: String, private val headers: Map<String, String>, private val body: ByteArray) {
         fun answer() = WebResourceResponse("text/html", "utf-8", 200, "OK", headers, ByteArrayInputStream(body))
 
         companion object {
@@ -181,7 +194,7 @@ object PageStart {
                     null
                 } else {
                     val h = head.getJSONObject("headers")
-                    Kept(head.getString("tag"), h.keys().asSequence().associateWith { h.getString(it) }, all.copyOfRange(end + 1, all.size))
+                    Kept(page, head.getString("tag"), h.keys().asSequence().associateWith { h.getString(it) }, all.copyOfRange(end + 1, all.size))
                 }
             } catch (e: Exception) {
                 null
