@@ -261,11 +261,15 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_ERASEBKGND: {
-      // Seen until Flutter and the page have drawn.
+      // Seen until Flutter has drawn.
       RECT rect = GetClientArea();
       HBRUSH brush = CreateSolidBrush(kFrameColour);
       FillRect(reinterpret_cast<HDC>(wparam), &rect, brush);
       DeleteObject(brush);
+      if (child_content_ == nullptr) {
+        rect.bottom = GetPageArea().top;
+        PaintTitleBar(hwnd, reinterpret_cast<HDC>(wparam), rect);
+      }
       return 1;
     }
 

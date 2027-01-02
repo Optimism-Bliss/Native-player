@@ -26,4 +26,8 @@ void HideCover();
 // goes this many milliseconds from now.
 void HideCoverIn(UINT milliseconds);
 
+// The title bar of lib/util/window_frame.dart, in |bar| of |window|, until
+// Flutter draws the real one over it.
+void PaintTitleBar(HWND window, HDC dc, const RECT& bar);
+
 #endif  // RUNNER_COVER_WINDOW_H_

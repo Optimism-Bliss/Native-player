@@ -24,10 +24,12 @@ void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
   g_answered = true;
-  if (at == "painted" || at == "failed") {
+  if (at == "painted") {
     HideCover();
   } else if (at == "loaded") {
     HideCoverIn(2000);  // it has drawn itself by then, or never will
+  } else if (at == "failed") {
+    HideCoverIn(10000);  // Dart says so, and takes it away (WebWindowNative)
   }
 }
 
