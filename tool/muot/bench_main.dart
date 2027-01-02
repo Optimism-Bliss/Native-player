@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show FrameTiming;
 
@@ -657,6 +658,39 @@ Future<void> run(List<String> scenes, String file) async {
     await pause(1500);
   }
   if (scenes.contains('after')) await window('after', const Duration(seconds: 10));
+  // xem 4 ô: cùng một tiến trình, đổi độ lệch pha giữa các phim
+  if (scenes.contains('pha')) {
+    final incoming = StreamController<Object>.broadcast();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
+      items: [for (var i = 0; i < 4; i++) QueueItem(key: 'bench-p-$i', url: Uri.file(file), title: 'Ô $i')],
+      page: page(incoming),
+      onProgress: (_, _, _) {},
+      onClosed: (_) {},
+    ))));
+    await pause(5000);
+    final rnd = math.Random(7);
+    for (var k = 0; k < 9; k++) {
+      if (k > 0) {
+        for (final v in videos()) {
+          await v.controller.player.pause();
+        }
+        await pause(400);
+        for (final v in videos()) {
+          await v.controller.player.play();
+          await pause(k == 1 ? 0 : 5 + rnd.nextInt(45));
+        }
+        await pause(800);
+      }
+      await window('pha$k', const Duration(seconds: 6));
+    }
+    for (final v in videos()) {
+      await v.controller.player.pause();
+    }
+    await pause(4000);
+    await window('bon_o_dung', const Duration(seconds: 8));
+    nav.currentState!.pop();
+    await pause(3000);
+  }
   if (scenes.contains('multi')) {
     final incoming = StreamController<Object>.broadcast();
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
