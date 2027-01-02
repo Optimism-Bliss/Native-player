@@ -1,0 +1,43 @@
+name: Windows start-up probe
+on:
+  push:
+    branches: ['test/td-win']
+permissions: { contents: read, actions: read }
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: goc, ref: f1e5e32 }
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}', fetch-depth: 0 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: Get-ChildItem build/windows/x64/runner/Release -Recurse -File | Sort-Object Length -Descending | Select-Object -First 30 | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'app-${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
+  probe:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { mode: [warm, cold, fresh] }
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app-goc, path: app-goc }
+      - shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
+          python tool/win_start/drive.py out ${{ matrix.mode }} 5 goc=app-goc/TorBoxSTRM.exe
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'do-${{ matrix.mode }}', path: out }
