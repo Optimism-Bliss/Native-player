@@ -65,6 +65,6 @@ class NextUp {
 
   static Future<bool> _fetch(String probeKey, Uri url) async {
     if (HdrService.enabled) return HdrService.warm(probeKey, url, budget: _budget);
-    return (await FilmLinks.instance.source(url).timeout(_budget)).status < 400;
+    return (await FilmLinks.instance.source(url, guess: true).timeout(_budget)).status < 400;
   }
 }

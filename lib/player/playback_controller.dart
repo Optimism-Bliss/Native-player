@@ -697,6 +697,7 @@ class PlaybackController {
       unawaited(_logStream());
       unawaited(_hdr.whenPictureUp());
       unawaited(_matchFrameRate());
+      _lookAhead();
     } else if (_playingLogged) {
       if (buffering) {
         _waitSince ??= DateTime.now();
@@ -708,6 +709,18 @@ class PlaybackController {
       }
     }
     if (_stalled) _watchStall();
+  }
+
+  Timer? _ahead;
+
+  /// "Next episode" may be pressed at any time: where that one is, the server is asked as soon as this one is on.
+  /// Getting it ready for real comes near the end ([NextUp]).
+  void _lookAhead() {
+    _ahead?.cancel();
+    if (!hasNext) return;
+    final url = _urlOf(request.queue[index.value + 1]);
+    if (!url.path.contains('/s/')) return; // asking an addon for a source may start a download there
+    _ahead = Timer(const Duration(seconds: 2), () => FilmLinks.instance.look(url, guess: true));
   }
 
   /// Nothing comes in although something has to: the file is not open yet (whatever the player calls that), or the film
@@ -846,6 +859,10 @@ class PlaybackController {
       if (message.key != current.key) return;
       alternativesLoading.value = false;
       alternatives.value = message;
+      // while the viewer reads the list: the versions at its top are the likely ones
+      for (final o in message.library.take(3)) {
+        FilmLinks.instance.look(o.url!, guess: true);
+      }
     } else if (message is AltUrl) {
       final picked = _pendingAlt;
       // the answer for a source picked before another one, or given up on
@@ -1662,7 +1679,7 @@ class PlaybackController {
       _disposed = true;
       _openGeneration++;
       if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
-      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer]) {
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer, _ahead]) {
         t?.cancel();
       }
       _sound?.close();

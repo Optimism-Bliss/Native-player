@@ -51,7 +51,7 @@ class FilmSoon {
     if (url == null || url.host.isEmpty || !url.path.startsWith('/s/') || !_playPathPattern.hasMatch(url.path)) {
       throw const FormatException('Link phát không thuộc TorBox STRM');
     }
-    FilmLinks.instance.look(url);
+    FilmLinks.instance.look(url, guess: true);
     return FilmSoon(url);
   }
 }

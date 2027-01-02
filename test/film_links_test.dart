@@ -14,6 +14,7 @@ class _Cloud {
 
   final HttpServer http;
   int asked = 0, fetched = 0, status = 302;
+  final guesses = <bool>[];
   Duration slow = Duration.zero;
   Uri get base => Uri.parse('http://127.0.0.1:${http.port}');
   Uri stable(String name) => base.resolve('/s/$name');
@@ -21,6 +22,7 @@ class _Cloud {
   Future<void> _answer(HttpRequest r) async {
     if (r.uri.path.startsWith('/s/')) {
       final n = ++asked;
+      guesses.add(r.headers.value('sec-purpose') == 'prefetch');
       await Future<void>.delayed(slow);
       r.response.statusCode = status;
       if (status == 302) r.response.headers.set('location', '$base/film$n?sig=a%2fb~c');
@@ -81,6 +83,26 @@ void main() {
     expect(cloud.asked, 1);
   });
 
+  test('one question for every film played, a guess does not count; the player waits for none of them', () async {
+    final url = cloud.stable('a.mkv');
+    await links.source(url, guess: true);
+    cloud.slow = const Duration(milliseconds: 300);
+    final watch = Stopwatch()..start();
+    final from = await links.forPlayer(url);
+    expect((await connect(from)).$2, contains('/film1'));
+    expect(watch.elapsedMilliseconds, lessThan(250));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(cloud.guesses, [true, false]);
+    expect((await connect(from)).$2, contains('/film2'), reason: 'the newer answer from then on');
+    await connect(await links.forPlayer(url)); // once more
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(cloud.guesses, [true, false, false]);
+    links.look(cloud.stable('b.mkv'));
+    await connect(await links.forPlayer(cloud.stable('b.mkv')));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(cloud.asked, 4, reason: 'asked for this very play');
+  });
+
   test('a link that stopped working is asked for again, one on its way is not', () async {
     final url = cloud.stable('a.mkv');
     final from = await links.forPlayer(url);
@@ -113,6 +135,28 @@ void main() {
     final url = cloud.stable('a.mkv');
     expect((await connect(await links.forPlayer(url))).$2, '$url');
     expect((await links.source(url)).direct, isTrue);
+  });
+
+  test('a connection that died without a word: asked again over a new one', () async {
+    // the first never gets an answer, as over a network the device has left
+    var connections = 0;
+    final open = <Socket>[];
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((s) {
+      open.add(s);
+      final n = ++connections;
+      s.listen((_) {
+        if (n > 1) s.write('HTTP/1.1 302 Found\r\nLocation: http://cdn.example/film\r\nContent-Length: 0\r\n\r\n');
+      }, onError: (Object _) {});
+    });
+    final watch = Stopwatch()..start();
+    final s = await links.source(Uri.parse('http://127.0.0.1:${server.port}/s/a.mkv'));
+    expect(s.url, 'http://cdn.example/film');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
+    for (final s in open) {
+      s.destroy();
+    }
+    await server.close();
   });
 
   test('a server that cannot be reached: the player is sent there to see for itself', () async {

@@ -15,11 +15,9 @@ import '../util/log.dart';
 /// ([forPlayer]) that repeats the answer at once. The stable link stays what it was: an answer that got old, or that
 /// turned out not to work ([forget]), is asked for again there.
 class FilmLinks {
-  FilmLinks({Future<FilmSource> Function(Uri stable)? ask, this.keep = const Duration(minutes: 40)}) : _askServer = ask;
+  FilmLinks({this.keep = const Duration(minutes: 40)});
 
   static FilmLinks instance = FilmLinks();
-
-  final Future<FilmSource> Function(Uri stable)? _askServer;
 
   /// How long an answer is good for. Links of the clouds last for hours; the server itself keeps one for half an hour.
   final Duration keep;
@@ -33,17 +31,17 @@ class FilmLinks {
   /// Told when a film is wanted, before anything is opened for it: the player can be made ready meanwhile.
   static void Function()? onWanted;
 
-  /// Starts asking for a link that is going to be played, or likely to be.
-  void look(Uri url) {
+  /// Starts asking for a link that is going to be played. [guess]: it is only likely to be.
+  void look(Uri url, {bool guess = false}) {
     onWanted?.call();
-    if (isStable(url)) source(url).ignore();
+    if (isStable(url)) source(url, guess: guess).ignore();
   }
 
   /// Where the film is. Fails when the server cannot be reached; a refusal is an answer too ([FilmSource.status]).
-  Future<FilmSource> source(Uri stable) {
+  Future<FilmSource> source(Uri stable, {bool guess = false}) {
     final have = _known[stable];
     if (have != null && have.leftOf(keep) > Duration.zero) return have.source;
-    final asked = _Answer(_ask(stable));
+    final asked = _Answer(_ask(stable, guess), counted: guess);
     _known
       ..remove(stable)
       ..[stable] = asked;
@@ -58,17 +56,33 @@ class FilmLinks {
     return asked.source;
   }
 
+  /// A film is played. The server counts those by the questions about them, one each: when the answer in hand was asked
+  /// for on a guess, or for the time before, it gets another one, beside the player.
+  void _played(Uri stable) {
+    final have = _known[stable];
+    if (have == null) return;
+    if (!have.counted) {
+      have.counted = true;
+      return;
+    }
+    _ask(stable, false).then<void>((s) {
+      if (s.status < 400 && identical(_known[stable], have)) _known[stable] = _Answer(Future.value(s), counted: true);
+    }, onError: (Object _) {});
+  }
+
   /// The film did not come from there any more: the next one who wants it asks the server. A question still under way
   /// goes on, its answer will be new.
   void forget(Uri stable) {
     if (_known[stable]?.at != null) _known.remove(stable);
   }
 
-  Future<FilmSource> _ask(Uri stable) async {
+  Future<FilmSource> _ask(Uri stable, bool guess) async {
     final watch = Stopwatch()..start();
     try {
-      final s = await (_askServer ?? _overHttp)(stable);
+      final s = await _overHttp(stable, guess);
       appLog('link: ${s.status >= 400 ? 'HTTP ${s.status}' : s.direct ? 'máy chủ tự gửi file' : 'có'} sau ${watch.elapsedMilliseconds} ms');
+      // the system remembers the address of the host for the player, which looks it up by itself
+      if (!s.direct) InternetAddress.lookup(Uri.parse(s.url).host).ignore();
       return s;
     } catch (e) {
       appLog('link: không hỏi được máy chủ sau ${watch.elapsedMilliseconds} ms (${e.runtimeType})');
@@ -76,16 +90,44 @@ class FilmLinks {
     }
   }
 
-  /// Kept open between films: the next question costs one round trip instead of three.
-  static final _http = HttpClient()
+  static HttpClient _client() => HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
     ..idleTimeout = const Duration(seconds: 55)
     ..userAgent = 'libmpv'; // as the player itself, for the server's statistics
 
-  static Future<FilmSource> _overHttp(Uri stable) async {
-    final req = await _http.getUrl(stable);
+  /// Kept open between films: the next question costs one round trip instead of three.
+  static final _http = _client();
+
+  static Future<FilmSource> _overHttp(Uri stable, bool guess) async {
+    final first = _once(_http, stable, guess);
+    try {
+      return await first.timeout(const Duration(seconds: 4));
+    } on Object {
+      // The connection kept from before may be dead without anybody having said so (another network, a nap of the
+      // device); or the server takes its time. A second question over a new one: whoever answers first.
+      final fresh = _client();
+      return _firstAnswer([first, _once(fresh, stable, guess).whenComplete(fresh.close)]);
+    }
+  }
+
+  static Future<FilmSource> _firstAnswer(List<Future<FilmSource>> asked) {
+    final answer = Completer<FilmSource>();
+    var left = asked.length;
+    for (final a in asked) {
+      a.then<void>((s) {
+        if (!answer.isCompleted) answer.complete(s);
+      }, onError: (Object e, StackTrace st) {
+        if (--left == 0) answer.completeError(e, st);
+      });
+    }
+    return answer.future;
+  }
+
+  static Future<FilmSource> _once(HttpClient client, Uri stable, bool guess) async {
+    final req = await client.getUrl(stable);
     req.followRedirects = false;
     req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    if (guess) req.headers.set('sec-purpose', 'prefetch'); // for a server that counts films played
     // the server may have to fetch a lost file again first
     final res = await req.close().timeout(const Duration(seconds: 60));
     final to = res.headers.value(HttpHeaders.locationHeader);
@@ -121,6 +163,7 @@ class FilmLinks {
   Future<String> forPlayer(Uri url) async {
     if (!isStable(url)) return url.toString();
     look(url);
+    _played(url);
     if (Platform.isIOS) return _address(url);
     // FFmpeg would send even this through a proxy set for the whole system
     if ((Platform.environment['http_proxy'] ?? '').isNotEmpty) return url.toString();
@@ -215,13 +258,16 @@ class FilmSource {
 }
 
 class _Answer {
-  _Answer(this.source) {
+  _Answer(this.source, {this.counted = false}) {
     source.then<void>((_) {
       at = DateTime.now();
     }, onError: (Object _) {});
   }
 
   final Future<FilmSource> source;
+
+  /// Has stood for a film played, or never will (a guess).
+  bool counted;
 
   /// When it came, by the clock on the wall: a [Stopwatch] stands still while the device sleeps.
   DateTime? at;

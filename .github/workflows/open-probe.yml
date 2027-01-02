@@ -5,7 +5,7 @@ name: Open probe
 on:
   push:
     branches: ['test/td-phim']
-    paths: ['lib/**', 'third_party/**', 'android/**', 'tool/open_probe/main.dart', 'tool/open_probe/android.sh', '.github/workflows/open-probe.yml']
+    paths: ['tool/open_probe/main.dart', 'tool/open_probe/android.sh', 'tool/open_probe/luot.txt', '.github/workflows/open-probe.yml']
 
 permissions:
   contents: read

@@ -88,7 +88,8 @@ void main() {
     // another film, asked about by two at once: one question, and both get to know
     final both = await Future.wait([for (var i = 0; i < 2; i++) HdrService.probe('e3|', url.resolve('/s/e3.mkv'))])
         .timeout(const Duration(seconds: 2));
-    expect((both, asked), ([null, null], 2));
+    expect(both, [null, null]);
+    expect(asked, 2);
     await cdn.close(force: true);
   });
 }

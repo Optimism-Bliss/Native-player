@@ -109,7 +109,12 @@ class HdrService {
 
   /// Reads the record of a file that is opened later, see [probe]. False when the file could not be read.
   static Future<bool> warm(String key, Uri url, {required Duration budget}) async {
-    if (!_dovi.containsKey(key)) await probe(key, url, budget: budget).timeout(budget, onTimeout: () => null);
+    Future<void> read() async {
+      if (FilmLinks.isStable(url)) await FilmLinks.instance.source(url, guess: true);
+      await probe(key, url, budget: budget);
+    }
+
+    if (!_dovi.containsKey(key)) await read().timeout(budget, onTimeout: () {});
     return _dovi.containsKey(key);
   }
 

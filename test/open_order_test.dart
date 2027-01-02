@@ -14,14 +14,17 @@ import 'playback_controller_test.dart' show FakeNative;
 
 /// The server answers when the test says so; the player gets the links as they are.
 class _Slow extends FilmLinks {
-  final asked = <String>[], forgotten = <String>[];
+  final asked = <String>[], guessed = <String>[], forgotten = <String>[];
   final answer = Completer<FilmSource>();
 
   @override
-  Future<FilmSource> source(Uri stable) {
+  Future<FilmSource> source(Uri stable, {bool guess = false}) {
     asked.add(stable.pathSegments.last);
     return answer.future;
   }
+
+  @override
+  void look(Uri url, {bool guess = false}) => guess ? guessed.add(url.pathSegments.last) : source(url).ignore();
 
   @override
   void forget(Uri stable) => forgotten.add(stable.pathSegments.last);
@@ -97,6 +100,17 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     expect(native.opened, ['ep1 @0', 'ep1 @100']);
     expect(links.forgotten, ['ep1.mkv']);
+    await close(t, c);
+  });
+
+  testWidgets('once the film is on, the link of the next episode is looked up too', (t) async {
+    final c = await open(t);
+    expect(links.guessed, isEmpty);
+    await t.pump(const Duration(seconds: 3));
+    expect(links.guessed, ['ep2.mkv']);
+    await c.next();
+    await t.pump(const Duration(seconds: 3));
+    expect(links.guessed, ['ep2.mkv'], reason: 'nothing comes after the last one');
     await close(t, c);
   });
 
