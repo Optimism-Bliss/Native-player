@@ -46,6 +46,7 @@ Future<Uri?> startMobile(List<String> args) async {
   await SubtitleStyle.load();
   await PlayerSettings.load();
   await EpisodeNews.load();
+  await EmbeddedPage.loadDirect();
   var server = await ServerStore.load();
   // opened from a server code QR (torboxstrm://connect?c=...) before any server was set
   if (server == null) {

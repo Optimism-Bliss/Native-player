@@ -1217,7 +1217,7 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
               Expanded(
                 child: Stack(
                   children: [
-                    if (_external) _windowPanel(context) else if (_decided) _webView(),
+                    if (_external) _windowPanel(context) else if (_decided) _page.view(),
                     if (!_external && _decided)
                       Positioned(
                         top: 0,
@@ -1279,8 +1279,6 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
       ),
     );
   }
-
-  Widget _webView() => WebViewWidget(key: ObjectKey(_page), controller: _web);
 
   /// Main window while the web UI is in its own window.
   Widget _windowPanel(BuildContext context) {
