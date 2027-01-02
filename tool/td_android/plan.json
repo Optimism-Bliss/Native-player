@@ -8,7 +8,7 @@
   },
   {
    "name": "moi",
-   "ref": "9ca7088af9db30a36bf6e5d5dccf523f6f4769f3",
+   "ref": "dc7ad878a5b384f2ee88ad62b6189b5fe93d23f7",
    "args": "",
    "env": ""
   }
@@ -17,35 +17,10 @@
   {
    "name": "a14",
    "api": 34,
-   "cold": 12,
-   "warm": 5,
-   "apps": "goc moi",
-   "video": "1",
-   "trace": "1"
-  },
-  {
-   "name": "a16",
-   "api": 36,
    "cold": 10,
-   "warm": 4,
-   "apps": "goc moi"
-  },
-  {
-   "name": "a17",
-   "api": "37.0",
-   "cold": 10,
-   "warm": 4,
+   "warm": 0,
    "apps": "goc moi",
    "trace": "1"
-  },
-  {
-   "name": "a14-2nhan",
-   "api": 34,
-   "cores": 2,
-   "ram": "2048M",
-   "cold": 10,
-   "warm": 4,
-   "apps": "goc moi"
   },
   {
    "name": "kiem",
