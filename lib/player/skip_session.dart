@@ -8,6 +8,21 @@ import 'player_settings.dart';
 import 'skip_marks.dart';
 import 'watch_guard.dart';
 
+/// The episode is about to end, and the next one to start by itself.
+@immutable
+class NextOffer {
+  const NextOffer(this.title, this.left);
+  final String title;
+
+  /// Whole seconds.
+  final Duration left;
+
+  @override
+  bool operator ==(Object other) => other is NextOffer && other.title == title && other.left == left;
+  @override
+  int get hashCode => Object.hash(title, left);
+}
+
 /// "Bỏ qua mở đầu / kết phim" for the film playing in [c].
 class SkipSession {
   SkipSession(this.c) {
@@ -23,6 +38,10 @@ class SkipSession {
 
   /// Part that can be skipped now.
   final ValueNotifier<SkipSegment?> current = ValueNotifier(null);
+
+  /// Said this long before an episode ends, whether it has marks for its ending or not (most have none).
+  static const offerAt = Duration(seconds: 30);
+  final ValueNotifier<NextOffer?> next = ValueNotifier(null);
 
   SkipMarks marks = const SkipMarks();
   List<SkipSegment> _chapters = const [], _segments = const [];
@@ -110,6 +129,7 @@ class SkipSession {
     _server = null;
     _duration = Duration.zero;
     current.value = null;
+    next.value = null;
     unawaited(_ask());
   }
 
@@ -145,12 +165,29 @@ class SkipSession {
   void _onPosition(Duration p) {
     if (_closed) return;
     final s = _segments.where((s) => s.covers(p) && _useful(s)).firstOrNull;
-    if (s != current.value) current.value = s;
+    final offer = _offer(p);
+    if (offer != next.value) next.value = offer;
+    // the card has the same button
+    final shown = offer != null && s != null && _toNext(s) ? null : s;
+    if (shown != current.value) current.value = shown;
     if (s == null || !s.sure || !PlayerSettings.autoSkip || !c.player.state.playing || !_auto.add(s.kind)) return;
     // the next episode is not started by itself when the viewer turned that off, or is to be asked first
     if (_toNext(s) && (!PlayerSettings.autoNext || WatchGuard.instance.holds)) return;
     unawaited(skip(s));
     if (!_toNext(s)) c.say('Đã ${_what(s).toLowerCase()}');
+  }
+
+  NextOffer? _offer(Duration p) {
+    final left = _duration - p;
+    if (_duration < const Duration(minutes: 3) || left > offerAt || left <= Duration.zero) return null;
+    if (!c.hasNext || !PlayerSettings.autoNext || c.stayHere || WatchGuard.instance.holds) return null;
+    return NextOffer(c.request.queue[c.index.value + 1].title, Duration(seconds: left.inSeconds));
+  }
+
+  /// The viewer stays with this episode: nothing starts by itself after it.
+  void stay() {
+    c.stayHere = true;
+    next.value = null;
   }
 
   /// Nothing worth seeing follows the ending: skipping it means the next episode.
@@ -184,5 +221,6 @@ class SkipSession {
       unawaited(s.cancel());
     }
     current.dispose();
+    next.dispose();
   }
 }

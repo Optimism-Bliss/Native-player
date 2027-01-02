@@ -978,7 +978,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (key == LogicalKeyboardKey.arrowRight) {
       _seek(PlayerSettings.seekBack);
     } else if (!repeat) {
-      // OK takes the button on screen ("Bỏ qua mở đầu"), as the controls are hidden
+      // OK takes the button on screen ("Bỏ qua mở đầu", "Tập kế"), as the controls are hidden
+      if (_skip?.next.value != null && _select.contains(key)) {
+        unawaited(c.next());
+        return KeyEventResult.handled;
+      }
       final part = _skip?.current.value;
       if (part != null && _select.contains(key)) {
         unawaited(_skip!.skip(part));
@@ -1018,7 +1022,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (_locked) return c.say('Màn hình đang khoá, chạm để hiện nút mở');
         // TV remote: first Back shows the info / controls, a second Back (controls shown) leaves
         if (isTvDevice && !_overlay && c.initialized) {
-          _showOverlay();
+          // "Tập kế sau … giây" on screen: Back says no to it
+          _skip?.next.value != null ? _skip!.stay() : _showOverlay();
           return;
         }
         _close();
@@ -1094,7 +1099,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (PlayerSettings.debugOverlay && !Pip.active.value) DebugOverlay(c: c),
           if (!Pip.active.value) _overlayBars(context),
           if (_skip case final skip? when !_locked && !Pip.active.value)
-            ValueListenableBuilder<bool>(valueListenable: _shown, builder: (context, shown, _) => SkipButton(session: skip, raised: shown)),
+            ValueListenableBuilder<bool>(
+              valueListenable: _shown,
+              builder: (context, shown, _) => Stack(
+                fit: StackFit.expand,
+                children: [SkipButton(session: skip, raised: shown), NextCard(session: skip, raised: shown)],
+              ),
+            ),
           _seekIndicator(),
           if (_touch) _levelIndicator(),
           ValueListenableBuilder<String?>(

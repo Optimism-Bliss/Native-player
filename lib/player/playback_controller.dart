@@ -839,13 +839,17 @@ class PlaybackController {
       }
     }
     reportProgress(force: true, state: 'ended');
-    final more = hasNext && PlayerSettings.autoNext;
+    final more = hasNext && PlayerSettings.autoNext && !stayHere;
     if (!WatchGuard.instance.holdNext(more: more) && more) next();
   }
+
+  /// The next episode does not start by itself after this one: the viewer said so ([SkipSession.stay]).
+  bool stayHere = false;
 
   Future<void> playAt(int i) async {
     if (i < 0 || i >= request.queue.length || i == index.value) return;
     reportProgress(force: true, state: 'stopped');
+    stayHere = false;
     index.value = i;
     await _open();
   }

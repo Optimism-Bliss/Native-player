@@ -34,6 +34,99 @@ class SkipButton extends StatelessWidget {
   );
 }
 
+/// "Tập kế sau 24 giây" while an episode runs out: start it now, or stay.
+class NextCard extends StatelessWidget {
+  const NextCard({super.key, required this.session, required this.raised});
+  final SkipSession session;
+
+  /// The controls are shown: stay above them.
+  final bool raised;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<NextOffer?>(
+    valueListenable: session.next,
+    builder: (context, o, _) => AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      child: o == null
+          ? const SizedBox.shrink()
+          : SafeArea(
+              key: ValueKey(o.title),
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 24, raised ? 190 : 32),
+                  child: _card(context, o),
+                ),
+              ),
+            ),
+    ),
+  );
+
+  Widget _card(BuildContext context, NextOffer o) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 360),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xEB121016),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0x24FFFFFF)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SizedBox.square(
+                dimension: 44,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CircularProgressIndicator(
+                      value: o.left.inSeconds / SkipSession.offerAt.inSeconds,
+                      strokeWidth: 3,
+                      color: Colors.white,
+                      backgroundColor: Colors.white24,
+                    ),
+                    Center(child: Text('${o.left.inSeconds}', style: text.titleSmall)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Tập kế', style: text.labelMedium?.copyWith(color: Colors.white70)),
+                    const SizedBox(height: 2),
+                    Text(o.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+                  onPressed: session.c.next,
+                  icon: const Icon(IconsaxPlusBold.play, size: 18),
+                  label: const Text('Xem ngay'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              TextButton(onPressed: session.stay, child: const Text('Ở lại')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The film was stopped by the sleep timer, or waits before the next episode.
 class GuardPrompt extends StatelessWidget {
   const GuardPrompt({super.key, required this.stop, required this.onResume, required this.onLeave});

@@ -75,6 +75,63 @@ void main() {
     await t.pump(const Duration(minutes: 1));
   }, timeout: const Timeout(Duration(seconds: 5)));
 
+  show('the last half minute offers the next episode, marks or not', marks: null, (t, c, s) async {
+    await native.playTo(50 * 60 - 31);
+    await t.pump();
+    expect(s.next.value, isNull);
+    await native.playTo(50 * 60 - 30);
+    await t.pump();
+    expect(s.next.value, const NextOffer('Tập 2', Duration(seconds: 30)));
+    await native.playTo(50 * 60 - 12);
+    await t.pump();
+    expect(s.next.value, const NextOffer('Tập 2', Duration(seconds: 12)));
+    await native.playTo(60);
+    await t.pump();
+    expect(s.next.value, isNull, reason: 'gone back in the episode');
+    await c.next();
+    await t.pump(const Duration(milliseconds: 10));
+    await native.playTo(50 * 60 - 12);
+    await t.pump();
+    expect(s.next.value, isNull, reason: 'the last one of the list');
+  });
+
+  show('staying with the episode: the offer goes, and nothing follows by itself', marks: null, (t, c, s) async {
+    await native.playTo(50 * 60 - 12);
+    await t.pump();
+    s.stay();
+    await native.playTo(50 * 60 - 11);
+    await t.pump();
+    expect(s.next.value, isNull);
+    await native.playTo(50 * 60);
+    await native.end();
+    await t.pump(const Duration(seconds: 1));
+    expect(c.index.value, 0);
+    await c.next();
+    expect(c.stayHere, isFalse, reason: 'said of that episode only');
+  });
+
+  show('no offer when the next episode would not start by itself', marks: null, (t, c, s) async {
+    PlayerSettings.autoNext = false;
+    await native.playTo(50 * 60 - 12);
+    await t.pump();
+    expect(s.next.value, isNull);
+    PlayerSettings.autoNext = true;
+    WatchGuard.instance.sleepAfterEpisode();
+    await native.playTo(50 * 60 - 11);
+    await t.pump();
+    expect(s.next.value, isNull);
+    WatchGuard.instance.sleepIn(null);
+  });
+
+  show('the offer takes the place of the button that does the same', (t, c, s) async {
+    await native.playTo(50 * 60 - 60);
+    await t.pump();
+    expect(s.current.value?.kind, SkipKind.outro);
+    await native.playTo(50 * 60 - 20);
+    await t.pump();
+    expect((s.current.value, s.next.value?.left.inSeconds), (null, 20));
+  });
+
   show('the button is there during the opening and the ending; it skips / starts the next episode', (t, c, s) async {
     await native.playTo(20);
     await t.pump();
