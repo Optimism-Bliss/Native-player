@@ -15,12 +15,12 @@ jobs:
       - run: flutter config --no-analytics --enable-windows-desktop
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: app-moi2, path: build/windows/x64/runner/Release, retention-days: 5 }
+        with: { name: app-thu, path: build/windows/x64/runner/Release, retention-days: 5 }
   probe:
     needs: build
     strategy:
       fail-fast: false
-      matrix: { mode: [warm, warm2, boot, slow] }
+      matrix: { mode: [nho, nho2, mang, boot, boot2, slow] }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -28,18 +28,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app/moi, run-id: 53337958411, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi2, path: app/moi2 }
+        with: { name: app-thu, path: app/thu }
       - shell: pwsh
         env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe', 'moi2=app/moi2/TorBoxSTRM.exe'
+          $x = 'app/thu/TorBoxSTRM.exe'; $goc = 'goc=app/goc/TorBoxSTRM.exe'
+          $env_ = "moi_truong=$x`?TBS_WAIT=environment"; $goi = "cho_goi=$x"; $ve = "cho_ve=$x`?TBS_WAIT=painted&TBS_CAP=900"; $nd = "cho_noi_dung=$x`?TBS_WAIT=content&TBS_CAP=900"
+          $truoc = "trang_truoc=$x`?TBS_ORDER=page"; $truocve = "trang_truoc_cho_ve=$x`?TBS_ORDER=page&TBS_WAIT=painted&TBS_CAP=900"
           switch -wildcard ($env:KIND) {
-            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 3 $v[2] }
-            'warm*' { python tool/win_start/drive.py out warm 11 $v }
-            'boot' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 6 $v[0] $v[2] }
+            'nho*' { $env:UI = 'nho'; python tool/win_start/drive.py out warm 9 $goc $goi $ve $nd $truoc $truocve }
+            'mang' { python tool/win_start/drive.py out warm 9 $goc $env_ $goi $ve $truoc }
+            'boot*' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 5 $goc $env_ $goi "cho_goi_600=$x`?TBS_CAP=600" }
+            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 2 $goi }
           }
       - if: always()
         uses: actions/upload-artifact@v4

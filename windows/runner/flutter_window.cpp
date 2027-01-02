@@ -20,6 +20,7 @@ DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
 }
 
 bool g_answered = false;
+bool g_environment = false;  // EXPERIMENT
 
 std::wstring Try(const wchar_t* name) {  // EXPERIMENT
   wchar_t value[64] = L"";
@@ -30,8 +31,10 @@ std::wstring Try(const wchar_t* name) {  // EXPERIMENT
 void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
+  if (at == "environment" || at == "failed") g_environment = true;
   static const std::wstring wait = Try(L"TBS_WAIT");
-  if (wait == L"navigate" ? at == "navigate" || at == "failed" : wait == L"controller" ? at == "controller" || at == "failed" : true) g_answered = true;
+  const std::string_view until = wait == L"content" ? "content" : wait == L"painted" ? "painted" : wait == L"environment" ? "environment" : "navigate";
+  if (at == until || at == "failed" || at == "loaded") g_answered = true;
   if (at == "painted" || at == "failed") {
     HideCover();
   } else if (at == "loaded") {
@@ -45,7 +48,8 @@ void OnProgress(const char* step) {
 // processes start and go on beside the engine; and |read|, without which the
 // engine would only wait for the disk.
 void AwaitStart(bool page, HANDLE read) {
-  const ULONGLONG end = ::GetTickCount64() + 3000;
+  const std::wstring cap = Try(L"TBS_CAP");
+  const ULONGLONG end = ::GetTickCount64() + (cap.empty() ? 3000 : _wtoi(cap.c_str()));
   bool reading = read != nullptr;
   while (((page && !g_answered) || reading) && ::GetTickCount64() < end) {
     if (::MsgWaitForMultipleObjects(reading ? 1 : 0, &read, FALSE, 20,
@@ -82,6 +86,17 @@ bool FlutterWindow::OnCreate() {
   dww_on_progress(OnProgress);
   const bool first = Try(L"TBS_ORDER") == L"page";
   bool opened = first && OpenPage(GetHandle(), 32);
+  if (opened) {
+    const ULONGLONG end = ::GetTickCount64() + 60;
+    while (!g_environment && ::GetTickCount64() < end) {
+      ::MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
+      MSG message;
+      while (!g_environment && ::PeekMessage(&message, nullptr, 0, 0, PM_REMOVE)) {
+        ::TranslateMessage(&message);
+        ::DispatchMessage(&message);
+      }
+    }
+  }
   if (HasPage()) {
     shown_ = true;
     ShowCover(GetHandle(), GetPageArea());

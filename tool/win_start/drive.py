@@ -41,6 +41,15 @@ fetch('/api/home').then(r=>r.json()).then(()=>{document.body.style.background='r
  if(!window.webviewAll)return say('bridge?none');
  const t=performance.now(),r=await window.webviewAll.callHandler('torboxStrm',{type:'caps'});say('bridge?ok='+(r&&r.ok)+'&ms='+Math.round(performance.now()-t)+'&app='+encodeURIComponent(JSON.stringify(window.TorBoxStrmApp)))})();
 addEventListener('keydown',e=>say('key?k='+encodeURIComponent(e.key)));addEventListener('mousedown',()=>say('click'));'''
+# the next version of the server: the page lies in the browser's cache and draws the first screen of last time by itself
+MEMORY = os.environ.get('UI') == 'nho'
+if MEMORY:
+    card = '<div class="c"><div class="p" style="background:linear-gradient(%ddeg,#234,#%03x)"></div><b>Phim %d</b><i>2026 · 4K</i></div>'
+    HTML = ('''<!doctype html><title>t</title><meta charset=utf-8><style>body{margin:0;background:rgb(0,200,0);color:#eee;font:14px "Segoe UI"}.r{display:flex;gap:13px;padding:20px 140px;overflow:hidden}
+.c{flex:0 0 184px}.p{height:276px;border-radius:10px;border:1px solid #333;box-shadow:0 2px 8px #0008}.c b,.c i{display:block;margin:6px 2px}#rows{margin-top:420px}''' + ''.join(f'.x{i}>.y{i}:hover{{color:#{i:03x};padding:{i % 9}px}}' for i in range(1500)) + '''</style>
+<body><div id=rows></div><input id=i style="position:fixed;left:40%;top:60%;width:20%;height:40px" autofocus>
+<script>if(localStorage.home){document.body.style.background='rgb(0,0,200)';document.getElementById('rows').innerHTML=localStorage.home}</script><script defer src="/ui.js?v=2"></script>''').encode()
+    JS += ("localStorage.home=`" + ''.join('<div class=r>' + ''.join(card % (i * 7 % 360, i * 53 % 4096, i) for i in range(r * 12, r * 12 + 12)) + '</div>' for r in range(8)) + "`;").encode()
 hits, conns = [], []
 
 
@@ -67,7 +76,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == '/api/home': return self.reply(200, b'{"ok":1}', Content_Type='application/json', Cache_Control='private, no-cache')
         time.sleep(SLOW)
         if self.headers.get('If-None-Match') == '"v1"': return self.reply(304, ETag='"v1"', Cache_Control='no-cache')
-        self.reply(200, HTML, Content_Type='text/html', Cache_Control='no-cache', ETag='"v1"')
+        self.reply(200, HTML, Content_Type='text/html', Cache_Control='private, max-age=31536000' if MEMORY else 'no-cache', ETag='"v1"')
 
     def log_message(self, *a): pass
 
@@ -163,7 +172,7 @@ def run(name, exe, env, i):
     m, story, last = {}, [], None
     wall = time.time(); t0 = now()
     p = subprocess.Popen([exe], cwd=os.path.dirname(exe), creationflags=8, env={**os.environ, 'LOCALAPPDATA': local, **env})
-    desk = None
+    desk = None; shots = []
     at = lambda: round((now() - t0) * 1000)
     while now() - t0 < LIMIT:
         if p.poll() is not None: print('   DIED', p.poll(), at()); break
@@ -171,6 +180,8 @@ def run(name, exe, env, i):
         state = ([(a[1][:7], a[2]) for a in ws], c, bar, pill)
         if state != last: story.append((t, *state)); last = state
         if desk is None: desk = c
+        if SLOW and len(shots) < 3 and t > (600, 3000, 7000)[len(shots)]:
+            ImageGrab.grab().save(os.path.join(out, f'cho-{name}-{i}-{t}.png')); shots.append(t)
         if ws and 'cua_so' not in m: m['cua_so'] = t
         if ws and 'vung_lam_viec' not in m and any(r[2] - r[0] >= W for _, _, r in ws): m['vung_lam_viec'] = t
         if ws and outline(pill) and 'khung_cho' not in m: m['khung_cho'] = t
