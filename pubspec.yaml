@@ -83,9 +83,17 @@ flutter:
     # sharper anime (Anime4K v4, MIT: assets/anime4k/LICENSE)
     - assets/anime4k/
   fonts:
-    - family: Rubik
+    # as on the web page; made for Vietnamese (Rubik, used before, lacks 46 of its 52 accented letters)
+    - family: Be Vietnam Pro
       fonts:
-        - asset: assets/fonts/Rubik-VariableFont_wght.ttf
+        - asset: assets/fonts/BeVietnamPro-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/BeVietnamPro-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/BeVietnamPro-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BeVietnamPro-Bold.ttf
+          weight: 700
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

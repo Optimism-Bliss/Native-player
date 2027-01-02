@@ -106,7 +106,8 @@ class _Tile extends ChangeNotifier {
   Future<void> showPicture(bool on) async {
     final native = player.platform;
     if (native is! NativePlayer || on != _blind) return;
-    if (!on && (!player.state.playing || player.state.tracks.realAudio.isEmpty)) return;
+    final now = player.state;
+    if (!on && (!now.playing || now.tracks.realAudio.isEmpty || now.track.audio.id == 'no')) return;
     _blind = !on;
     await native.setProperty('vid', on ? 'auto' : 'no');
   }

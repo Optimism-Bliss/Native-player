@@ -211,7 +211,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _unseen?.cancel();
     if (!windowMinimised.value) return unawaited(c.soundOnly(false));
     _unseen = Timer(const Duration(seconds: 5), () {
-      if (c.player.state.playing) unawaited(c.soundOnly(true));
+      final now = c.player.state;
+      if (now.playing && now.track.audio.id != 'no') unawaited(c.soundOnly(true));
     });
   }
 

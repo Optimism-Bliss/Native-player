@@ -10,7 +10,7 @@ ThemeData buildTheme() {
   final base = ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    fontFamily: 'Rubik',
+    fontFamily: 'Be Vietnam Pro',
     scaffoldBackgroundColor: scheme.surface,
   );
   return base.copyWith(
