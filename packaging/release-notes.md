@@ -1,3 +1,8 @@
+**Có gì mới trong 2.6.8**
+- **Windows:** sửa lỗi mở app thêm lần nữa thì cửa sổ sau bị treo, chỉ có khung mà trang trống. Giờ mở lại app luôn đưa cửa sổ đang chạy lên trước. Bản đang chạy bị đơ thì app hỏi có đóng nó để mở lại không.
+
+Bản này chỉ thay đổi trên Windows; Android, iPhone / iPad và Linux giống 2.6.7. Đã thử trên máy Windows ảo, chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.7**
 - **Nhớ độ lệch phụ đề:** chỉnh phụ đề khớp một lần, lần sau mở lại phim đó với phụ đề đó là khớp sẵn. Phụ đề khác và tập khác bắt đầu lại từ 0.
 - **Khớp theo câu đang nghe dùng được với phụ đề nằm trong file phim:** danh sách là các câu quanh đoạn đang xem. Phụ đề dạng hình ảnh (PGS, thường ở bản Blu-ray) thì không dùng được.
