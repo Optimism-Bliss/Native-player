@@ -17,12 +17,17 @@ os.makedirs(out, exist_ok=True)
 RTT = float(os.environ.get('RTT', '0.09'))
 SLOW = float(os.environ.get('SLOW', '0'))  # seconds the server thinks about the first page
 PORT = 18321
+LIMIT = 25 if mode in ('warm', 'reopen') else 60
 SETTLE = float(os.environ.get('SETTLE', '1.5'))  # before the memory is counted
 u = ctypes.WinDLL('user32', use_last_error=True); g = ctypes.WinDLL('gdi32'); k = ctypes.WinDLL('kernel32', use_last_error=True)
 u.SetProcessDPIAware()
 u.GetDC.restype = ctypes.c_void_p; u.GetDC.argtypes = [w.HWND]; g.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]; g.GetPixel.restype = w.DWORD
 W, H = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
 dc = u.GetDC(None)
+for f in (g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject): f.restype = ctypes.c_void_p
+g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]; g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]; g.SelectObject.argtypes = [ctypes.c_void_p] * 2
+g.BitBlt.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, w.DWORD]
+mem = g.CreateCompatibleDC(dc); g.SelectObject(mem, g.CreateCompatibleBitmap(dc, 1, H))
 now = time.perf_counter
 
 GREEN, BLUE = (0, 200, 0), (0, 0, 200)
@@ -112,9 +117,10 @@ def windows(pid):
     return r
 
 
-def pixel(x, y):
-    c = g.GetPixel(dc, x, y)
-    return (c & 255, c >> 8 & 255, c >> 16 & 255)
+def column(*ys):
+    """Pixels in the middle of the screen, all of one moment (reading the screen waits for the next picture)."""
+    g.BitBlt(mem, 0, 0, 1, H, dc, W // 2, 0, 0xCC0020)
+    return [(c & 255, c >> 8 & 255, c >> 16 & 255) for c in (g.GetPixel(mem, 0, y) for y in ys)]
 
 
 def near(a, b): return all(abs(x - y) < 40 for x, y in zip(a, b))
@@ -145,8 +151,9 @@ def run(name, exe, env, i):
     p = subprocess.Popen([exe], cwd=os.path.dirname(exe), creationflags=8, env={**os.environ, 'LOCALAPPDATA': local, **env})
     desk = None
     at = lambda: round((now() - t0) * 1000)
-    while now() - t0 < 60:
-        ws = windows(p.pid); c = pixel(W // 2, H // 3); bar, pill = pixel(W // 2, 10), pixel(W // 2, 52); t = at()
+    while now() - t0 < LIMIT:
+        if p.poll() is not None: print('   DIED', p.poll(), at()); break
+        ws = windows(p.pid); c, bar, pill = column(H // 3, 10, 52); t = at()
         state = ([(a[1][:7], a[2]) for a in ws], c, bar, pill)
         if state != last: story.append((t, *state)); last = state
         if desk is None: desk = c
