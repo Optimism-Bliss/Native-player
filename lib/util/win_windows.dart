@@ -54,8 +54,6 @@ class WebWindowNative {
   static final _setLong = _user32!.lookupFunction<IntPtr Function(IntPtr, Int32, IntPtr), int Function(int, int, int)>(
     'SetWindowLongPtrW',
   );
-  static final _clientRect = _user32!
-      .lookupFunction<Int32 Function(IntPtr, Pointer<_Rect>), int Function(int, Pointer<_Rect>)>('GetClientRect');
   static final _setPos = _user32!
       .lookupFunction<
         Int32 Function(IntPtr, IntPtr, Int32, Int32, Int32, Int32, Uint32),
@@ -91,11 +89,13 @@ class WebWindowNative {
 
   static int _web = 0;
   static int _main = 0;
-  static Timer? _fit;
-  static int _w = -1, _h = -1, _top = -1;
+  static Timer? _picker;
 
   /// kPickerWindow in windows/runner/picker_window.h.
   static const _wmPicker = 0x8000 + 72;
+
+  /// kFitPage in windows/runner/win32_window.h: the page back to its place in the app window, which it otherwise follows.
+  static const _wmFitPage = 0x8000 + 75;
 
   /// kCoverWindow in windows/runner/cover_window.h: the outline of the page, over the page until that has drawn itself.
   static const _wmCover = 0x8000 + 74;
@@ -112,7 +112,7 @@ class WebWindowNative {
   static void Function()? _onPickerClosed;
 
   /// The page fills the app window (true once [adopt] worked).
-  static bool get embedded => _web != 0 && _main != 0;
+  static bool get embedded => _web != 0 && _main != 0 && _isWindow(_web) != 0;
 
   /// The app's window, 0 elsewhere than on Windows.
   static int get appWindow => Platform.isWindows ? _app() : 0;
@@ -149,47 +149,15 @@ class WebWindowNative {
     if (web == 0 || main == 0) return false;
     _web = web;
     _main = main;
-    _w = _h = -1;
-    fit();
-    // the runner sizes the page with the window (win32_window.cpp); this is for what happens to either by itself
-    _fit?.cancel();
-    _fit = Timer.periodic(const Duration(milliseconds: 250), (_) => fit());
     return true;
   }
 
-  /// Sizes the page to the app window's client area. While it is out of it ([showPageOut]): has the viewer closed that window?
-  static void fit() {
-    if (!embedded) return;
+  /// The page is in a window of its own ([showPageOut]): has the viewer closed that?
+  static void _watchPicker() {
     final out = _onPickerClosed;
-    if (_isWindow(_web) == 0) {
-      _back();
-      _web = 0;
-      _fit?.cancel();
-      out?.call();
-      return;
-    }
-    if (out != null) {
-      if (_sendMessage(_main, _wmPicker, 2, 0) != 0) {
-        _back();
-        out();
-      }
-      return;
-    }
-    final r = calloc<_Rect>();
-    try {
-      _clientRect(_main, r);
-      final w = r.ref.right - r.ref.left, h = r.ref.bottom - r.ref.top;
-      // below the title bar the app draws (WindowFrame)
-      final top = _full ? 0 : (captionHeight * _dpiForWindow(_main) / 96).round();
-      if (w == _w && h == _h && top == _top) return;
-      _w = w;
-      _h = h;
-      _top = top;
-      if (w <= 0 || h <= 0) return; // minimized
-      _setPos(_web, 0, 0, top, w, h - top, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
-    } finally {
-      calloc.free(r);
-    }
+    if (out == null || _isWindow(_web) != 0 && _sendMessage(_main, _wmPicker, 2, 0) == 0) return;
+    _back();
+    out();
   }
 
   /// Player or app menu on screen: the page steps aside (Flutter draws underneath it), and the keyboard with it.
@@ -205,8 +173,7 @@ class WebWindowNative {
   static void showPage() {
     if (!embedded) return;
     _back();
-    _w = _h = -1;
-    fit();
+    _sendMessage(_main, _wmFitPage, 0, 0);
     _showWindow(_web, _swShow);
     _moveKeyboard();
   }
@@ -218,6 +185,7 @@ class WebWindowNative {
     final window = _sendMessage(_main, _wmPicker, 1, 0);
     if (window == 0) return false;
     _onPickerClosed = onClosed;
+    _picker = Timer.periodic(const Duration(milliseconds: 250), (_) => _watchPicker());
     final text = title.toNativeUtf16();
     _setWindowText(window, text);
     malloc.free(text);
@@ -227,8 +195,8 @@ class WebWindowNative {
   static void _back() {
     if (_onPickerClosed == null) return;
     _onPickerClosed = null;
+    _picker?.cancel();
     _sendMessage(_main, _wmPicker, 0, 0);
-    _w = _h = -1;
   }
 
   /// The runner gives the keyboard to what the window shows now, the page or Flutter: kFocusContent in
@@ -284,7 +252,6 @@ class WebWindowNative {
       if (_savedZoomed) _showWindow(h, 3); // SW_MAXIMIZE
     }
     _full = on;
-    _w = _h = -1;
     return true;
   }
 

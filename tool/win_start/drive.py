@@ -180,7 +180,7 @@ def run(name, exe, env, i):
         state = ([(a[1][:7], a[2]) for a in ws], c, bar, pill)
         if state != last: story.append((t, *state)); last = state
         if desk is None: desk = c
-        if SLOW and len(shots) < 3 and t > (600, 3000, 7000)[len(shots)]:
+        if SLOW and len(shots) < 4 and t > (150, 700, 3000, 7000)[len(shots)]:
             ImageGrab.grab().save(os.path.join(out, f'cho-{name}-{i}-{t}.png')); shots.append(t)
         if ws and 'cua_so' not in m: m['cua_so'] = t
         if ws and 'vung_lam_viec' not in m and any(r[2] - r[0] >= W for _, _, r in ws): m['vung_lam_viec'] = t

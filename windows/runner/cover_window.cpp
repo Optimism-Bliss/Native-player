@@ -15,6 +15,7 @@ constexpr ULONGLONG kSayWhy = 5000;
 
 // The page's own colours: --bg, and --surface up to --surface-2.
 constexpr COLORREF kBack = RGB(0x0A, 0x0A, 0x0C);
+constexpr COLORREF kText = RGB(0xB9, 0xB6, 0xC3);
 constexpr int kDim = 0x16;
 constexpr int kBright = 0x20;
 
@@ -22,6 +23,12 @@ HWND g_window = nullptr;
 ULONGLONG g_since = 0;
 
 ULONGLONG Age() { return ::GetTickCount64() - g_since; }
+
+HFONT Font(const wchar_t* name, int height) {
+  return ::CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                       CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
+}
 
 // The sizes below are those of the page (src/ui.html of the server) in its own
 // pixels; |scale| turns them into the screen's.
@@ -81,15 +88,12 @@ class Outline {
   // A line in the lower part, in one go with what is under it: drawn again and
   // again, it must not flicker.
   void Say(const std::wstring& text) {
-    HFONT font = ::CreateFontW(-Pixels(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
-                               FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                               CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                               DEFAULT_PITCH, L"Segoe UI");
+    HFONT font = Font(L"Segoe UI", Pixels(14));
     HGDIOBJ old = ::SelectObject(dc_, font);
     RECT strip = {Pixels(width_ / 2 - 130), Pixels(height_ - 64),
                   Pixels(width_ / 2 + 130), Pixels(height_ - 28)};
     ::SetBkColor(dc_, kBack);
-    ::SetTextColor(dc_, RGB(0xB9, 0xB6, 0xC3));
+    ::SetTextColor(dc_, kText);
     ::SetTextAlign(dc_, TA_CENTER | TA_TOP);
     ::ExtTextOutW(dc_, Pixels(width_ / 2), strip.top + Pixels(8), ETO_OPAQUE,
                   &strip, text.c_str(), static_cast<UINT>(text.size()), nullptr);
@@ -218,4 +222,46 @@ void HideCoverIn(UINT milliseconds) {
   if (g_window != nullptr) {
     ::SetTimer(g_window, kEnd, milliseconds, nullptr);
   }
+}
+
+void PaintTitleBar(HWND window, HDC dc, const RECT& bar) {
+  const int dpi = static_cast<int>(::GetDpiForWindow(window));
+  const auto px = [dpi](int v) { return ::MulDiv(v, dpi, 96); };
+  HBRUSH back = ::CreateSolidBrush(kBack);
+  ::FillRect(dc, &bar, back);
+  ::DeleteObject(back);
+
+  HBRUSH red = ::CreateSolidBrush(RGB(0xE5, 0x24, 0x2A));
+  HGDIOBJ old_brush = ::SelectObject(dc, red);
+  HGDIOBJ old_pen = ::SelectObject(dc, ::GetStockObject(NULL_PEN));
+  ::RoundRect(dc, px(16), px(8), px(32) + 1, px(24) + 1, px(8), px(8));
+  ::SelectObject(dc, ::GetStockObject(WHITE_BRUSH));
+  const POINT play[] = {{px(21), px(12)}, {px(28), px(16)}, {px(21), px(20)}};
+  ::Polygon(dc, play, 3);
+
+  ::SetBkMode(dc, TRANSPARENT);
+  ::SetTextColor(dc, kText);
+  HFONT text = Font(L"Segoe UI", px(12));
+  HGDIOBJ old_font = ::SelectObject(dc, text);
+  RECT title = {px(40), bar.top, px(240), bar.bottom};
+  ::DrawTextW(dc, L"TorBox STRM", -1, &title, DT_SINGLELINE | DT_VCENTER);
+
+  // minimize, maximize or restore, close
+  HFONT signs = Font(L"Segoe MDL2 Assets", px(10));
+  ::SelectObject(dc, signs);
+  ::SetTextColor(dc, RGB(0xFF, 0xFF, 0xFF));
+  const wchar_t* glyphs[] = {L"\uE8BB", ::IsZoomed(window) ? L"\uE923" : L"\uE922",
+                             L"\uE921"};
+  for (int i = 0; i < 3; ++i) {
+    RECT button = {bar.right - px(46) * (i + 1), bar.top,
+                   bar.right - px(46) * i, bar.bottom};
+    ::DrawTextW(dc, glyphs[i], 1, &button, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+  }
+
+  ::SelectObject(dc, old_font);
+  ::SelectObject(dc, old_pen);
+  ::SelectObject(dc, old_brush);
+  ::DeleteObject(signs);
+  ::DeleteObject(text);
+  ::DeleteObject(red);
 }

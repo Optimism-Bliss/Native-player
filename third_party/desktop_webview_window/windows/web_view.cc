@@ -4,7 +4,6 @@
 
 #include "web_view.h"
 
-#include "WebView2EnvironmentOptions.h"
 #include <tchar.h>
 #include <windows.h>
 #include <shobjidl.h>
@@ -153,14 +152,8 @@ void WebView::Create(std::function<void(HRESULT)> callback) {
   // WebView2 completions may arrive after the native window has closed. Each
   // callback holds only a weak reference, and promotes it on the platform thread.
   auto weak = weak_from_this();
-  Microsoft::WRL::ComPtr<ICoreWebView2EnvironmentOptions> tries;  // EXPERIMENT
-  if (GetEnvironmentVariableW(L"TBS_NOTRACK", nullptr, 0) != 0) {
-    auto made = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-    made->put_EnableTrackingPrevention(FALSE);
-    made.As(&tries);
-  }
   HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, user_data_folder_.c_str(), tries.Get(),
+      nullptr, user_data_folder_.c_str(), nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [weak](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
             auto self = weak.lock();

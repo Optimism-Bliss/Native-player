@@ -4,7 +4,6 @@
 
 #include <desktop_webview_window/early_browser.h>
 
-#include <string>
 #include <string_view>
 
 #include "cover_window.h"
@@ -19,39 +18,34 @@ DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
   return DWW_COMPOSE_HANDLED;
 }
 
-bool g_answered = false;
-bool g_environment = false;  // EXPERIMENT
-
-std::wstring Try(const wchar_t* name) {  // EXPERIMENT
-  wchar_t value[64] = L"";
-  ::GetEnvironmentVariableW(name, value, 64);
-  return value;
-}
+// The page is on its way, or will not be.
+bool g_page_asked = false;
 
 void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
-  if (at == "environment" || at == "failed") g_environment = true;
-  static const std::wstring wait = Try(L"TBS_WAIT");
-  const std::string_view until = wait == L"content" ? "content" : wait == L"painted" ? "painted" : wait == L"environment" ? "environment" : "navigate";
-  if (at == until || at == "failed" || at == "loaded") g_answered = true;
-  if (at == "painted" || at == "failed") {
+  if (at == "navigate" || at == "failed") {
+    g_page_asked = true;
+  }
+  if (at == "painted") {
     HideCover();
   } else if (at == "loaded") {
     HideCoverIn(2000);  // it has drawn itself by then, or never will
+  } else if (at == "failed") {
+    HideCoverIn(10000);  // Dart says so, and takes it away (WebWindowNative)
   }
 }
 
-// Starting the engine keeps this thread busy, and WebView2 answers through the
-// thread's messages. Two things are waited for here with the messages going on:
-// WebView2's first answer, a matter of moments, after which the browser's
-// processes start and go on beside the engine; and |read|, without which the
-// engine would only wait for the disk.
+// Starting the engine keeps this thread and a good part of the processor busy
+// just when the browser needs both: side by side the page came 100 ms later than
+// with the browser first. While the server answers there is time for the engine.
+// It waits here, with the messages going on, until the page has been asked for;
+// and for |read|, without which it would only wait for the disk.
 void AwaitStart(bool page, HANDLE read) {
-  const std::wstring cap = Try(L"TBS_CAP");
-  const ULONGLONG end = ::GetTickCount64() + (cap.empty() ? 3000 : _wtoi(cap.c_str()));
+  constexpr ULONGLONG kLongest = 1000;  // ms: a PC that has just been started
+  const ULONGLONG end = ::GetTickCount64() + kLongest;
   bool reading = read != nullptr;
-  while (((page && !g_answered) || reading) && ::GetTickCount64() < end) {
+  while (((page && !g_page_asked) || reading) && ::GetTickCount64() < end) {
     if (::MsgWaitForMultipleObjects(reading ? 1 : 0, &read, FALSE, 20,
                                     QS_ALLINPUT) == WAIT_OBJECT_0 && reading) {
       reading = false;
@@ -80,23 +74,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
-  HANDLE read = Try(L"TBS_READ") == L"0" ? nullptr : ReadAhead();
-  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
-  dww_set_composer(&composer);
-  dww_on_progress(OnProgress);
-  const bool first = Try(L"TBS_ORDER") == L"page";
-  bool opened = first && OpenPage(GetHandle(), 32);
-  if (opened) {
-    const ULONGLONG end = ::GetTickCount64() + 60;
-    while (!g_environment && ::GetTickCount64() < end) {
-      ::MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
-      MSG message;
-      while (!g_environment && ::PeekMessage(&message, nullptr, 0, 0, PM_REMOVE)) {
-        ::TranslateMessage(&message);
-        ::DispatchMessage(&message);
-      }
-    }
-  }
+  HANDLE read = ReadAhead();
   if (HasPage()) {
     shown_ = true;
     ShowCover(GetHandle(), GetPageArea());
@@ -105,8 +83,10 @@ bool FlutterWindow::OnCreate() {
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     Mark("window");
   }
-  if (!first) opened = OpenPage(GetHandle(), GetPageArea().top);
-  AwaitStart(opened && Try(L"TBS_WAIT") != L"none", read);
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
+  dww_on_progress(OnProgress);
+  AwaitStart(OpenPage(GetHandle(), GetPageArea().top), read);
   if (read != nullptr) {
     CloseHandle(read);
   }

@@ -240,16 +240,13 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
-      if (rect.bottom > 0) {  // not minimized
-        const RECT area = GetPageArea();
-        if (HWND page = Page()) {
-          SetWindowPos(page, nullptr, area.left, area.top, area.right - area.left,
-                       area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        FitCover(area);
-      }
+      FitPage();
       return 0;
     }
+
+    case kFitPage:
+      FitPage();
+      return 0;
 
     case WM_PARENTNOTIFY:
       // A new window inside another begins under those already there. The page
@@ -261,11 +258,15 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_ERASEBKGND: {
-      // Seen until Flutter and the page have drawn.
+      // Seen until Flutter has drawn.
       RECT rect = GetClientArea();
       HBRUSH brush = CreateSolidBrush(kFrameColour);
       FillRect(reinterpret_cast<HDC>(wparam), &rect, brush);
       DeleteObject(brush);
+      if (child_content_ == nullptr) {
+        rect.bottom = GetPageArea().top;
+        PaintTitleBar(hwnd, reinterpret_cast<HDC>(wparam), rect);
+      }
       return 1;
     }
 
@@ -308,6 +309,18 @@ Win32Window::MessageHandler(HWND hwnd,
 HWND Win32Window::Page() {
   // A window of desktop_webview_window (start_up.cpp, lib/screens/web_window.dart).
   return FindWindowEx(window_handle_, nullptr, L"WebviewWindow", nullptr);
+}
+
+void Win32Window::FitPage() {
+  const RECT area = GetPageArea();
+  if (area.bottom <= 0) {
+    return;  // minimized
+  }
+  if (HWND page = Page()) {
+    SetWindowPos(page, nullptr, area.left, area.top, area.right - area.left,
+                 area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  FitCover(area);
 }
 
 RECT Win32Window::GetPageArea() {
