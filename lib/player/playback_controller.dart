@@ -1676,7 +1676,7 @@ class PlaybackController {
       final addon = item.url.path.startsWith('/x/');
       _reported = sync.report(
         key: item.key, mid: item.mid, spec: item.spec, pos: pos, dur: dur, state: st, source: addon ? 'addon' : 'torbox', //
-      );
+      ).then<void>((_) {});
     }
   }
 
@@ -1746,7 +1746,9 @@ class PlaybackController {
     final done = _teardown;
     if (done != null) return done;
     final before = _previous, mine = _end();
-    return _teardown = _previous = before.then((_) => mine);
+    _previous = before.then((_) => mine);
+    // whoever is told that the film is closed (the page) asks the server where it was left: that has to be there by then
+    return _teardown = _previous.then((_) => _reported.timeout(const Duration(milliseconds: 1500), onTimeout: () {}));
   }
 
   Future<void> _end() async {

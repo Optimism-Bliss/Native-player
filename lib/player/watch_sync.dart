@@ -26,9 +26,24 @@ class WatchTarget {
 
   Map<String, Object?> toJson() => {'url': url.toString(), 'token': token};
 
+  /// Kept open while a film plays (it reports every 20 seconds): a report then costs one round trip instead of three.
+  static HttpClient _kept = _client();
+  static HttpClient _client() => HttpClient()
+    ..connectionTimeout = const Duration(seconds: 6)
+    ..idleTimeout = const Duration(seconds: 55);
+
   /// One request with the player's token; [body] = POST. null = network error. Never throws.
   Future<({int status, Object? json})?> call(Uri to, {Object? body, bool read = false}) async {
-    final http = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    final client = _kept;
+    final first = await _once(client, to, body: body, read: read).timeout(const Duration(seconds: 4), onTimeout: () => null);
+    if (first != null) return first;
+    // the connection from before may be dead without anybody having said so; the server knows a report it gets twice
+    if (identical(_kept, client)) _kept = _client();
+    client.close();
+    return _once(_kept, to, body: body, read: read);
+  }
+
+  Future<({int status, Object? json})?> _once(HttpClient http, Uri to, {Object? body, required bool read}) async {
     try {
       final req = await (body == null ? http.getUrl(to) : http.postUrl(to)).timeout(const Duration(seconds: 8));
       req.headers.set('X-Watch-Token', token);
@@ -44,8 +59,6 @@ class WatchTarget {
       return (status: res.statusCode, json: jsonDecode(await utf8.decodeStream(res).timeout(const Duration(seconds: 12))));
     } catch (_) {
       return null;
-    } finally {
-      http.close(force: true);
     }
   }
 }
