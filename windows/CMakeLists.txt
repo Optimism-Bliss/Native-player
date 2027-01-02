@@ -60,6 +60,24 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# The app shows its window and sends WebView2 on its way before anything else
+# (runner/start_up.cpp). Libraries the executable or its plugins are linked with
+# would all be read from the disk before that, 160 MB of them: each is loaded
+# when it is first used instead. The player's come last (lib/util/start_up.dart).
+function(LOAD_WHEN_USED TARGET)
+  foreach(library ${ARGN})
+    target_link_options(${TARGET} PRIVATE "/DELAYLOAD:${library}")
+  endforeach()
+  target_link_libraries(${TARGET} PRIVATE delayimp)
+endfunction()
+set(LATE_LIBRARIES flutter_windows.dll)
+foreach(plugin ${FLUTTER_PLUGIN_LIST})
+  list(APPEND LATE_LIBRARIES "${plugin}_plugin.dll")
+endforeach()
+load_when_used(${BINARY_NAME} ${LATE_LIBRARIES})
+load_when_used(desktop_webview_window_plugin flutter_windows.dll)
+load_when_used(media_kit_video_plugin libmpv-2.dll libEGL.dll libGLESv2.dll)
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
