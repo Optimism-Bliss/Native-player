@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:media_kit/generated/libmpv/bindings.dart' show mpv_event_id;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
@@ -39,6 +41,15 @@ class PlayerHost {
   /// only reports "auto" until the user picks a track, so the UI uses these.
   final ValueNotifier<ActiveTracks> active = ValueNotifier(const ActiveTracks());
 
+  /// mpv shows the first picture of a file, or the first one after a jump. Until then it only tells the place it is
+  /// going to, as if it were there.
+  Stream<void> get pictures => _pictures.stream;
+  final _pictures = StreamController<void>.broadcast();
+
+  /// Jumps this long need not end on the very frame asked for, the key frame before it is there much sooner. Short ones
+  /// stay exact: on a film with few key frames "10 seconds on" would end where it started.
+  static const roughFrom = Duration(seconds: 30);
+
   Future<String> prop(String name) => player.prop(name);
   Future<List<String>> props(List<String> names) => player.props(names);
 
@@ -57,8 +68,22 @@ class PlayerHost {
     }
   }
 
+  /// Makes the shared player before a film needs it: loading libmpv, its fonts and its video output takes longer than
+  /// opening the film. Not on a TV: Media3 makes one per film, and memory is short there. Not on iOS, where an app that
+  /// dies with the new library loaded goes back to the old one ([MpvLibrary.opening]).
+  static void warmUp() {
+    if (_instance != null || isTvDevice || Platform.isIOS) return;
+    final app = WidgetsBinding.instance.lifecycleState;
+    if (app == AppLifecycleState.paused || app == AppLifecycleState.detached) return;
+    get().then((_) {}, onError: (Object e) => appLog('player: $e'));
+    WidgetsBinding.instance.scheduleFrame(); // the video output is made after the next one
+  }
+
   @visibleForTesting
-  static set shared(PlayerHost? host) => _instance = host == null ? null : Future.value(host);
+  static set shared(PlayerHost? host) {
+    _instance = host == null ? null : Future.value(host);
+    _made = host != null;
+  }
 
   @visibleForTesting
   static Future<PlayerHost> createMedia3() async {
@@ -83,8 +108,12 @@ class PlayerHost {
   /// The shared player if one was created (quitting must not start libmpv).
   static Future<PlayerHost>? get existing => _instance;
 
+  /// It is there: until then there is nothing to stop.
+  static bool _made = false;
+
   /// Before the app ends: stops what is loaded, but never waits long for it.
   static Future<void> stopForQuit() async {
+    if (!_made) return;
     try {
       final host = await _instance?.timeout(const Duration(seconds: 1));
       await host?.player.stop().timeout(const Duration(seconds: 2));
@@ -156,8 +185,11 @@ class PlayerHost {
   }
 
   static Future<PlayerHost> _create() async {
+    final watch = Stopwatch()..start();
     MpvLibrary.ensureInitialized();
-    final fontsDir = await SubtitleFonts.prepare();
+    // files mpv reads once a film is open: made ready beside it
+    final fonts = SubtitleFonts.prepare(), cacheFolder = _cacheFolder();
+    final certificates = ownsVo ? TlsCa.prepare() : Future<String?>.value();
     final player = Player(
       configuration: const PlayerConfiguration(
         title: 'TorBox STRM',
@@ -232,12 +264,14 @@ class PlayerHost {
       }
     });
     final native = player.platform;
+    if (native is NativePlayer) native.roughFrom = roughFrom;
+    final fontsDir = await fonts;
     if (native is NativePlayer && fontsDir != null) await native.setProperty('sub-fonts-dir', fontsDir);
     if (native is NativePlayer && ownsVo) {
       // libmpv (mpv 0.42 / FFmpeg 9) verifies HTTPS certificates: give its TLS library a CA bundle (neither Android nor
       // iOS lets it read the system store). Without one every
       // https link fails, so fall back to no verification (the behaviour of the older libmpv) rather than no playback.
-      final ca = await TlsCa.prepare();
+      final ca = await certificates;
       if (ca != null) {
         await native.setProperty('tls-ca-file', ca);
         await native.setProperty('tls-verify', 'yes');
@@ -246,16 +280,15 @@ class PlayerHost {
       }
       appLog('player: tls ${ca != null ? 'verify (cacert.pem)' : 'không kiểm chứng chỉ'}');
     }
-    if (native is NativePlayer) {
+    final cacheDir = await cacheFolder;
+    if (native is NativePlayer && cacheDir != null) {
       // mpv's disk cache ("Failed to create file cache" on Android and Windows): a folder the app may write to
       try {
-        final cacheDir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}mpv-cache');
-        await cacheDir.create(recursive: true);
         // mpv 0.39+: demuxer-cache-dir (cache-dir is the old, deprecated name)
         try {
-          await native.setProperty('demuxer-cache-dir', cacheDir.path);
+          await native.setProperty('demuxer-cache-dir', cacheDir);
         } catch (_) {
-          await native.setProperty('cache-dir', cacheDir.path);
+          await native.setProperty('cache-dir', cacheDir);
         }
       } catch (e) {
         appLog('player: cache dir: $e');
@@ -269,6 +302,9 @@ class PlayerHost {
         'cache': 'yes',
         'network-timeout': '60',
         'stream-buffer-size': '4M',
+        // FFmpeg's own connections: without this the request waits until the server has confirmed the handshake, and
+        // that the server may put off for 40 ms
+        'stream-lavf-o': 'tcp_nodelay=1',
         // iOS takes the chip away from an app that leaves the screen: a few failed frames then are no reason to decode
         // the rest of the film with the CPU
         if (MpvLibrary.next) 'hwdec-software-fallback': '32',
@@ -306,8 +342,21 @@ class PlayerHost {
       await native.observeProperty('aid', (v) async => host.active.value = host.active.value.copyWith(audio: v));
       await native.observeProperty('sid', (v) async => host.active.value = host.active.value.copyWith(subtitle: v));
       await native.observeProperty('vid', (v) async => host.active.value = host.active.value.copyWith(video: v));
+      await native.observeEvent(mpv_event_id.MPV_EVENT_PLAYBACK_RESTART, (_) async => host._pictures.add(null));
     }
+    appLog('player: ready after ${watch.elapsedMilliseconds} ms');
+    _made = true;
     return host;
+  }
+
+  static Future<String?> _cacheFolder() async {
+    try {
+      final dir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}mpv-cache');
+      return (await dir.create(recursive: true)).path;
+    } catch (e) {
+      appLog('player: cache dir: $e');
+      return null;
+    }
   }
 }
 

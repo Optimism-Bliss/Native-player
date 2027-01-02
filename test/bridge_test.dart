@@ -4,7 +4,7 @@ import 'package:torbox_strm_player/settings.dart';
 
 void main() {
   test('every page message for the player is recognised, others are not', () {
-    for (final t in ['subs', 'subText', 'subSearch', 'subTr', 'subSync', 'alts', 'altUrl']) {
+    for (final t in ['subs', 'subText', 'subSearch', 'subTr', 'subSync', 'alts', 'altUrl', 'soon']) {
       expect(isPlayerMessage(t), isTrue, reason: t);
     }
     for (final t in ['play', 'mvList', 'caps', null, 1]) {
@@ -17,6 +17,14 @@ void main() {
     expect((ask.url, ask.token, ask.confirm, ask.error), (null, 't1', true, 'CHƯA được cache'));
     final link = AltUrl.parse({'key': 'abcdefgh1234', 'url': 'https://s.example/x/1.mkv', 'confirm': true});
     expect((link.confirm, link.token), (false, null), reason: 'a link needs no answer; an older page names no option');
+  });
+
+  test('a film likely to be played: asked for, and only through the stable links of the library', () {
+    final soon = parsePlayerMessage({'type': 'soon', 'v': 1, 'url': 'https://media.example/s/abcdefgh1234.mkv'});
+    expect((soon as FilmSoon).url.path, '/s/abcdefgh1234.mkv');
+    for (final bad in ['https://media.example/x/abcdefgh1234.mkv', 'https://media.example/film.mkv', 'file:///s/abcdefgh1234.mkv', null]) {
+      expect(() => parsePlayerMessage({'type': 'soon', 'url': bad}), throwsFormatException, reason: '$bad');
+    }
   });
 
   final https = Uri.parse('https://media.example/');

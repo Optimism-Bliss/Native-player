@@ -4,12 +4,13 @@
 /// libmpv 0.3x reports no DV profile and Media3 reports only `dvhe.PP.LL` (no base-layer
 /// compatibility id), but the id is what tells "HDR10-compatible base layer" (P7, P8.1) from "no
 /// compatible layer" (P5): it sits in the `dvcC`/`dvvC` record of MP4 and in the
-/// BlockAdditionMapping of Matroska. Plain files return null. Costs one ranged request of at most
-/// 1 MB (+ the `moov` box when an MP4 keeps it at the end).
+/// BlockAdditionMapping of Matroska. Plain files return null. Costs one ranged request of 64 KB, a second one
+/// when an MP4 keeps its `moov` box at the end (never the whole box: the tables of a long film are megabytes).
 library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'dovi_config.dart';
@@ -65,7 +66,9 @@ class HttpRangeSource implements RangeSource {
       final out = BytesBuilder(copy: false);
       await for (final chunk in res.timeout(timeout)) {
         out.add(chunk);
-        if (out.length >= length) break; // a server that ignores Range sends 200: stop at what is needed
+        // a server that ignores Range sends the whole film: stop at what is needed. A piece asked for is read to its
+        // end, which keeps the connection for the next one.
+        if (out.length >= length && res.statusCode != 206) break;
       }
       final all = out.takeBytes();
       return all.length > length ? Uint8List.sublistView(all, 0, length) : all;
@@ -77,60 +80,94 @@ class HttpRangeSource implements RangeSource {
   void close() => _client?.close(force: true);
 }
 
+/// Enough for nearly every file, and there after two or three round trips: a new connection starts slowly.
+const _firstBytes = 64 << 10;
 const _headBytes = 1 << 20;
-const _maxMoov = 16 << 20;
 
 /// The file's Dolby Vision record, or null (not DV, not readable, container not understood). [onVideo] is given what the
 /// same header says about the picture, for HEVC and H.264.
 Future<DoviConfig?> probeDolbyVision(RangeSource src, {void Function(VideoConfig)? onVideo}) async {
-  final head = await src.read(0, _headBytes);
+  var head = await src.read(0, _firstBytes);
   if (head == null || head.length < 12) return null;
   if (head[0] == 0x1A &&
       head[1] == 0x45 &&
       head[2] == 0xDF &&
       head[3] == 0xA3) {
+    if (head.length >= _firstBytes && !_tracksWithin(head)) {
+      final more = await src.read(_firstBytes, _headBytes - _firstBytes);
+      if (more != null) head = (BytesBuilder(copy: false)..add(head)..add(more)).takeBytes();
+    }
     return doviFromMatroska(head, onVideo: onVideo);
   }
-  if (_fourcc(head, 4) == 'ftyp') return _probeMp4(src, head, onVideo);
+  if (_fourcc(head, 4) == 'ftyp') return _Mp4(src, head, onVideo).probe();
   return null;
 }
 
 // ---- MP4 ---------------------------------------------------------------------------------------
 
-Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head, void Function(VideoConfig)? onVideo) async {
-  var offset = 0;
-  var buf = head;
-  var bufStart = 0;
-  for (var hops = 0; hops < 12; hops++) {
-    final rel = offset - bufStart;
-    if (rel < 0 || rel + 8 > buf.length) {
-      final next = await src.read(offset, 16);
-      if (next == null || next.length < 8) return null;
-      buf = next;
-      bufStart = offset;
-      continue;
+/// Goes from box to box, reading only what it steps on.
+class _Mp4 {
+  _Mp4(this._src, this._buf, this._onVideo);
+
+  final RangeSource _src;
+  final void Function(VideoConfig)? _onVideo;
+  Uint8List _buf;
+  int _bufAt = 0;
+  int _reads = 0;
+
+  Future<DoviConfig?> probe() async {
+    var at = 0;
+    for (var hops = 0; hops < 12; hops++) {
+      final h = await _header(at);
+      if (h == null) return null;
+      final (type, headerLen, size) = h;
+      if (type == 'moov') return (await _walk(at + headerLen, size == 0 ? null : at + size))?.dovi;
+      if (size == 0) return null; // 0: to the end of the file
+      at += size;
     }
-    final h = _boxHeader(buf, rel);
-    if (h == null) return null;
-    final (type, headerLen, size) = h;
-    final total = size == 0 ? null : size; // 0: to the end of the file
-    if (type == 'moov') {
-      if (total == null || total > _maxMoov) return null;
-      final end = rel + total;
-      final Uint8List moov;
-      if (end <= buf.length) {
-        moov = Uint8List.sublistView(buf, rel, end);
-      } else {
-        final got = await src.read(offset, total);
-        if (got == null || got.length < total) return null;
-        moov = got;
-      }
-      return doviFromMoov(moov, onVideo: onVideo);
-    }
-    if (total == null) return null;
-    offset += total;
+    return null;
   }
-  return null;
+
+  /// trak → mdia → minf → stbl → stsd of the first track with a picture, null when there is none up to [end].
+  Future<({DoviConfig? dovi})?> _walk(int start, int? end) async {
+    var at = start;
+    while (end == null || at + 8 <= end) {
+      final h = await _header(at);
+      if (h == null) return null;
+      final (type, headerLen, size) = h;
+      if (size == 0) return null;
+      switch (type) {
+        case 'trak' || 'mdia' || 'minf' || 'stbl':
+          final found = await _walk(at + headerLen, at + size);
+          if (found != null) return found;
+        case 'stsd':
+          // version/flags (4) + entry count (4), then the sample entries as boxes
+          final entries = await _bytes(at + headerLen + 8, size - headerLen - 8);
+          if (entries == null) return null;
+          final (video, dovi) = _sampleEntries(entries, 0, entries.length, _onVideo);
+          if (video) return (dovi: dovi);
+      }
+      at += size;
+    }
+    return null;
+  }
+
+  Future<(String, int, int)?> _header(int at) async {
+    final b = await _bytes(at, 16) ?? await _bytes(at, 8);
+    return b == null ? null : _boxHeader(b, 0);
+  }
+
+  Future<Uint8List?> _bytes(int at, int length) async {
+    if (length <= 0 || length > _headBytes) return null;
+    final have = at - _bufAt;
+    if (have >= 0 && have + length <= _buf.length) return Uint8List.sublistView(_buf, have, have + length);
+    if (++_reads > 8) return null;
+    final got = await _src.read(at, max(length, _firstBytes));
+    if (got == null || got.isEmpty) return null;
+    _buf = got;
+    _bufAt = at;
+    return got.length < length ? null : Uint8List.sublistView(got, 0, length);
+  }
 }
 
 /// (type, header length, total size) of the box at [at].
@@ -150,43 +187,16 @@ Future<DoviConfig?> _probeMp4(RangeSource src, Uint8List head, void Function(Vid
   return (type, headerLen, size);
 }
 
-/// Walks moov → trak → mdia → minf → stbl → stsd → sample entries → dvcC/dvvC.
-DoviConfig? doviFromMoov(Uint8List moov, {void Function(VideoConfig)? onVideo}) {
-  DoviConfig? walk(int start, int end, int depth) {
-    var at = start;
-    while (at + 8 <= end) {
-      final h = _boxHeader(moov, at);
-      if (h == null) return null;
-      final (type, hl, size) = h;
-      final boxEnd = size == 0 ? end : at + size;
-      if (boxEnd > end || boxEnd <= at) return null;
-      switch (type) {
-        case 'moov' || 'trak' || 'mdia' || 'minf' || 'stbl':
-          if (depth < 8) {
-            final r = walk(at + hl, boxEnd, depth + 1);
-            if (r != null) return r;
-          }
-        case 'stsd':
-          // version/flags (4) + entry count (4), then the sample entries as boxes
-          final r = _sampleEntries(moov, at + hl + 8, boxEnd, onVideo);
-          if (r != null) return r;
-      }
-      at = boxEnd;
-    }
-    return null;
-  }
-
-  return walk(0, moov.length, 0);
-}
-
-DoviConfig? _sampleEntries(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
+/// Whether a picture is described there, and its Dolby Vision record.
+(bool, DoviConfig?) _sampleEntries(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
   var at = start;
+  var video = false;
   while (at + 8 <= end) {
     final h = _boxHeader(b, at);
-    if (h == null) return null;
+    if (h == null) break;
     final (type, hl, size) = h;
     final entryEnd = size == 0 ? end : at + size;
-    if (entryEnd > end || entryEnd <= at) return null;
+    if (entryEnd > end || entryEnd <= at) break;
     // visual sample entry: 78 bytes of fixed fields, then child boxes
     final childStart = at + hl + 78;
     if (const {
@@ -202,6 +212,7 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end, void Function(VideoC
           'dav1',
         }.contains(type) &&
         childStart < entryEnd) {
+      video = true;
       DoviConfig? dovi;
       var c = childStart;
       while (c + 8 <= entryEnd) {
@@ -217,11 +228,11 @@ DoviConfig? _sampleEntries(Uint8List b, int start, int end, void Function(VideoC
         }
         c += csize;
       }
-      if (dovi != null) return dovi;
+      if (dovi != null) return (true, dovi);
     }
     at = entryEnd;
   }
-  return null;
+  return (video, null);
 }
 
 // ---- Matroska ----------------------------------------------------------------------------------
@@ -257,6 +268,20 @@ DoviConfig? doviFromMatroska(Uint8List b, {void Function(VideoConfig)? onVideo})
     at = e.end;
   }
   return null;
+}
+
+/// Whether the whole track list is in [b].
+bool _tracksWithin(Uint8List b) {
+  final hdr = _ebmlElement(b, 0, b.length);
+  final seg = hdr == null ? null : _ebmlElement(b, hdr.end, b.length);
+  var at = seg == null || seg.id != _idSegment ? b.length : seg.dataStart;
+  while (at < b.length) {
+    final e = _ebmlElement(b, at, b.length);
+    if (e == null) return false;
+    if (e.id == _idTracks) return e.end <= b.length;
+    at = e.end;
+  }
+  return false;
 }
 
 DoviConfig? _scanTracks(Uint8List b, int start, int end, void Function(VideoConfig)? onVideo) {
