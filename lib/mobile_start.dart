@@ -95,6 +95,7 @@ Future<void> _afterwards() async {
   await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
   StartMarks.add('khung đầu');
   await EmbeddedPage.settled;
+  await Future<void>.delayed(const Duration(milliseconds: 700));
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
   if (Platform.isAndroid) {
     // which build runs where, how much RAM is free, and why the previous run ended
