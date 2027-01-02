@@ -45,7 +45,9 @@ class _Mpv extends Fake implements NativePlayer {
 class _Video extends Fake implements VideoController {
   final sizes = <(int, int)?>[];
   @override
-  Future<void> setOutputSize((int, int)? size) async => sizes.add(size);
+  Future<void> setOutputSize((int, int)? size) async {
+    if (sizes.isEmpty || sizes.last != size) sizes.add(size); // the same size again is nothing to do
+  }
 }
 
 class _Session extends Fake implements PlaybackController {
@@ -129,11 +131,11 @@ void main() {
       await settle();
       await Future.wait([c.setOutputSize(null), c.setPadAspect(16 / 9)]);
       await settle();
-      expect(c.rect.value!.size, const Size(1280, 720));
       await Future.wait([c.setPadAspect(1.6), c.setOutputSize((2560, 1600))]);
       await settle();
+      // one resize each way, whichever is set first, and never a new surface: that reopens the decoder
+      expect(surfaces, ['1280x720', '2560x1600']);
       expect(c.rect.value!.size, const Size(2560, 1600));
-      expect(surfaces.any((s) => s.contains('mới')), isFalse); // never a new surface: that reopens the decoder
     });
   });
 
@@ -142,6 +144,24 @@ void main() {
       expect(PictureSession.outputSize(const Size(2560, 1440)), (2560, 1440));
       expect(PictureSession.outputSize(const Size(1365.3, 767)), (1366, 768));
       expect(PictureSession.outputSize(Size.zero), isNull);
+    });
+
+    test('cửa sổ nhỏ: chờ trang đổi cỡ xong rồi mới đổi cỡ vẽ', () async {
+      final c = _Session(player);
+      final s = PictureSession(c);
+      const full = Size(1600, 720), window = Size(394, 222);
+      s.place(full, small: false);
+      s.place(full, small: true); // announced, not laid out yet
+      await settle();
+      expect(c.video.sizes, [(1600, 720)]);
+      s.place(window, small: true);
+      s.place(const Size(500, 281), small: true); // pinched
+      await settle();
+      s.place(const Size(500, 281), small: false); // the end of it, announced
+      s.place(full, small: false);
+      await settle();
+      expect(c.video.sizes, [(1600, 720), null, (1600, 720)]);
+      s.dispose();
     });
 
     test('không bật làm nét thì mpv vẫn vẽ ở cỡ màn hình, đóng phim không đổi lại', () async {
@@ -156,7 +176,7 @@ void main() {
       expect(mpv.written.where((p) => p.$1 == 'scale'), isEmpty);
       s.dispose();
       await settle();
-      expect(c.video.sizes.toSet(), {(2560, 1440)});
+      expect(c.video.sizes, [(2560, 1440)]);
     });
   });
 }
