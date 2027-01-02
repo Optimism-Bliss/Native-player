@@ -1,4 +1,42 @@
-{"builds": [{"name": "goc", "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05", "args": "", "env": ""}],
- "runs": [{"name": "a14", "api": 34, "cold": 14, "warm": 5, "apps": "goc", "video": "1"},
-          {"name": "a11", "api": 30, "cold": 10, "warm": 5, "apps": "goc"},
-          {"name": "a14-2nhan", "api": 34, "cores": 2, "ram": "2048M", "cold": 10, "warm": 4, "apps": "goc"}]}
+{
+ "builds": [
+  {
+   "name": "goc",
+   "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05",
+   "args": "",
+   "env": ""
+  },
+  {
+   "name": "moi",
+   "ref": "4bfb7a33cca1d2e7d530bb29a4a8b082d73abfa3",
+   "args": "",
+   "env": ""
+  }
+ ],
+ "runs": [
+  {
+   "name": "a14",
+   "api": 34,
+   "cold": 12,
+   "warm": 5,
+   "apps": "goc moi",
+   "video": "1"
+  },
+  {
+   "name": "a11",
+   "api": 30,
+   "cold": 10,
+   "warm": 5,
+   "apps": "goc moi"
+  },
+  {
+   "name": "a14-2nhan",
+   "api": 34,
+   "cores": 2,
+   "ram": "2048M",
+   "cold": 10,
+   "warm": 4,
+   "apps": "goc moi"
+  }
+ ]
+}
