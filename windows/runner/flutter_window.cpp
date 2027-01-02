@@ -89,7 +89,9 @@ bool FlutterWindow::OnCreate() {
   // that keeps this thread and a good part of the processor busy just when the
   // browser needs both (side by side, the page came 100 ms later). While the
   // server answers there is time for the engine.
-  HANDLE read = ReadAhead();
+  wchar_t doc[2] = L"1";  // EXPERIMENT
+  ::GetEnvironmentVariableW(L"TBS_DOC", doc, 2);
+  HANDLE read = doc[0] == L'1' ? ReadAhead() : nullptr;
   g_main = this;
   const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
   dww_set_composer(&composer);
@@ -106,6 +108,9 @@ bool FlutterWindow::OnCreate() {
   RedrawWindow(GetHandle(), nullptr, nullptr,
                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
   Mark("window");
+  if (doc[0] == L'2') {
+    read = ReadAhead();
+  }
   // Not for long after the PC has just been started. Without |read| the engine
   // would only wait for the disk.
   Await(page ? &g_asked : nullptr, 1000, read);

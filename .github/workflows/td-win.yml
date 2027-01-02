@@ -4,20 +4,25 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  check:
-    runs-on: ubuntu-24.04
+  ti-le:
+    strategy: { fail-fast: false, matrix: { ti_le: [125, 150] } }
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter pub get && flutter analyze && flutter test
+      - uses: actions/download-artifact@v4
+        with: { name: app-moi, path: app, run-id: 53347236949, github-token: '${{ github.token }}' }
+      - shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 2
+          python tool/win_start/dpi.py ${{ matrix.ti_le }}
+          Start-Sleep 2
+          python tool/win_start/kiem.py app/TorBoxSTRM.exe shots phim ket_noi khong_may khac_ban mat_mang co_gian cham
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'ti-le-${{ matrix.ti_le }}', path: shots }
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: app-moi, target: lib/main.dart }
-          - { name: app-chon, target: tool/win_probe/picker.dart }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -26,68 +31,23 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - run: flutter config --no-analytics --enable-windows-desktop
-      - run: flutter build windows --release -t ${{ matrix.target }}
+      - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: '${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
-  kiem:
+        with: { name: app-doc, path: build/windows/x64/runner/Release, retention-days: 5 }
+  doc:
     needs: build
+    strategy: { fail-fast: false, matrix: { may: [1, 2, 3] } }
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app }
+        with: { name: app-doc, path: app/truoc }
       - shell: pwsh
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          python tool/win_start/kiem.py app/TorBoxSTRM.exe shots
+          Copy-Item -Recurse app/truoc app/am; Copy-Item -Recurse app/truoc app/khong; Copy-Item -Recurse app/truoc app/sau; $env:OTHER = 'app/am/TorBoxSTRM.exe'
+          python tool/win_start/drive.py out boot 8 'truoc=app/truoc/TorBoxSTRM.exe?TBS_DOC=1' 'khong=app/khong/TorBoxSTRM.exe?TBS_DOC=0' 'sau=app/sau/TorBoxSTRM.exe?TBS_DOC=2'
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: kiem, path: shots }
-  ketnoi:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app/cu, run-id: 53345471751, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app/moi }
-      - shell: pwsh
-        run: |
-          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          foreach ($i in 1..5) { foreach ($b in 'cu', 'moi') { python tool/win_start/kiem.py "app/$b/TorBoxSTRM.exe" "shots/$b-$i" ket_noi | Select-String 'KN|HỎNG' } }
-          exit 0
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: ketnoi, path: shots }
-  chon:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 25
-    env: { PROBE_RENDERER: auto }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: clips, path: work, run-id: 53344836796, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: app-chon, path: app }
-      - shell: pwsh
-        run: |
-          pip install -q pillow
-          New-Item -ItemType Directory -Force out | Out-Null
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
-          $h = Start-Process python -ArgumentList 'tool/win_probe/host.py','work','out','win' -PassThru -NoNewWindow
-          Start-Sleep 3
-          $p = Start-Process (Resolve-Path app/TorBoxSTRM.exe).Path -PassThru; $null = $p.Handle
-          $end = (Get-Date).AddMinutes(12)
-          while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path out/done)) { Start-Sleep 2 }
-          if (Test-Path out/done) { $p.WaitForExit(20000) | Out-Null }
-          if ($p.HasExited) { "exit code $($p.ExitCode)" } else { "STILL RUNNING"; Stop-Process -Id $p.Id }
-          Stop-Process -Id $h.Id
-          Get-Content out/probe.log -ErrorAction SilentlyContinue | Select-String 'FAIL|SUMMARY'
-          if (-not (Test-Path out/done) -or $p.ExitCode -ne 0) { exit 1 }
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: chon, path: out }
+        with: { name: 'doc-${{ matrix.may }}', path: out }

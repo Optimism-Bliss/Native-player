@@ -6,7 +6,7 @@ from PIL import ImageGrab
 
 exe, out = os.path.abspath(sys.argv[1]), sys.argv[2]; only = sys.argv[3:]
 os.makedirs(out, exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
-u = ctypes.WinDLL('user32', use_last_error=True); u.SetProcessDPIAware()
+u = ctypes.WinDLL('user32', use_last_error=True); u.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]; u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 u.FindWindowExW.argtypes = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]; u.FindWindowExW.restype = w.HWND
 u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
 W, H = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
@@ -239,7 +239,7 @@ def co_gian(c):
     prefs(); p = start(c); see(BLUE, 60); close(p); p = start(c); see(BLUE); until(lambda: said('bridge?true'), 10); time.sleep(1); h = windows(p.pid)[0][0]
     for name, f in (('thu về cỡ thường', lambda: u.ShowWindow(h, 9)), ('kéo nhỏ', lambda: u.SetWindowPos(h, None, 60, 40, 820, 560, 4)), ('phóng to', lambda: u.ShowWindow(h, 3))):
         f(); time.sleep(.06); q = u.FindWindowExW(h, None, 'WebviewWindow', None); a = rect(q); b = w.RECT(); u.GetClientRect(h, ctypes.byref(b)); o = w.POINT(0, 0); u.ClientToScreen(h, ctypes.byref(o))
-        check(c, name, a == (o.x, o.y + 32, o.x + b.right, o.y + b.bottom), (a, (o.x, o.y, b.right, b.bottom)))
+        check(c, name, a == (o.x, o.y + round(32 * u.GetDpiForWindow(h) / 96), o.x + b.right, o.y + b.bottom), (a, (o.x, o.y, b.right, b.bottom)))
         time.sleep(.5); shot(f'{c}-{name}')
     close(p)
 
