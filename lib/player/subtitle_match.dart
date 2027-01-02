@@ -9,9 +9,11 @@ final _spaces = RegExp(r'\s+');
 
 /// The lines of a subtitle file to pick from: plain text on one line each, in order. A line cut into several with the
 /// same text (ASS effects) counts once.
-List<SubtitleCue> linesToPick(String subtitle) {
+List<SubtitleCue> linesToPick(String subtitle) => tidyLines(readSubtitle(subtitle));
+
+List<SubtitleCue> tidyLines(List<SubtitleCue> cues) {
   final out = <SubtitleCue>[];
-  for (final c in readSubtitle(subtitle)) {
+  for (final c in cues) {
     final text = c.text.replaceAll(_tags, '').replaceAll(_spaces, ' ').trim();
     if (text.isEmpty) continue;
     final last = out.lastOrNull;

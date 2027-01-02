@@ -30,9 +30,14 @@
 	<string>Quét mã QR để ghép TV, đăng nhập TV và nhập mã máy chủ.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>TorBox STRM kết nối với máy chủ và TV trong mạng nhà bạn.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>torboxstrm.episodes</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

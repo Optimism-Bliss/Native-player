@@ -12,8 +12,9 @@ import '../subtitle_match.dart';
 /// on from just before it.
 Future<void> showSubtitleMatchSheet(BuildContext context, PlaybackController c) async {
   final film = c.current.key;
-  final lines = await c.subtitleLines();
-  if (lines.isEmpty) return c.say('Không đọc được từng câu của phụ đề này');
+  // inside the film: read once it is stopped at the line
+  final lines = c.onlyLinesAround ? null : await c.subtitleLines();
+  if (lines != null && lines.isEmpty) return c.say('Không đọc được từng câu của phụ đề này');
   if (!context.mounted) return;
   var resume = false;
   final picked = await showModalBottomSheet<(Duration, Duration)>(
@@ -32,7 +33,8 @@ Future<void> showSubtitleMatchSheet(BuildContext context, PlaybackController c) 
 class _MatchSheet extends StatefulWidget {
   const _MatchSheet({required this.c, required this.lines, required this.onHold});
   final PlaybackController c;
-  final List<SubtitleCue> lines;
+  /// Null: read at the place the film is stopped at.
+  final List<SubtitleCue>? lines;
 
   /// Whether the film was stopped here and has to go on afterwards.
   final ValueChanged<bool> onHold;
@@ -52,7 +54,10 @@ class _MatchSheetState extends State<_MatchSheet> {
   /// Position when the finger went down, before the button counts as pressed.
   Duration? _down;
   SubtitleMatch? _match;
-  bool _held = false;
+  bool _held = false, _reading = false;
+
+  /// Why there is nothing to pick from.
+  String? _problem;
 
   @override
   void initState() {
@@ -74,6 +79,7 @@ class _MatchSheetState extends State<_MatchSheet> {
   }
 
   Future<void> _heard() async {
+    if (_reading) return;
     final playing = c.player.state.playing;
     var at = _down ?? _now;
     _down = null;
@@ -81,11 +87,30 @@ class _MatchSheetState extends State<_MatchSheet> {
       at -= SubtitleMatch.reaction * c.player.state.rate;
       _held = true;
       widget.onHold(true);
-      unawaited(c.player.pause());
+      final paused = c.player.pause();
+      widget.lines == null ? await paused : unawaited(paused);
+    }
+    var lines = widget.lines;
+    if (lines == null) {
+      if (!mounted) return;
+      setState(() {
+        _reading = true;
+        _problem = null;
+      });
+      try {
+        lines = await c.subtitleLines();
+      } finally {
+        if (mounted) setState(() => _reading = false);
+      }
+      if (!mounted) return;
+      if (lines.isEmpty) {
+        setState(() => _problem = 'Chưa có câu nào quanh đây. Xem thêm một đoạn rồi thử lại.');
+        return _again();
+      }
     }
     final (scale, delay) = await c.subtitleTiming();
     if (!mounted) return;
-    setState(() => _match = SubtitleMatch(lines: widget.lines, heardAt: at.isNegative ? Duration.zero : at, scale: scale, delay: delay));
+    setState(() => _match = SubtitleMatch(lines: lines!, heardAt: at.isNegative ? Duration.zero : at, scale: scale, delay: delay));
   }
 
   void _again() {
@@ -110,6 +135,7 @@ class _MatchSheetState extends State<_MatchSheet> {
           Text('Khớp theo câu đang nghe', style: text.titleMedium),
           const SizedBox(height: 4),
           Text('Nhân vật vừa bắt đầu nói một câu thì bấm ngay. Phim tạm dừng để bạn chọn câu đó trong phụ đề.', style: text.bodyMedium),
+          if (_problem case final problem?) ...[const SizedBox(height: 4), Text(problem, style: text.bodyMedium)],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

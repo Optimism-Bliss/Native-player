@@ -37,6 +37,9 @@ class Pip {
   /// Called when the user closes the small window (playback should stop).
   static VoidCallback? onDismissed;
 
+  /// Android: the screen went off with the film in the small window. Android 12 stops the app only seconds later.
+  static VoidCallback? onScreenOff;
+
   /// iOS: skip buttons of the small window.
   static ValueChanged<Duration>? onSkip;
   static bool _handler = false;
@@ -55,6 +58,8 @@ class Pip {
       case 'pip':
         active.value = a['on'] == true;
         if (a['dismissed'] == true) onDismissed?.call();
+      case 'screenOff':
+        onScreenOff?.call();
       case 'play': // iOS: the window's own button
         await (a['on'] == true ? _player?.play() : _player?.pause());
       case 'skip':
@@ -140,6 +145,7 @@ class Pip {
   static Future<void> release() async {
     _wanted = null;
     onDismissed = null;
+    onScreenOff = null;
     onSkip = null;
     for (final s in _subs) {
       unawaited(s.cancel());

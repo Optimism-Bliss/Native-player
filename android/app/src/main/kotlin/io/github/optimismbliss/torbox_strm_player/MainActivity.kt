@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
         if (tvSurface) TransparencyMode.transparent else super.getTransparencyMode()
 
     override fun onDestroy() {
+        watchScreen(false)
         media3?.release()
         media3 = null
         sound?.give()
@@ -100,6 +101,11 @@ class MainActivity : FlutterActivity() {
         controls = MediaControls(applicationContext, controlsChannel).also {
             controlsChannel.setMethodCallHandler(it)
             PlayService.controls = it
+        }
+        // "Báo tập mới" (EpisodeNews.kt)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/news").setMethodCallHandler { call, result ->
+            if (call.method == "start") askForNotifications()
+            EpisodeNews.handle(applicationContext, call, result)
         }
         // HDR10 / Dolby Vision: what the display and the decoders of this device offer (HdrSupport.kt) —
         // the Dart side (lib/player/hdr) picks the pipeline from it, on phones as well as TVs.
@@ -224,6 +230,23 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// Listens for the screen going off while the film is in the small window: Android 12 stops the app only seconds later.
+    private var screenOff: android.content.BroadcastReceiver? = null
+
+    private fun watchScreen(on: Boolean) {
+        if (on == (screenOff != null)) return
+        screenOff = if (on) {
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context, intent: Intent) {
+                    pipChannel?.invokeMethod("screenOff", emptyMap<String, Any>())
+                }
+            }.also { registerReceiver(it, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)) }
+        } else {
+            unregisterReceiver(screenOff)
+            null
+        }
+    }
+
     private var started = false
 
     override fun onStart() {
@@ -245,6 +268,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        watchScreen(isInPictureInPictureMode)
         // closed from the small window (swiped away / ✕): the activity is stopped, playback should stop too
         val dismissed = !isInPictureInPictureMode && !started
         pipChannel?.invokeMethod("pip", mapOf("on" to isInPictureInPictureMode, "dismissed" to dismissed))
@@ -258,8 +282,8 @@ class MainActivity : FlutterActivity() {
 
     private fun pairLink(intent: Intent?): String? {
         val data = intent?.data ?: return null
-        // pair (phone ↔ TV), connect (server code), device (approve a TV's login)
-        return if (data.scheme == "torboxstrm" && data.host in setOf("pair", "connect", "device")) data.toString() else null
+        // pair (phone ↔ TV), connect (server code), device (approve a TV's login), show (notification of a new episode)
+        return if (data.scheme == "torboxstrm" && data.host in setOf("pair", "connect", "device", "show")) data.toString() else null
     }
 
     private fun pressKey(name: String): Boolean {

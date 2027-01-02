@@ -133,9 +133,6 @@ class SubtitleTiming {
   Timer? _poll;
   int _req = 0;
 
-  /// Id of the subtitle whose correction is on, to undo it for another one.
-  String? _corrected;
-
   Future<void> start(ServerSubtitle source, {bool audio = false}) async {
     _source = source;
     state.value = SubtitleSyncState(source: source, state: 'running', step: 'Bắt đầu…');
@@ -166,7 +163,6 @@ class SubtitleTiming {
       default:
         await correct(m.scale, m.offset);
         if (_source != src) return;
-        _corrected = src.id;
         state.value = SubtitleSyncState(
           source: src,
           state: 'done',
@@ -184,15 +180,12 @@ class SubtitleTiming {
   }
 
   /// Subtitle [id] goes on screen (null = none of the server's): anything found for another one is dropped.
-  Future<void> switchedTo(String? id) async {
+  void switchedTo(String? id) {
     if (_source == null || _source!.id == id) return;
     _poll?.cancel();
     _source = null;
     _req++;
     state.value = null;
-    if (_corrected == null) return;
-    _corrected = null;
-    await correct(1, Duration.zero);
   }
 
   /// Nothing more is asked; answers still on their way are dropped.

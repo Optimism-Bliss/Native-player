@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../news/episode_news.dart';
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'media_controls.dart';
@@ -275,9 +276,12 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               ),
             if (MediaControls.needed)
               _choices<LockControls>(
-                'Điều khiển ngoài màn hình khoá',
-                'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
-                    'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
+                Platform.isWindows ? 'Phím media và bảng âm lượng' : 'Điều khiển ngoài màn hình khoá',
+                Platform.isWindows
+                    ? 'Phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim. Ẩn tên phim: '
+                          'bảng đó không cho biết bạn đang xem gì.'
+                    : 'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
+                          'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
                 [for (final v in LockControls.values) (v, v.label)],
                 PlayerSettings.lockControls,
                 (v) {
@@ -285,6 +289,18 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                   MediaControls.refresh();
                 },
                 icon: IconsaxPlusLinear.lock_1,
+              ),
+            if (EpisodeNews.available)
+              _switch(
+                'Báo tập mới',
+                'Bộ đang theo dõi hoặc xem gần đây có tập mới trong kho thì máy hiện thông báo, kể cả khi app đang đóng. Hỏi '
+                    'máy chủ vài giờ một lần.',
+                EpisodeNews.on,
+                (v) async {
+                  await EpisodeNews.setOn(v);
+                  if (mounted) setState(() {});
+                },
+                icon: IconsaxPlusLinear.notification,
               ),
           ],
           if (tv) ...[

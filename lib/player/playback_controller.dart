@@ -10,12 +10,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../bridge.dart';
 import '../util/tv_mode.dart';
 import '../cast/dlna/session.dart';
+import 'embedded_lines.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
 import 'real_tracks.dart';
 import 'subtitle_cues.dart';
 import 'subtitle_match.dart';
+import 'subtitle_shifts.dart';
 import 'subtitle_state.dart';
 import 'subtitle_style.dart';
 import 'subtitle_tools.dart';
@@ -261,6 +263,7 @@ class PlaybackController {
             _scaleResume(d);
             appLog('play: file opened after $_t');
             if (!_fileLoaded.isCompleted) _fileLoaded.complete(true);
+            _checkShift();
             if (PlayerSettings.clearVoice && !_filtersOn) unawaited(applyAudioFilters());
             unawaited(_readChapters());
           }
@@ -285,6 +288,9 @@ class PlaybackController {
           if (done && error.value == null && _point.opened) _onCompleted();
         }),
       );
+    _subs.add(player.stream.tracks.listen((_) => _checkShift()));
+    active.addListener(_checkShift);
+    serverSubtitleId.addListener(_checkShift);
     final link = page;
     if (link != null) _subs.add(link.incoming.listen(_onPageMessage));
     // nhịp đồng bộ khi đang phát (máy chủ chịu tải nhẹ: ~3 request / phút / người xem)
@@ -487,7 +493,7 @@ class PlaybackController {
     serverSubtitleId.value = null;
     // both belong to the previous file's subtitle
     translator.stop();
-    await timing.switchedTo(null);
+    timing.switchedTo(null);
     chapterCount.value = 0;
     if (search.value.key != item.key) search.value = const SubtitleSearchState();
     _serverTitle = null;
@@ -948,14 +954,21 @@ class PlaybackController {
     if (_disposed || generation != _openGeneration) return;
     appLog('subs: "${sub.label}" loaded after $_t');
     translator.stop();
-    await timing.switchedTo(sub.id);
+    timing.switchedTo(sub.id);
     // Tracks loaded from the server are recognised by their title.
     _serverTitle = sub.label;
     _serverTitles.add(sub.label);
     _subTexts[sub.id] = sub.text;
-    await player.setSubtitleTrack(SubtitleTrack.data(sub.text, title: sub.label, language: sub.language));
+    _switching++;
+    var moved = SubtitleShift.none;
+    try {
+      moved = await _useShift(_shiftId(sub.id));
+      await player.setSubtitleTrack(SubtitleTrack.data(sub.text, title: sub.label, language: sub.language));
+    } finally {
+      _switching--;
+    }
     serverSubtitleId.value = sub.id;
-    _say('Đã bật phụ đề: ${sub.label}');
+    _say('Đã bật phụ đề: ${sub.label}${moved == SubtitleShift.none ? '' : ' (${_asLastTime(moved)})'}');
   }
 
   Timer? _noticeTimer;
@@ -1061,7 +1074,7 @@ class PlaybackController {
   Future<void> _forgetServerSubtitle() async {
     serverSubtitleId.value = null;
     translator.stop();
-    await timing.switchedTo(null);
+    timing.switchedTo(null);
   }
 
   // ---------------- subtitle translation and timing (subtitle_tools.dart) ----------------
@@ -1152,14 +1165,92 @@ class PlaybackController {
     }
   }
 
-  /// t' = scale·t + offset → mpv: sub-speed = scale, sub-delay = offset.
-  Future<void> _correctTiming(double scale, Duration offset) => player.setProps({
-    'sub-speed': scale.toStringAsFixed(6),
-    'sub-delay': (offset.inMilliseconds / 1000).toStringAsFixed(3),
+  Future<void> _correctTiming(double scale, Duration offset) async {
+    await _moveSubtitle(SubtitleShift(scale: scale, delay: offset));
+    await _rememberShift();
+  }
+
+  /// t' = scale·t + delay → mpv: sub-speed = scale, sub-delay = delay.
+  Future<void> _moveSubtitle(SubtitleShift s) => player.setProps({
+    'sub-speed': s.scale.toStringAsFixed(6),
+    'sub-delay': (s.delay.inMilliseconds / 1000).toStringAsFixed(3),
   });
 
-  /// Whether the text of the subtitle on screen is at hand: a server / device one, or the file of a downloaded film.
-  bool get canMatchSubtitle => player.canMoveSubtitle && (_serverSubtitleOn || _fileSubtitleOn != null);
+  /// Film and subtitle the shift in use belongs to (subtitle_shifts.dart).
+  (String, String)? _shiftOf;
+
+  /// A server subtitle is being put on: what is on screen meanwhile does not count.
+  int _switching = 0;
+
+  /// The same film in another version has other timing.
+  String get _shiftFilm {
+    final other = _urlOverride[current.key];
+    return other == null ? current.key : '${current.key}|${other.path}';
+  }
+
+  /// An AI translation moves along with its source.
+  static String _shiftId(String id) => id.startsWith(_trPrefix) ? id.substring(_trPrefix.length) : id;
+
+  /// The subtitle on screen; null when there is none, or not yet known which.
+  String? get _shiftIdNow {
+    if (!_loadedLogged || _switching > 0) return null;
+    if (serverSubtitleId.value case final id?) return _serverSubtitleOn ? _shiftId(id) : null;
+    final t = active.value.subtitleOf(player.state.tracks);
+    if (t == null || _serverTitles.contains(t.title)) return null;
+    // its number tells apart those with the same name; server subtitles come and go
+    final own = player.state.tracks.subtitle.where((x) => !_serverTitles.contains(x.title)).toList();
+    return 'in:${t.language ?? ''}|${t.title ?? ''}|${own.indexOf(t)}';
+  }
+
+  /// Another subtitle may be on screen: it goes where it was moved to last time, else where the file has it.
+  void _checkShift() {
+    if (_disposed) return;
+    final id = _shiftIdNow;
+    if (id == null || _shiftOf == (_shiftFilm, id)) return;
+    unawaited(_useShift(id).then((s) {
+      if (s != SubtitleShift.none) _say('Phụ đề ${_asLastTime(s)}');
+    }));
+  }
+
+  static String _asLastTime(SubtitleShift s) =>
+      s.scale == 1 ? 'lệch ${formatShift(s.delay)} như lần trước' : 'đã khớp như lần trước';
+
+  /// Returns what was newly applied.
+  Future<SubtitleShift> _useShift(String id) async {
+    final on = (_shiftFilm, id);
+    if (_shiftOf == on) return SubtitleShift.none;
+    _shiftOf = on;
+    final shift = await SubtitleShifts.of(on.$1, on.$2);
+    if (_disposed || _shiftOf != on) return SubtitleShift.none;
+    await _moveSubtitle(shift);
+    return shift;
+  }
+
+  /// The viewer moved the subtitle on screen.
+  Future<void> _rememberShift() async {
+    final on = _shiftOf;
+    if (on == null) return;
+    final (scale, delay) = await subtitleTiming();
+    if (_shiftOf == on) await SubtitleShifts.save(on.$1, on.$2, SubtitleShift(scale: scale, delay: delay));
+  }
+
+  Future<void> setSubtitleDelay(double seconds) async {
+    await player.setProps({'sub-delay': seconds.toStringAsFixed(3)});
+    await _rememberShift();
+  }
+
+  /// Whether the lines of the subtitle on screen can be read: a server / device one, the file of a downloaded film, or
+  /// text inside the film.
+  bool get canMatchSubtitle => player.canMoveSubtitle && (_serverSubtitleOn || _fileSubtitleOn != null || _embeddedTextOn);
+
+  bool get _embeddedTextOn {
+    if (player.platform is! NativePlayer) return false;
+    final t = active.value.subtitleOf(player.state.tracks);
+    return t != null && !isPictureSubtitle(t.codec);
+  }
+
+  /// Only the lines around the place the film is stopped at can be read, not the whole subtitle.
+  bool get onlyLinesAround => !_serverSubtitleOn && _fileSubtitleOn == null;
 
   bool get _serverSubtitleOn => serverSubtitleId.value != null && active.value.subtitle == serverSubtitleTrackId;
 
@@ -1174,14 +1265,15 @@ class PlaybackController {
     if (_serverSubtitleOn) return linesToPick(_subTexts[serverSubtitleId.value] ?? '');
     try {
       final file = _fileSubtitleOn;
-      return file == null ? const [] : linesToPick(decodeSubtitle(await file.readAsBytes()));
+      if (file != null) return linesToPick(decodeSubtitle(await file.readAsBytes()));
+      return _embeddedTextOn ? tidyLines(await readLinesAround(_Probe(this))) : const [];
     } on IOException catch (e) {
       appLog('subs: $e');
       return const [];
     }
   }
 
-  /// Speed and delay of the subtitle now, as in [_correctTiming].
+  /// Speed and delay of the subtitle now, as in [_moveSubtitle].
   Future<(double, Duration)> subtitleTiming() async {
     final [speed, delay] = await props(['sub-speed', 'sub-delay']);
     return (double.tryParse(speed) ?? 1, Duration(milliseconds: ((double.tryParse(delay) ?? 0) * 1000).round()));
@@ -1190,7 +1282,7 @@ class PlaybackController {
   /// The line picked was spoken at [heardAt] and is on time with [delay]; the film goes back a little to check.
   Future<void> matchSubtitle(Duration heardAt, Duration delay) async {
     if (!player.canMoveSubtitle) return _say(cannotMove);
-    await player.setProps({'sub-delay': (delay.inMilliseconds / 1000).toStringAsFixed(3)});
+    await setSubtitleDelay(delay.inMilliseconds / 1000);
     final before = heardAt - const Duration(seconds: 2);
     await player.seek(before.isNegative ? Duration.zero : before);
     _say('Độ trễ phụ đề: ${formatShift(delay)}');
@@ -1399,6 +1491,7 @@ class PlaybackController {
     if (!player.canMoveSubtitle) return _say(cannotMove);
     await _mpv(['add', 'sub-delay', seconds.toStringAsFixed(2)]);
     final d = double.tryParse(await prop('sub-delay')) ?? 0;
+    await _rememberShift();
     _say('Lệch phụ đề: ${d >= 0 ? '+' : ''}${(d * 1000).round()} ms');
   }
 
@@ -1518,6 +1611,8 @@ class PlaybackController {
       _sound?.close();
       translator.dispose();
       timing.dispose();
+      if (_hosted) active.removeListener(_checkShift);
+      unawaited(SubtitleShifts.flush());
       for (final s in _subs) {
         unawaited(s.cancel());
       }
@@ -1549,4 +1644,19 @@ class PlaybackController {
       if (hz != null && n is NativePlayer) await n.setProperty('display-fps-override', hz.toStringAsFixed(3));
     }
   }
+}
+
+/// The film on screen, for [readLinesAround].
+class _Probe implements SubtitleProbe {
+  _Probe(this.c);
+  final PlaybackController c;
+
+  @override
+  Future<List<String>> props(List<String> names) => c.props(names);
+
+  @override
+  Future<void> setProps(Map<String, String> values) => c.player.setProps(values);
+
+  @override
+  Future<void> command(List<String> cmd) => c._mpv(cmd);
 }
