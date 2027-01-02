@@ -122,6 +122,10 @@ class PlaybackController {
   /// The current file is in the player's hands: what it says about a length is not about the file before.
   bool _given = false;
 
+  /// The first picture of the current file is on the screen ([PlayerHost.pictures]). Media3 says it by not buffering.
+  bool get _shown => isMedia3 || _mpvShown;
+  bool _mpvShown = false;
+
   /// Link given to the player last, and whether it ever showed a picture.
   Uri? _openedUrl;
   bool _hadPicture = false;
@@ -248,7 +252,7 @@ class PlaybackController {
         player.stream.position.listen((p) {
           // a jump (seek / chapter): report once it settles, not on every step
           final jump = _point.update(p);
-          if (opening.value && _point.running) opening.value = false;
+          if (opening.value && _point.running && _shown) opening.value = false;
           if (_reopens > 0 && _playsWell) _reopens = 0;
           if (jump && _lastDuration > Duration.zero) {
             _seekReport?.cancel();
@@ -293,6 +297,11 @@ class PlaybackController {
         }),
       );
     _subs.add(player.stream.tracks.listen((_) => _checkShift()));
+    _subs.add(_host.pictures.listen((_) {
+      if (_mpvShown || !_given) return;
+      _mpvShown = true;
+      if (!player.state.buffering) _onBuffering(false);
+    }));
     active.addListener(_checkShift);
     serverSubtitleId.addListener(_checkShift);
     final link = page;
@@ -472,7 +481,7 @@ class PlaybackController {
     error.value = null;
     opening.value = true;
     _startedAt = start;
-    _given = false;
+    _given = _mpvShown = false;
     _unseen = _soundOnly;
     _point.opening(start, again: again);
     if (!again) _lastDuration = Duration.zero;
@@ -685,7 +694,7 @@ class PlaybackController {
     // thời gian xem thực không tính lúc chờ dữ liệu
     _sync?.setPlaying(!buffering && player.state.playing);
     _stallTimer?.cancel();
-    if (!buffering && !_playingLogged && _point.opened && player.state.duration > Duration.zero) {
+    if (!buffering && !_playingLogged && _shown && _point.opened && player.state.duration > Duration.zero) {
       _playingLogged = true;
       _hadPicture = true;
       _pictureAt = DateTime.now();
@@ -725,7 +734,7 @@ class PlaybackController {
 
   /// Nothing comes in although something has to: the file is not open yet (whatever the player calls that), or the film
   /// waits for data. On pause an open file needs nothing more.
-  bool get _stalled => !_loadedLogged || (player.state.buffering && player.state.playing);
+  bool get _stalled => !_loadedLogged || !_shown || (player.state.buffering && player.state.playing);
 
   /// A CDN link that expires mid-stream usually shows up as an endless stall rather than an error. Reopens the stable
   /// link at the same position.
@@ -733,7 +742,7 @@ class PlaybackController {
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 30), () {
       if (_disposed || error.value != null || !_stalled) return;
-      _recover(PlayError.of('stall: timed out'), 'stall', play: player.state.playing, healed: () => _loadedLogged && !player.state.buffering);
+      _recover(PlayError.of('stall: timed out'), 'stall', play: player.state.playing, healed: () => _loadedLogged && _shown && !player.state.buffering);
     });
   }
 
