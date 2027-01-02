@@ -3,58 +3,12 @@
 #include <windows.h>
 
 #include "flutter_window.h"
+#include "single_copy.h"
 #include "utils.h"
 
 namespace {
 
 constexpr wchar_t kTitle[] = L"TorBox STRM";
-
-// The window of the copy already running: the app's own, or the web page's
-// where that is a window of its own. The class names are not enough, other
-// apps made with Flutter use the same ones.
-HWND RunningWindow() {
-  HWND found = nullptr;
-  ::EnumWindows(
-      [](HWND window, LPARAM result) -> BOOL {
-        wchar_t name[64] = L"";
-        wchar_t title[64] = L"";
-        ::GetClassNameW(window, name, 64);
-        ::GetWindowTextW(window, title, 64);
-        if (!::IsWindowVisible(window) || ::lstrcmpW(title, kTitle) != 0 ||
-            (::lstrcmpW(name, L"FLUTTER_RUNNER_WIN32_WINDOW") != 0 &&
-             ::lstrcmpW(name, L"WebviewWindow") != 0)) {
-          return TRUE;
-        }
-        *reinterpret_cast<HWND*>(result) = window;
-        return FALSE;
-      },
-      reinterpret_cast<LPARAM>(&found));
-  return found;
-}
-
-// Two copies would write over each other's settings and list of downloads.
-// Returns false when one is running already; its window is then in front. A copy
-// that shows no window is starting or closing: it gets a moment.
-bool OnlyCopy() {
-  // Held until the process ends.
-  HANDLE mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\TorBoxSTRM.running");
-  if (mutex == nullptr) {
-    return true;
-  }
-  for (int i = 0; i < 40; i++) {
-    if (::WaitForSingleObject(mutex, 200) != WAIT_TIMEOUT) {
-      return true;
-    }
-    if (HWND window = RunningWindow()) {
-      if (::IsIconic(window)) {
-        ::ShowWindowAsync(window, SW_RESTORE);
-      }
-      ::SetForegroundWindow(window);
-      return false;
-    }
-  }
-  return true;
-}
 
 }  // namespace
 
@@ -66,7 +20,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
-  if (!OnlyCopy()) {
+  if (!OnlyCopy(kTitle)) {
     return EXIT_SUCCESS;
   }
 
