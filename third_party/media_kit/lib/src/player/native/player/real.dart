@@ -723,8 +723,19 @@ class NativePlayer extends PlatformPlayer {
   }
 
   /// Seeks the currently playing [Media] in the [Player] by specified [Duration].
+  ///
+  /// TorBox STRM: further away than [roughFrom] the key frame before it will do.
   @override
   Future<void> seek(Duration duration, {bool synchronized = true}) {
+    final from = roughFrom;
+    final rough = from != null && (duration - state.position).abs() >= from;
+    return _seek(duration, rough: rough, synchronized: synchronized);
+  }
+
+  /// TorBox STRM: to the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, rough: false);
+
+  Future<void> _seek(Duration duration, {required bool rough, bool synchronized = true}) {
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -736,7 +747,7 @@ class NativePlayer extends PlatformPlayer {
       await _command([
         'seek',
         (duration.inMilliseconds / 1000).toStringAsFixed(4),
-        'absolute'
+        rough ? 'absolute+keyframes' : 'absolute'
       ]);
 
       // It is self explanatory that PlayerState.completed & PlayerStream.completed must enter the false state if seek is called. Typically after EOF.
@@ -2446,6 +2457,23 @@ class NativePlayer extends PlatformPlayer {
           prop.ref.id,
         );
       }
+      if (prop.ref.name.cast<Utf8>().toDartString() == 'on_preloaded') {
+        final id = prop.ref.id;
+        final wait = onTracksKnown;
+        if (wait == null) {
+          mpv.mpv_hook_continue(ctx, id);
+        } else {
+          // Not awaited here: what is asked of mpv meanwhile is answered by events.
+          unawaited(
+            Future.sync(wait).catchError((Object exception, StackTrace stacktrace) {
+              print(exception);
+              print(stacktrace);
+            }).whenComplete(() {
+              if (!disposed) mpv.mpv_hook_continue(ctx, id);
+            }),
+          );
+        }
+      }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'on_unload') {
         // --------------------------------------------------
         for (final hook in onUnloadHooks) {
@@ -2707,10 +2735,13 @@ class NativePlayer extends PlatformPlayer {
 
       // Add libmpv hooks for supporting custom HTTP headers in [Media].
       final load = 'on_load'.toNativeUtf8();
+      final preloaded = 'on_preloaded'.toNativeUtf8();
       final unload = 'on_unload'.toNativeUtf8();
       mpv.mpv_hook_add(ctx, 0, load.cast(), 0);
+      mpv.mpv_hook_add(ctx, 0, preloaded.cast(), 0);
       mpv.mpv_hook_add(ctx, 0, unload.cast(), 0);
       calloc.free(load);
+      calloc.free(preloaded);
       calloc.free(unload);
 
       await NativeReferenceHolder.instance.add(ctx);
@@ -2911,6 +2942,14 @@ class NativePlayer extends PlatformPlayer {
 
   /// The methods which must execute synchronously before playback of a source can begin.
   final List<Future<void> Function()> onLoadHooks = [];
+
+  /// TorBox STRM: jumps of this length and more end at a key frame, a few seconds before the place asked for: the film
+  /// between the two is neither fetched nor decoded. Null: every jump is exact.
+  Duration? roughFrom;
+
+  /// TorBox STRM: called when the tracks of a file are known and no decoder is open yet (mpv's `on_preloaded` hook).
+  /// mpv waits for it; events go on being handled meanwhile. It has to end soon also when another file takes over.
+  Future<void> Function()? onTracksKnown;
 
   /// The methods which must execute synchronously before playback of a source can end.
   final List<Future<void> Function()> onUnloadHooks = [];

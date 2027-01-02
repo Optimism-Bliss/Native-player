@@ -164,7 +164,8 @@ class SkipSession {
   };
   String label(SkipSegment s) => _toNext(s) ? 'Tập kế' : _what(s);
 
-  Future<void> skip(SkipSegment s) => _toNext(s) ? c.next() : c.player.seek(s.end);
+  // exactly: a little earlier would be the intro again
+  Future<void> skip(SkipSegment s) => _toNext(s) ? c.next() : c.seekExactly(s.end);
 
   Future<void> mark(SkipMarks next) async {
     marks = next;

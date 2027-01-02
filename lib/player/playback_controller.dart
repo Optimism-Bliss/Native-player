@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import '../bridge.dart';
 import '../util/tv_mode.dart';
 import '../cast/dlna/session.dart';
 import 'embedded_lines.dart';
+import 'film_links.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
@@ -201,6 +203,8 @@ class PlaybackController {
   /// Takes the shared player and starts the film. Completes when the player is there; opening the film goes on after
   /// that, so a slow link holds up neither the controls nor leaving.
   Future<void> init() async {
+    // the longest way is to the server: asked while the player is made ready
+    FilmLinks.instance.look(_currentUrl);
     await _previous.timeout(const Duration(seconds: 8), onTimeout: () => appLog('player: the last session is slow to end'));
     if (_disposed) return;
     _series = await SeriesTrackChoice.load(_group);
@@ -522,26 +526,36 @@ class PlaybackController {
         await _leavePreviousFile();
         if (stale()) return;
       }
+      if (again) FilmLinks.instance.forget(url);
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
-      final plan = await _hdr.prepare(
-        key: _probeKey(item),
-        url: url,
-        alive: () => !stale(),
-      );
-      if (plan == null) return; // another file took over
-      if (plan.blocked) {
-        appLog('hdr: không phát: ${plan.fallbackReason}');
-        _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
-        return;
+      bool alive() => !stale();
+      if (_hdr.decidesWhileOpening) {
+        _hdr.begin(key: _probeKey(item), url: url, alive: alive, refused: _refuse);
+      } else {
+        final plan = await _hdr.prepare(key: _probeKey(item), url: url, alive: alive);
+        if (plan == null) return; // another file took over
+        if (plan.blocked) return _refuse(plan);
+        await _hdr.apply(plan);
+        if (stale()) return;
       }
-      await _hdr.apply(plan);
-      if (stale()) return;
+      // a film that breaks again and again is opened the plain way: every connection asks the server itself
+      final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
+      if (stale() || error.value != null) return;
+      await _exactSeeks(start <= Duration.zero);
+      if (stale() || error.value != null) return;
+      final native = player.platform;
+      if (native is NativePlayer) {
+        native.onTracksKnown = () async {
+          if (stale()) return;
+          await Future.wait([_hdr.tracksKnown(), _chooseTracks(native)]);
+        };
+      }
       _given = true;
       await player.open(
         Media(
-          url.toString(),
+          from,
           start: start > Duration.zero ? start : null,
-          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
+          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap(), 'dvLater': _hdr.decidesWhileOpening},
         ),
         play: play,
       );
@@ -551,6 +565,8 @@ class PlaybackController {
       return;
     }
     if (stale()) return;
+    // refused while the player was being given the film: it may have been told to stop before that
+    if (error.value != null) return unawaited(player.stop());
     _reopening = false;
     _takeUp();
     unawaited(_applySeries(generation));
@@ -560,6 +576,19 @@ class PlaybackController {
     if (local != null) unawaited(selectLocalSubtitle(local));
     final sub = item.subtitle;
     if (sub != null) unawaited(_addFileSubtitle(sub, generation));
+  }
+
+  /// Off while a film is opened in its middle: it then goes on from the key frame before the place it was left at, a few
+  /// seconds early, instead of fetching and decoding everything from there to that very frame first.
+  Future<void> _exactSeeks(bool on) async {
+    final native = player.platform;
+    if (native is NativePlayer) await native.setProperty('hr-seek', on ? 'yes' : 'no');
+  }
+
+  /// The film cannot be shown on this device in its colours.
+  void _refuse(HdrPlan plan) {
+    appLog('hdr: không phát: ${plan.fallbackReason}');
+    _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
   }
 
   /// The player has the file: what it says counts from here on. It may have said that the film is on already.
@@ -663,10 +692,12 @@ class PlaybackController {
       opening.value = false;
       recovering.value = false;
       _point.pictureUp();
+      unawaited(_exactSeeks(true));
       appLog('play: picture after $_t');
       unawaited(_logStream());
       unawaited(_hdr.whenPictureUp());
       unawaited(_matchFrameRate());
+      _lookAhead();
     } else if (_playingLogged) {
       if (buffering) {
         _waitSince ??= DateTime.now();
@@ -678,6 +709,18 @@ class PlaybackController {
       }
     }
     if (_stalled) _watchStall();
+  }
+
+  Timer? _ahead;
+
+  /// "Next episode" may be pressed at any time: where that one is, the server is asked as soon as this one is on.
+  /// Getting it ready for real comes near the end ([NextUp]).
+  void _lookAhead() {
+    _ahead?.cancel();
+    if (!hasNext) return;
+    final url = _urlOf(request.queue[index.value + 1]);
+    if (!url.path.contains('/s/')) return; // asking an addon for a source may start a download there
+    _ahead = Timer(const Duration(seconds: 2), () => FilmLinks.instance.look(url, guess: true));
   }
 
   /// Nothing comes in although something has to: the file is not open yet (whatever the player calls that), or the film
@@ -754,6 +797,7 @@ class PlaybackController {
     _sync?.setPlaying(false);
     opening.value = recovering.value = false;
     error.value = message;
+    FilmLinks.instance.forget(_currentUrl);
     _openedUrl = null;
     unawaited(player.stop());
   }
@@ -815,6 +859,10 @@ class PlaybackController {
       if (message.key != current.key) return;
       alternativesLoading.value = false;
       alternatives.value = message;
+      // while the viewer reads the list: the versions at its top are the likely ones
+      for (final o in message.library.take(3)) {
+        FilmLinks.instance.look(o.url!, guess: true);
+      }
     } else if (message is AltUrl) {
       final picked = _pendingAlt;
       // the answer for a source picked before another one, or given up on
@@ -875,6 +923,25 @@ class PlaybackController {
   void _saveSeries(SeriesTrackChoice c) {
     _series = c; // for the rest of this queue, even when the page did not say which show it belongs to
     if (_group.isNotEmpty) unawaited(SeriesTrackChoice.save(_group, c));
+  }
+
+  /// The same before mpv opens the first decoder, for the tracks inside the file: changed while it plays, the film has
+  /// to be fetched again from there on, after a moment in the wrong language. [_applySeries] sees to what is left.
+  Future<void> _chooseTracks(NativePlayer native) async {
+    final s = _series;
+    if (s == null || (!s.hasAudio && s.sub != 'off' && s.sub != 'embedded')) return;
+    try {
+      final all = [for (final t in jsonDecode(await native.getProperty('track-list')) as List) t as Map<String, Object?>];
+      String? text(Map<String, Object?> t, String k) => t[k] is String ? t[k] as String : null;
+      Object? pick(String type, String? lang, String? title, int? index) => SeriesTrackChoice.pick(
+        all.where((t) => t['type'] == type).toList(), (t) => text(t, 'lang'), (t) => text(t, 'title'), lang, title, index, //
+      )?['id'];
+      final audio = s.hasAudio ? pick('audio', s.audioLang, s.audioTitle, s.audioIndex) : null;
+      final sub = s.sub == 'off' ? 'no' : s.sub == 'embedded' ? pick('sub', s.subLang, s.subTitle, s.subIndex) : null;
+      await native.setProperties({if (audio != null) 'aid': '$audio', if (sub != null) 'sid': '$sub'});
+    } catch (e) {
+      appLog('series: $e');
+    }
   }
 
   /// After the file is loaded: the audio / embedded subtitle remembered for this show.
@@ -1501,6 +1568,13 @@ class PlaybackController {
     _say(on == 'no' ? 'Đã ẩn phụ đề' : 'Đã hiện phụ đề');
   }
 
+  /// To the very frame, however far away it is ([PlayerHost.roughFrom]).
+  Future<void> seekExactly(Duration to) => switch (player.platform) {
+    final NativePlayer p => p.seekExactly(to),
+    final Media3Player p => p.seekExactly(to),
+    _ => player.seek(to),
+  };
+
   Future<void> seekRelative(Duration delta) async {
     final duration = player.state.duration;
     var target = player.state.position + delta;
@@ -1605,7 +1679,7 @@ class PlaybackController {
       _disposed = true;
       _openGeneration++;
       if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
-      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer]) {
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer, _ahead]) {
         t?.cancel();
       }
       _sound?.close();
@@ -1632,6 +1706,7 @@ class PlaybackController {
       await player.setSubtitleTrack(SubtitleTrack.auto());
       final n = player.platform;
       if (n is NativePlayer) {
+        n.onTracksKnown = null;
         await n.setProperty('secondary-sid', 'no');
         if (_soundOnly) _pictureWhenSeen(n);
       }

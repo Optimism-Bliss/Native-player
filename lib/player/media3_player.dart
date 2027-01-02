@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../util/log.dart';
+import 'player_host.dart';
 import 'subtitle_cues.dart';
 import 'subtitle_state.dart';
 
@@ -227,8 +228,12 @@ class Media3Player extends PlatformPlayer {
       'play': play,
       // the file's Dolby Vision record (lib/player/hdr), so the decoder choice does not depend on guesses
       'dv': playable.extras?['dv'],
+      'dvLater': playable.extras?['dvLater'] == true,
     });
   }
+
+  /// The record of the file that is being opened, read meanwhile; null when it has none.
+  Future<void> dolbyVision(Map<String, Object?>? record) async => _call('dv', record);
 
   @override
   Future<void> stop() async => _call('stop');
@@ -243,11 +248,16 @@ class Media3Player extends PlatformPlayer {
   Future<void> playOrPause() async => state.playing ? pause() : play();
 
   @override
-  Future<void> seek(Duration duration) async {
+  Future<void> seek(Duration duration) => _seek(duration, rough: (duration - state.position).abs() >= PlayerHost.roughFrom);
+
+  /// To the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, rough: false);
+
+  Future<void> _seek(Duration duration, {required bool rough}) async {
     // the progress bar reads state.position right away
     state = state.copyWith(position: duration);
     if (!positionController.isClosed) positionController.add(duration);
-    await _call('seek', {'ms': duration.inMilliseconds});
+    await _call('seek', {'ms': duration.inMilliseconds, 'rough': rough});
   }
 
   @override
