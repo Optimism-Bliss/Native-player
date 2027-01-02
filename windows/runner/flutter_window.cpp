@@ -29,7 +29,11 @@ void OnProgress(const char* step) {
   const std::string_view at = step;
   if (at == "opening") {
     if (g_main != nullptr) {
-      ShowCover(g_main->GetHandle(), g_main->GetPageArea());
+      HWND window = g_main->GetHandle();
+      if (IsWindowVisible(window) && !IsZoomed(window) && !IsIconic(window)) {
+        ShowWindow(window, SW_MAXIMIZE);  // at once, not when the page is there
+      }
+      ShowCover(window, g_main->GetPageArea());
     }
   } else if (at == "environment") {
     g_environment = true;
@@ -94,14 +98,14 @@ bool FlutterWindow::OnCreate() {
   if (page) {
     Await(&g_environment, 60);
   }
-  if (page || HasPage()) {
-    shown_ = true;
+  const bool used = page || HasPage();  // else Flutter asks for a server first
+  if (used) {
     ShowCover(GetHandle(), GetPageArea());
-    ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
-    RedrawWindow(GetHandle(), nullptr, nullptr,
-                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-    Mark("window");
   }
+  ShowWindow(GetHandle(), used ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+  RedrawWindow(GetHandle(), nullptr, nullptr,
+               RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+  Mark("window");
   // Not for long after the PC has just been started. Without |read| the engine
   // would only wait for the disk.
   Await(page ? &g_asked : nullptr, 1000, read);
@@ -128,18 +132,11 @@ bool FlutterWindow::OnCreate() {
   Mark("engine");
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    Mark("frame");
-    if (!shown_) {
-      shown_ = true;
-      this->Show();
-      Mark("window");
-    }
-  });
+  flutter_controller_->engine()->SetNextFrameCallback([]() { Mark("frame"); });
 
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  // Flutter can complete the first frame before the callback is registered. The
+  // following call ensures a frame is pending. It is a no-op if the first frame
+  // hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
   return true;

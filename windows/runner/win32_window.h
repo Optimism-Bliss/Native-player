@@ -32,12 +32,9 @@ class Win32Window {
   // Creates a win32 window with |title| in the middle of the screen the mouse
   // is on. Window sizes are specified to the OS in physical pixels, hence to
   // ensure a consistent size this function will scale |size| as appropriate for
-  // that screen, and keep it within it. The window is invisible until |Show| is
-  // called. Returns true if the window was created successfully.
+  // that screen, and keep it within it. The window is invisible until it is
+  // shown. Returns true if the window was created successfully.
   bool Create(const std::wstring& title, const Size& size);
-
-  // Show the current window. Returns true if the window was successfully shown.
-  bool Show();
 
   // Release OS resources associated with window.
   void Destroy();
