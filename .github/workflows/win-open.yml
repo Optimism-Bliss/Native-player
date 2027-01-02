@@ -1,0 +1,56 @@
+name: Windows open probe
+
+# Test branch only: the real app on Windows opening films from a far-away server (round trips made by the server itself).
+on:
+  push:
+    branches: ['test/td-phim']
+    paths: ['tool/open_probe/win.txt', '.github/workflows/win-open.yml']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  BASE: f1e5e32
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { rev: [goc, moi] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: matrix.rev == 'goc'
+        shell: bash
+        run: git checkout $BASE -- lib third_party windows pubspec.yaml pubspec.lock
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release --dart-define=HOST=127.0.0.1 -t tool/open_probe/main.dart
+      - run: choco install ffmpeg -y --no-progress | Select-Object -Last 2
+      - shell: bash
+        run: |
+          bash tool/open_probe/clips.sh media
+          cd tool/open_probe; MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 30 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1"
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:ROOT = "$PWD\media"; $env:ORIGIN_IP = '127.0.0.1'; $env:CDN_IP = '127.0.0.1'; $env:SEEN_AS = '127.0.0.1'; $env:LOG = "$PWD\out\requests.jsonl"
+          $env:FAKE_RTT_O = '90'; $env:FAKE_RTT_C = '40'; $env:FAKE_MBIT = '100'
+          $h = Start-Process python -ArgumentList 'tool/open_probe/host.py','out' -PassThru -NoNewWindow
+          $s = Start-Process python -ArgumentList 'tool/open_probe/srv.py' -PassThru -NoNewWindow
+          Start-Sleep 3
+          $exe = (Get-ChildItem build/windows/x64/runner/Release -Filter *.exe | Where-Object Name -notmatch 'crash|unins')[0].FullName
+          $p = Start-Process $exe -PassThru; $null = $p.Handle
+          $end = (Get-Date).AddMinutes(9)
+          while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path out/done)) { Start-Sleep 2 }
+          Start-Sleep 3
+          if ($p.HasExited) { "exit code $($p.ExitCode)" } else { "STILL RUNNING"; Stop-Process -Id $p.Id }
+          Stop-Process -Id $h.Id, $s.Id
+          Copy-Item "$env:LOCALAPPDATA\TorBoxSTRM\torbox-strm.log" out/app.log -ErrorAction SilentlyContinue
+          Select-String RESULT out/probe.txt | ForEach-Object Line
+          if (-not (Test-Path out/done)) { Get-Content out/probe.txt -Tail 30; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'winopen-${{ matrix.rev }}', path: out }

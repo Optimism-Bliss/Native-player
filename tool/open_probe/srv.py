@@ -20,6 +20,10 @@ def ctx():
     if TLS == '1.2': c.maximum_version = ssl.TLSVersion.TLSv1_2
     return c
 
+# Windows không có netem: giả thời gian đi về ngay trong máy chủ (bắt tay TCP, TLS, mỗi yêu cầu = một lượt)
+RTT = {'origin': float(os.environ.get('FAKE_RTT_O', '0')) / 1000, 'cdn': float(os.environ.get('FAKE_RTT_C', '0')) / 1000}
+BPS = float(os.environ.get('FAKE_MBIT', '0')) * 125000
+
 def log(**k):
     k['t'] = time.time()
     with lock: LOG.write(json.dumps(k) + '\n')
@@ -29,7 +33,9 @@ def serve(sock, role, c, raw_ok):
     with lock: conns[0] += 1; cid = conns[0]
     t0 = time.time()
     try:
+        if RTT[role]: time.sleep(RTT[role])
         s = sock if raw_ok else c.wrap_socket(sock, server_side=True)
+        if RTT[role] and not raw_ok: time.sleep(RTT[role])
     except Exception as e:
         log(role=role, conn=cid, err=f'tls {type(e).__name__}'); return
     log(role=role, conn=cid, ev='conn', hs=round((time.time()-t0)*1000))
@@ -46,6 +52,7 @@ def serve(sock, role, c, raw_ok):
             n += 1; rng = h.get('range', ''); close = h.get('connection', '').lower() == 'close'
             log(role=role, conn=cid, n=n, m=m, path=path.split('?')[0], range=rng, close=close, ua=h.get('user-agent', '')[:24])
             p = path.split('?')[0]; q = path.split('?')[1] if '?' in path else ''
+            if RTT[role]: time.sleep(RTT[role])
             if role == 'origin':
                 if p.startswith('/s/') or p.startswith('/x/'):
                     if DELAY: time.sleep(DELAY)
@@ -77,6 +84,7 @@ def serve(sock, role, c, raw_ok):
                     d = g.read(min(65536, left))
                     if not d: break
                     s.sendall(d); left -= len(d); sent += len(d)
+                    if BPS: time.sleep(len(d) / BPS)
             log(role=role, conn=cid, n=n, ev='sent', bytes=sent)
             if close: break
     except (OSError, ssl.SSLError, ValueError) as e:

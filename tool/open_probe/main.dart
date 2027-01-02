@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'package:torbox_strm_player/bridge.dart';
 import 'package:torbox_strm_player/player/media3_player.dart';
@@ -20,6 +21,7 @@ import 'package:torbox_strm_player/player/player_settings.dart';
 import 'package:torbox_strm_player/player/subtitle_style.dart';
 import 'package:torbox_strm_player/player/tv_playback_prefs.dart';
 import 'package:torbox_strm_player/theme.dart';
+import 'package:torbox_strm_player/util/fullscreen.dart';
 import 'package:torbox_strm_player/util/log.dart';
 import 'package:torbox_strm_player/util/tv_mode.dart';
 
@@ -213,12 +215,24 @@ Future<void> run() async {
     await (await req.close()).drain<void>();
   }
   await say('DONE');
+  if (isDesktop) exit(0);
 }
 
 Future<void> main() async {
   HttpOverrides.global = _Trust();
   WidgetsFlutterBinding.ensureInitialized();
-  androidLogDir = (await getApplicationSupportDirectory()).path;
+  if (isDesktop) {
+    await windowManager.ensureInitialized();
+    unawaited(
+      windowManager.waitUntilReadyToShow(const WindowOptions(title: 'TorBox STRM', size: Size(1280, 800)), () async {
+        await windowManager.show();
+        await windowManager.focus();
+        if (!appWindowShown.isCompleted) appWindowShown.complete();
+      }),
+    );
+  } else {
+    androidLogDir = (await getApplicationSupportDirectory()).path;
+  }
   await detectTv();
   roleUnset = false;
   isTvDevice = false;
