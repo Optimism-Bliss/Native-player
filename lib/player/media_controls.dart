@@ -27,7 +27,7 @@ enum LockControls {
 }
 
 /// The film in the controls of the system: lock screen, notification, headphone buttons, watch, car (MediaControls.kt,
-/// NowPlaying in AppDelegate.swift). A film stops when the app leaves the screen; started again from there it plays its
+/// NowPlaying in AppDelegate.swift), media keys and the panel by the volume of Windows (media_controls.cpp). A film stops when the app leaves the screen; started again from there it plays its
 /// sound only, and the picture is back with the app.
 class MediaControls {
   MediaControls(this.c, {required this.onPlay, Future<Uint8List> Function(Uri)? fetch, bool? hidden}) : _fetch = fetch ?? _download {
@@ -48,8 +48,8 @@ class MediaControls {
     unawaited(_loadPoster());
   }
 
-  /// Phones and tablets. A TV has its remote and nothing to lock.
-  static bool get needed => (Platform.isAndroid || Platform.isIOS) && !isTvDevice;
+  /// A TV has its remote and nothing to lock.
+  static bool get needed => Platform.isWindows || ((Platform.isAndroid || Platform.isIOS) && !isTvDevice);
 
   static const _channel = MethodChannel('torboxstrm/controls');
   static MediaControls? _current;
@@ -66,11 +66,12 @@ class MediaControls {
   late final AppLifecycleListener _lifecycle;
   bool _closed = false;
 
-  /// The app is off the screen: other app, home screen, locked.
+  /// The app is off the screen: other app, home screen, locked. Never on Windows, where a film plays on all the same.
   late bool _hidden;
 
   static bool _away(AppLifecycleState? s) =>
-      s == AppLifecycleState.hidden || s == AppLifecycleState.paused || s == AppLifecycleState.detached;
+      !Platform.isWindows &&
+      (s == AppLifecycleState.hidden || s == AppLifecycleState.paused || s == AppLifecycleState.detached);
 
   @visibleForTesting
   void onLifecycle(AppLifecycleState s) {
@@ -140,11 +141,13 @@ class MediaControls {
   final _since = Stopwatch()..start();
   Duration _told = Duration.zero;
 
-  /// The system counts on by itself: told again only after a jump.
+  /// The system counts on by itself: told again only after a jump. Windows wants to hear every few seconds.
   void _onPosition(Duration p) {
     final s = c.player.state;
     final expected = _told + (s.playing && !s.buffering ? _since.elapsed * s.rate : Duration.zero);
-    if ((p - expected).abs() > const Duration(seconds: 2)) _soon();
+    if ((p - expected).abs() > const Duration(seconds: 2) || (Platform.isWindows && _since.elapsed > const Duration(seconds: 5))) {
+      _soon();
+    }
   }
 
   /// Several changes at once count as one.
@@ -156,7 +159,10 @@ class MediaControls {
   void _tell() {
     if (_closed) return;
     final setting = PlayerSettings.lockControls;
-    if (setting == LockControls.off) return unawaited(_send('hide'));
+    if (setting == LockControls.off) {
+      _posterSent = false;
+      return unawaited(_send('hide'));
+    }
     final s = c.player.state;
     _told = s.position;
     _since.reset();

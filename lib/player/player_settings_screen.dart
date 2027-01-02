@@ -275,9 +275,12 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
               ),
             if (MediaControls.needed)
               _choices<LockControls>(
-                'Điều khiển ngoài màn hình khoá',
-                'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
-                    'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
+                Platform.isWindows ? 'Phím media và bảng âm lượng' : 'Điều khiển ngoài màn hình khoá',
+                Platform.isWindows
+                    ? 'Phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim. Ẩn tên phim: '
+                          'bảng đó không cho biết bạn đang xem gì.'
+                    : 'Khoá máy hay rời app thì phim dừng; bấm ▶ ngoài màn hình khoá hoặc trên tai nghe thì phát tiếp tiếng, mở app '
+                          'là có hình lại. Ẩn tên phim: người khác nhìn màn hình khoá không biết bạn đang xem gì.',
                 [for (final v in LockControls.values) (v, v.label)],
                 PlayerSettings.lockControls,
                 (v) {
