@@ -1,11 +1,11 @@
 #!/bin/bash
 # chạy trong máy giả lập của CI: run.sh <RTT ms> <lạnh> <ấm> <bản…>
 RTT=$1; COLD=$2; WARM=$3; shift 3; mkdir -p out
-sed "s#CERTDIR#$PWD/ca#" tool/td_android/nginx.conf > /tmp/td-nginx.conf
+sed "s#CERTDIR#$PWD/ca#g" tool/td_android/nginx.conf > /tmp/td-nginx.conf
 python3 tool/td_android/host.py out > out/host.log 2>&1 & H=$!
-sudo systemctl stop nginx apache2 2>/dev/null; nginx -c /tmp/td-nginx.conf 2>/dev/null & sleep 2
+sudo systemctl stop nginx apache2 2>/dev/null; nginx -c /tmp/td-nginx.conf; sleep 1
 bash tool/td_android/net.sh "$RTT"
-curl -sk -o /dev/null -w 'bat tay tcp %{time_connect} tls %{time_appconnect} tong %{time_total} h%{http_version}\n' https://127.0.0.1:8443/health
+curl -sk -o /dev/null -w 'bat tay tcp %{time_connect} tls %{time_appconnect} tong %{time_total} h%{http_version}\n' https://127.0.0.1:8443/health || { cat /tmp/td-nginx.err; exit 1; }
 adb root; sleep 3; adb wait-for-device; adb shell settings put global package_verifier_enable 0; adb shell settings put secure immersive_mode_confirmations confirmed
 for v in "$@"; do ls -l apk/$v.apk; adb install -r -g "apk/$v.apk"; done
 sleep ${SETTLE:-20}
