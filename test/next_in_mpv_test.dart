@@ -51,7 +51,8 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     told.clear();
     await at(140);
-    expect((told, behind.isOpen), (isEmpty, true));
+    expect(told, isEmpty);
+    expect(behind.isOpen, isTrue);
     await at(151);
     expect(behind.isOpen, isFalse);
     expect(told.first, 'playlist-clear');

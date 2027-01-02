@@ -378,9 +378,10 @@ class PlayerHost {
         // wait instead of a stop every second on a link that is barely fast enough.
         'cache-pause-wait': '3',
         ...readAhead,
-        // A jump in an MKV goes straight to the key frame. mpv's own way: when a subtitle line (of any language in the
-        // film) is on screen there, it starts reading where that line began, up to ten seconds of film earlier, for that
-        // one line. In a 4K film that is a second or two of waiting; the lines after it are there either way.
+        // A jump to a key frame ([roughFrom], a film resumed) goes straight there. mpv's own way: when a subtitle line
+        // (of any language in an MKV) is on screen at that place, it starts reading where the line began, up to ten
+        // seconds of film earlier, for that one line. In a 4K film that is a second or two of waiting; the lines after
+        // it are there either way. Jumps to the very frame, such as ten seconds back, go on reading the line.
         'demuxer-mkv-subtitle-preroll': 'no',
         // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
         'sub-use-margins': 'yes',
