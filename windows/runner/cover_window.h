@@ -3,9 +3,9 @@
 
 #include <windows.h>
 
-// Sent to the app window by lib/util/win_windows.dart: show (1) or hide (0).
+// Sent to the app window by lib/util/win_windows.dart: HideCover.
 // (WM_APP + 73 is MediaControls.)
-constexpr UINT kCoverWindow = WM_APP + 74;
+constexpr UINT kUncover = WM_APP + 74;
 
 // What the viewer sees from the first moment until the web page has drawn
 // itself: the outline of the home page, which begins to breathe when that takes

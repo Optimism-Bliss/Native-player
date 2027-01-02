@@ -97,12 +97,13 @@ class WebWindowNative {
   /// kFitPage in windows/runner/win32_window.h: the page back to its place in the app window, which it otherwise follows.
   static const _wmFitPage = 0x8000 + 75;
 
-  /// kCoverWindow in windows/runner/cover_window.h: the outline of the page, over the page until that has drawn itself.
-  static const _wmCover = 0x8000 + 74;
+  /// kUncover in windows/runner/cover_window.h: takes away the outline of the page that the runner shows until the page
+  /// has drawn itself. Flutter has something to show there instead.
+  static const _wmUncover = 0x8000 + 74;
 
-  static void cover(bool on) {
+  static void uncover() {
     final h = appWindow;
-    if (h != 0) _sendMessage(h, _wmCover, on ? 1 : 0, 0);
+    if (h != 0) _sendMessage(h, _wmUncover, 0, 0);
   }
 
   /// The app's own title bar (logical pixels), absent in full screen.
@@ -164,7 +165,7 @@ class WebWindowNative {
   static void hidePage() {
     if (!embedded) return;
     _back();
-    cover(false);
+    uncover();
     _showWindow(_web, _swHide);
     _moveKeyboard();
   }
