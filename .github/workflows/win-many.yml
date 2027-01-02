@@ -5,18 +5,30 @@ on:
 permissions: { contents: read }
 concurrency: { group: win-many, cancel-in-progress: true }
 jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: build/windows/x64/runner/Release }
   probe:
-    strategy: { fail-fast: false, matrix: { kind: [an, khoa-cam] } }
+    needs: build
+    strategy: { fail-fast: false, matrix: { kind: [lan-luot, cung-luc, dong-mo, quyen-1, quyen-2, an, khoa-cam, thu-nho, treo] } }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
       - shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow
-          gh release download v2.6.7 -p '*portable.zip' -D dl; Expand-Archive dl/*.zip app
-          $exe = (Get-ChildItem app -Recurse -Filter TorBoxSTRM.exe)[0].FullName
+          $exe = (Resolve-Path app/TorBoxSTRM.exe).Path
           icacls (Split-Path $exe) /grant 'Everyone:(OI)(CI)RX' /T /Q | Out-Null
           python tool/win_many/drive.py $exe ${{ matrix.kind }} shots
       - if: always()

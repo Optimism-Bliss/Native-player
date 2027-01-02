@@ -96,7 +96,20 @@ elif scenario == 'quyen-2':
 elif scenario == 'an':  # the first copy shows no window (closing slowly)
     start(); time.sleep(15); look('1')
     for h, c, t, p, v in windows(): u.ShowWindow(h, 0)
-    start(); time.sleep(25); look('2')
+    start(); time.sleep(10); look('2-cho'); time.sleep(20); look('3')
+elif scenario == 'thu-nho':
+    start(); time.sleep(15)
+    for h, c, t, p, v in windows(): u.ShowWindow(h, 6) if v else None
+    time.sleep(1); start(); time.sleep(5)
+    print('minimized', [bool(u.IsIconic(h)) for h, c, t, p, v in windows() if v]); look('1')
+elif scenario == 'treo':  # the first copy is stuck with its window on screen
+    start(); time.sleep(15); look('1')
+    k = ctypes.WinDLL('kernel32'); k.OpenProcess.restype = ctypes.c_void_p
+    ctypes.WinDLL('ntdll').NtSuspendProcess(ctypes.c_void_p(k.OpenProcess(0x800, False, pids()[0])))
+    for h, c, t, p, v in windows(): u.PostMessageW(h, 0, 0, 0)
+    start(); time.sleep(17)
+    u.FindWindowW.restype = w.HWND; d = u.FindWindowW('#32770', 'TorBox STRM'); print('dialog', bool(d))
+    ImageGrab.grab().save(os.path.join(out, 'hoi.png')); u.PostMessageW(w.HWND(d), 0x111, 6, 0); time.sleep(20); look('2')
 elif scenario == 'khoa-cam':  # the lock cannot be opened (the first copy has other rights)
     k = ctypes.WinDLL('kernel32', use_last_error=True); a = ctypes.WinDLL('advapi32')
     class SA(ctypes.Structure): _fields_ = [('n', w.DWORD), ('sd', ctypes.c_void_p), ('i', w.BOOL)]
