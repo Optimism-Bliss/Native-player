@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +8,9 @@ import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_android/webview_all_android.dart';
 
 import '../bridge.dart';
+import '../news/episode_news.dart';
 import '../settings.dart';
+import '../util/links.dart';
 import '../util/log.dart';
 import '../util/start_marks.dart';
 import '../util/tv_mode.dart';
@@ -230,9 +231,12 @@ class EmbeddedPage {
   }
 
   /// Opens [next], a path on the server (with its query); without one its start page.
-  Future<void> go([String? next]) {
+  Future<void> go([String? next]) => web.loadRequest(address(server, next: next, known: _known));
+
+  @visibleForTesting
+  static Uri address(Uri server, {String? next, required bool known}) {
     final entry = appEntry(server, next);
-    return web.loadRequest(_known ? server.resolve(entry.queryParameters['next']!) : entry);
+    return known ? server.resolve(entry.queryParameters['next']!) : entry;
   }
 
   /// Signed out: nothing in this web view is known to the server any more.
@@ -242,6 +246,15 @@ class EmbeddedPage {
     await WebViewCookieManager().clearCookies();
     await web.clearLocalStorage();
   }
+}
+
+/// The path on the server a `torboxstrm://` link leads to: a show with a new episode, or the page that lets a TV in.
+/// null for links that are for the app itself.
+String? pageOfLink(String link) {
+  final show = showFromLink(link);
+  if (show != null) return Uri(path: '/', queryParameters: {'g': show}).toString();
+  final device = deviceLoginCode(link);
+  return device == null ? null : Uri(path: '/device', queryParameters: {'c': device}).toString();
 }
 
 /// TV only: reports the focused text field to the app (bridge message
