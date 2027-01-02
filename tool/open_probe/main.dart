@@ -151,6 +151,25 @@ Future<void> seek(Session s, String name, int to) async {
   await took(name, watch.elapsedMilliseconds, 'at ${s.player.state.position}');
 }
 
+/// "10 seconds on" pressed six times in a row: where it ends, a minute further on or not.
+Future<void> burst(Session s, String name) async {
+  final from = s.player.state.position;
+  final watch = Stopwatch()..start();
+  for (var i = 0; i < 6; i++) {
+    unawaited(s.c.seekRelative(const Duration(seconds: 10)));
+    await wait(120);
+  }
+  final p = s.player.platform;
+  if (p is NativePlayer) {
+    while (await s.c.prop('seeking') != 'no' && watch.elapsedMilliseconds < 30000) {
+      await wait(8);
+    }
+  } else {
+    await wait(1500);
+  }
+  await took(name, (s.player.state.position - from).inMilliseconds, '(mong đợi 60000) sau ${watch.elapsedMilliseconds} ms');
+}
+
 Future<void> close(Session s, String name) async {
   final watch = Stopwatch()..start();
   await s.remote.close?.call();
@@ -176,6 +195,8 @@ Future<void> run() async {
     await seek(s, 'tua xa', 700);
     await wait(1500);
     await seek(s, 'tua lùi xa', 100);
+    await wait(400);
+    await burst(s, 'bấm +10s sáu lần');
     await wait(1500);
     final watch = Stopwatch()..start();
     unawaited(s.c.next());
