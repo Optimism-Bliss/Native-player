@@ -16,6 +16,7 @@ for a in sys.argv[4:]:
 os.makedirs(out, exist_ok=True)
 RTT = float(os.environ.get('RTT', '0.09'))
 PORT = 18321
+SETTLE = float(os.environ.get('SETTLE', '1.5'))  # before the memory is counted
 u = ctypes.WinDLL('user32', use_last_error=True); g = ctypes.WinDLL('gdi32'); k = ctypes.WinDLL('kernel32', use_last_error=True)
 u.SetProcessDPIAware()
 u.GetDC.restype = ctypes.c_void_p; u.GetDC.argtypes = [w.HWND]; g.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]; g.GetPixel.restype = w.DWORD
@@ -166,7 +167,7 @@ def run(name, exe, env, i):
     m['cau_noi'] = first('/probe/bridge')
     ok = {'phim': any('key' in q for q in probes), 'bam': any('click' in q for q in probes), 'cau': [q for q in probes if 'bridge' in q][:1],
           'mot_cua_so': len(windows(p.pid)) == 1, 'yeu_cau': [q for _, q in list(hits) if not q.startswith('/probe')]}
-    time.sleep(2.5)
+    time.sleep(SETTLE)
     fam = family(p.pid); web = [q for q in fam if q.pid != p.pid and 'webview2' in q.name().lower()]
     ram = lambda ps: round(sum(q.memory_full_info().uss for q in ps) / 1048576)
     try: m['tien_trinh'], m['ram_app'], m['ram_web'] = len(fam), ram([psutil.Process(p.pid)]), ram(web)

@@ -4,40 +4,32 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: goc, ref: f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05 }
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: '${{ matrix.ref }}', fetch-depth: 0 }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter config --no-analytics --enable-windows-desktop
-      - run: flutter build windows --release
-      - shell: pwsh
-        run: Get-ChildItem build/windows/x64/runner/Release -Recurse -File | Sort-Object Length -Descending | Select-Object -First 30 | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
-      - uses: actions/upload-artifact@v4
-        with: { name: 'app-${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
   probe:
-    needs: build
     strategy:
       fail-fast: false
-      matrix: { mode: [warm, cold, fresh] }
+      matrix: { mode: [warm, warm2, cold] }
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-goc, path: app-goc }
+        with: { name: app-goc, path: app-goc, run-id: 53333311361, github-token: '${{ github.token }}' }
       - shell: pwsh
+        env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          python tool/win_start/drive.py out ${{ matrix.mode }} 5 goc=app-goc/TorBoxSTRM.exe
+          $v = @('goc=app-goc/TorBoxSTRM.exe')
+          $a = [ordered]@{
+            nen = '--disable-background-networking --disable-component-update --disable-domain-reliability --no-first-run --disable-sync'
+            smart = '--disable-features=msSmartScreenProtection'
+            proxy = '--no-proxy-server'
+            gpu1 = '--in-process-gpu'
+            rend = '--renderer-process-limit=1'
+            crash = '--disable-breakpad --disable-crash-reporter'
+          }
+          foreach ($k in $a.Keys) { $v += "$k=app-goc/TorBoxSTRM.exe?WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=" + $a[$k] }
+          if ($env:KIND -eq 'cold') { $v = $v[0..1] + $v[4]; $m = 'cold'; $n = 6 } else { $m = 'warm'; $n = 9 }
+          python tool/win_start/drive.py out $m $n $v
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'do-${{ matrix.mode }}', path: out }
