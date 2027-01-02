@@ -5,11 +5,9 @@
 /// Use of this source code is governed by MIT license that can be found in the LICENSE file.
 import 'dart:collection';
 import 'dart:ffi';
-import 'dart:isolate';
 
 import 'package:media_kit/ffi/ffi.dart';
 import 'package:media_kit/generated/libmpv/bindings.dart' as generated;
-import 'package:media_kit/src/player/native/core/native_library.dart';
 import 'package:synchronized/synchronized.dart';
 
 /// {@template initializer_native_callable}
@@ -40,11 +38,15 @@ class InitializerNativeCallable {
     Future<void> Function(Pointer<generated.mpv_event>) callback, {
     Map<String, String> options = const {},
   }) async {
-    // TorBox STRM: on another thread. Until mpv is up (100 ms and more) the app would stand still, and it is made while
-    // the viewer is busy with the page.
-    final ctx = Pointer<generated.mpv_handle>.fromAddress(
-      await _start(NativeLibrary.path, options),
-    );
+    final ctx = mpv.mpv_create();
+    for (final entry in options.entries) {
+      final name = entry.key.toNativeUtf8();
+      final value = entry.value.toNativeUtf8();
+      mpv.mpv_set_option_string(ctx, name.cast(), value.cast());
+      calloc.free(name);
+      calloc.free(value);
+    }
+    mpv.mpv_initialize(ctx);
     final nativeCallable = WakeUpNativeCallable.listener(_callback);
     final nativeFunction = nativeCallable.nativeFunction;
     _locks[ctx.address] = Lock();
@@ -52,23 +54,6 @@ class InitializerNativeCallable {
     _wakeUpNativeCallables[ctx.address] = nativeCallable;
     mpv.mpv_set_wakeup_callback(ctx, nativeFunction.cast(), ctx.cast());
     return ctx;
-  }
-
-  /// The address of a running mpv. Nothing but [path] and [options] may be used in there: another isolate.
-  static Future<int> _start(String path, Map<String, String> options) {
-    return Isolate.run(() {
-      final mpv = generated.MPV(DynamicLibrary.open(path));
-      final ctx = mpv.mpv_create();
-      for (final entry in options.entries) {
-        final name = entry.key.toNativeUtf8();
-        final value = entry.value.toNativeUtf8();
-        mpv.mpv_set_option_string(ctx, name.cast(), value.cast());
-        calloc.free(name);
-        calloc.free(value);
-      }
-      mpv.mpv_initialize(ctx);
-      return ctx.address;
-    });
   }
 
   /// Disposes [Pointer<mpv_handle>].
