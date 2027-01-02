@@ -223,24 +223,9 @@ class PlaybackController {
     _hosted = true;
     _live.add(this);
     _hdr = HdrSession(_host, hdrPlan);
-    final native = player.platform;
-    if (native is NativePlayer) {
-      await native.setProperties({
-        // Per-file subtitle delay must not leak into the next session.
-        'sub-delay': '0',
-        'audio-delay': '0',
-        'af': '', // see applyAudioFilters
-        'sub-speed': '1',
-        'sub-visibility': 'yes',
-        // settings may have changed since the shared player was created
-        ...PlayerHost.userOptions(),
-      });
-    }
-    // The shared player keeps its speed; every session starts at 1×.
-    await player.setRate(1.0);
-    // Controls are visible when the player opens.
-    await raiseSubtitles(true);
-    await SubtitleStyle.current.apply(player);
+    // libmpv does what it is told in the order it is told: the film need not wait for its answers
+    final settings = _startSettings();
+    if (isMedia3) await settings;
     if (_disposed) return;
 
     _subs
@@ -316,6 +301,33 @@ class PlaybackController {
     if (SoundFocus.needed && !isMedia3) _sound = SoundFocus(player);
     _initialized = true;
     unawaited(_open(start: request.start));
+  }
+
+  /// The shared player as every session finds it.
+  Future<void> _startSettings() async {
+    final native = player.platform;
+    try {
+      await Future.wait([
+        if (native is NativePlayer)
+          native.setProperties({
+            // Per-file subtitle delay must not leak into the next session.
+            'sub-delay': '0',
+            'audio-delay': '0',
+            'af': '', // see applyAudioFilters
+            'sub-speed': '1',
+            'sub-visibility': 'yes',
+            // settings may have changed since the shared player was created
+            ...PlayerHost.userOptions(),
+          }),
+        // The shared player keeps its speed; every session starts at 1×.
+        if (isMedia3 || player.state.rate != 1) player.setRate(1.0),
+        // Controls are visible when the player opens.
+        raiseSubtitles(true),
+        SubtitleStyle.current.apply(player),
+      ]);
+    } catch (e) {
+      appLog('player: settings: $e');
+    }
   }
 
   bool _soundOnly = false;
@@ -550,8 +562,7 @@ class PlaybackController {
       // a film that breaks again and again is opened the plain way: every connection asks the server itself
       final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
       if (stale() || error.value != null) return;
-      await _exactSeeks(start <= Duration.zero);
-      if (stale() || error.value != null) return;
+      unawaited(_exactSeeks(start <= Duration.zero));
       final native = player.platform;
       if (native is NativePlayer) {
         native.onTracksKnown = () async {
@@ -616,10 +627,13 @@ class PlaybackController {
   Future<void> _leavePreviousFile() async {
     await player.stop();
     if (_disposed) return;
-    await player.setAudioTrack(AudioTrack.auto());
-    await player.setSubtitleTrack(SubtitleTrack.auto());
     final native = player.platform;
-    if (native is NativePlayer) await native.setProperty('secondary-sid', 'no');
+    if (native is NativePlayer) {
+      unawaited(native.setProperties({'aid': 'auto', 'sid': 'auto', 'secondary-sid': 'no'}));
+    } else {
+      await player.setAudioTrack(AudioTrack.auto());
+      await player.setSubtitleTrack(SubtitleTrack.auto());
+    }
     if (!_disposed) secondarySubtitle.value = 'no';
   }
 

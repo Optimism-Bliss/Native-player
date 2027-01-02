@@ -197,20 +197,27 @@ class NativePlayer extends PlatformPlayer {
         synchronized: false,
       );
 
-      // Enter paused state.
-      await _setPropertyFlag('pause', true);
+      // TorBox STRM: mpv carries out what it is sent in the order it was sent. Waiting for its answer each time takes a
+      // turn of the event loop, and while the player's page is being built those are far between.
+      final sent = <Future<void>>[];
 
-      if (playlist.any((media) => media.uri.startsWith('fd://'))) {
+      // Enter paused state.
+      sent.add(_setPropertyFlag('pause', true));
+
+      if (playlist.length == 1 ||
+          playlist.any((media) => media.uri.startsWith('fd://'))) {
         // The fd:// scheme is used to reference content:// URIs on Android.
         // The loadlist command does not support this by default, yielding "Refusing to load potentially unsafe URL from a playlist."
         // So, we fallback to loading each file individually.
         for (int i = 0; i < playlist.length; i++) {
-          await _command(
-            [
-              'loadfile',
-              _sanitizeUri(playlist[i].uri),
-              'append',
-            ],
+          sent.add(
+            _command(
+              [
+                'loadfile',
+                _sanitizeUri(playlist[i].uri),
+                'append',
+              ],
+            ),
           );
         }
       } else {
@@ -223,12 +230,14 @@ class NativePlayer extends PlatformPlayer {
 
         await file.write_(list);
 
-        await _command(
-          [
-            'loadlist',
-            file.path,
-            'append',
-          ],
+        sent.add(
+          _command(
+            [
+              'loadlist',
+              file.path,
+              'append',
+            ],
+          ),
         );
 
         Future.delayed(const Duration(seconds: 5), () {
@@ -239,7 +248,7 @@ class NativePlayer extends PlatformPlayer {
       // If [play] is `true`, then exit paused state.
       if (play) {
         isPlayingStateChangeAllowed = true;
-        await _setPropertyFlag('pause', false);
+        sent.add(_setPropertyFlag('pause', false));
         state = state.copyWith(playing: true);
         if (!playingController.isClosed) {
           playingController.add(true);
@@ -247,7 +256,8 @@ class NativePlayer extends PlatformPlayer {
       }
 
       // Jump to the specified [index] (in both cases either [play] is `true` or `false`).
-      await _setPropertyInt64('playlist-pos', index);
+      sent.add(_setPropertyInt64('playlist-pos', index));
+      await Future.wait(sent);
     }
 
     if (synchronized) {
@@ -276,13 +286,16 @@ class NativePlayer extends PlatformPlayer {
       isPlayingStateChangeAllowed = false;
       isBufferingStateChangeAllowed = false;
 
-      final commands = [
-        ['stop'],
-        ['playlist-clear'],
-        ['playlist-play-index', 'none'],
-      ];
-      for (final command in commands) {
-        await _command(command);
+      // TorBox STRM: nothing to stop when nothing was loaded since the last time; otherwise one answer for all three.
+      if (!_stopped) {
+        final commands = [
+          ['stop'],
+          ['playlist-clear'],
+          ['playlist-play-index', 'none'],
+        ];
+        final sent = [for (final command in commands) _command(command)];
+        _stopped = true;
+        await Future.wait(sent);
       }
       await _dropSubtitleFiles();
 
@@ -2846,7 +2859,11 @@ class NativePlayer extends PlatformPlayer {
     calloc.free(string);
   }
 
+  /// TorBox STRM: no command was sent since those of [stop].
+  bool _stopped = false;
+
   Future<void> _command(List<String> args) async {
+    _stopped = false;
     final pointers = args.map<Pointer<Utf8>>((e) => e.toNativeUtf8()).toList();
     final arr = calloc<Pointer<Utf8>>(128);
     try {

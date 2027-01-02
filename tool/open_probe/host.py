@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Ghi lời của bộ thử: host.py <thư mục ra>"""
 import http.server, os, sys, time, urllib.parse
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 out = sys.argv[1]; os.makedirs(out, exist_ok=True); T = time.time()
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         m = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('m', [''])[0]
         line = f'{time.time() - T:8.2f} {m}'; print(line, flush=True)
-        with open(f'{out}/probe.txt', 'a') as f: f.write(line + '\n')
+        with open(f'{out}/probe.txt', 'a', encoding='utf-8') as f: f.write(line + '\n')
         if m == 'DONE': open(f'{out}/done', 'w').close()
         self.send_response(200); self.send_header('Content-Length', '0'); self.end_headers()
     def do_POST(self):
