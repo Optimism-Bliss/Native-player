@@ -454,12 +454,18 @@ enum EpisodeNews {
   /// Posters from TMDB only: the others need a login.
   private static func picture(_ path: String) async -> UNNotificationAttachment? {
     guard path.range(of: #"^/[\w-]+\.(jpg|jpeg|png)$"#, options: .regularExpression) != nil,
-      let url = URL(string: "https://image.tmdb.org/t/p/w342\(path)"),
-      let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200
+      let url = URL(string: "https://image.tmdb.org/t/p/w342\(path)")
     else { return nil }
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("news-\(path.dropFirst())")
-    guard (try? data.write(to: file)) != nil else { return nil }
-    return try? UNNotificationAttachment(identifier: "", url: file)
+    do {
+      let (data, response) = try await URLSession.shared.data(from: url)
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("news-\(path.dropFirst())")
+      try data.write(to: file)
+      return try UNNotificationAttachment(identifier: "", url: file)
+    } catch {
+      NSLog("news: poster: %@", "\(error)")
+      return nil
+    }
   }
 
   private final class Tapped: NSObject, UNUserNotificationCenterDelegate {

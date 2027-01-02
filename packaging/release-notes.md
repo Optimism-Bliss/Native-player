@@ -1,3 +1,16 @@
+**Có gì mới trong 2.6.7**
+- **Nhớ độ lệch phụ đề:** chỉnh phụ đề khớp một lần, lần sau mở lại phim đó với phụ đề đó là khớp sẵn. Phụ đề khác và tập khác bắt đầu lại từ 0.
+- **Khớp theo câu đang nghe dùng được với phụ đề nằm trong file phim:** danh sách là các câu quanh đoạn đang xem. Phụ đề dạng hình ảnh (PGS, thường ở bản Blu-ray) thì không dùng được.
+- **Windows – phím media:** phím ▶ ⏸ trên bàn phím, nút tai nghe và bảng hiện ra khi chỉnh âm lượng điều khiển được phim, kể cả khi app thu nhỏ. Ẩn tên phim hoặc tắt ở Cài đặt trình phát → **Phím media và bảng âm lượng**.
+- **Báo tập mới (Android, iPhone / iPad; cần máy chủ bản mới):** bộ bạn theo dõi hoặc xem gần đây có tập mới trong kho thì điện thoại hiện thông báo, kể cả khi app đang đóng. Android hỏi máy chủ khoảng 3 giờ một lần; trên iPhone do iOS quyết định nên có thể trễ hơn nhiều. Tắt ở Cài đặt trình phát → **Báo tập mới**.
+- Android: khoá máy khi đang xem cửa sổ nhỏ thì phim dừng ngay, trước đây trên Android 12 chạy thêm vài giây.
+
+**Có gì mới trong 2.6.6**
+- **Windows:** thanh tiêu đề của app giờ màu tối, liền với trang, thay cho thanh theo màu của Windows. Kéo, thu nhỏ, phóng to và đóng vẫn như cũ.
+- **Windows:** sửa vài lỗi nhỏ về hình và cửa sổ.
+
+Bản này chỉ thay đổi trên Windows; Android, iPhone / iPad và Linux giống 2.6.5. Đã thử trên máy Windows ảo không có card đồ hoạ, chưa thử trên máy thật.
+
 **Có gì mới trong 2.6.5**
 - **Phụ đề nét hơn (Android, Windows, Linux):** phim 720p hay 1080p xem trên màn hình 2K trở lên không còn bị nhoè chữ. Trước đây chữ được vẽ theo cỡ của phim rồi phóng to cùng hình, nên đổi font nào cũng nhoè; giờ chữ được vẽ đúng theo cỡ màn hình.
 - **Bỏ qua mở đầu / kết phim cho cả phim không có chương** (cần máy chủ từ 2.5.42): app dùng mốc của cộng đồng (TheIntroDB) khi có. Mốc bạn tự đánh dấu ở nút ⋯ được lưu trên máy chủ, đánh một lần là dùng được trên mọi thiết bị.
