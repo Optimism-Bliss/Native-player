@@ -70,6 +70,7 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     private var subCount = 0
     private var matchFrameRate = false
     private var matchedFps = 0f
+    private var headerFps = 0f
     private var originalModeId: Int? = null
     private var videoDecoder = ""
     private var dropped = 0L
@@ -107,7 +108,8 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 matchedFps = 0f
                 dropped = 0
                 inputColor = emptyMap()
-                // the file's own Dolby Vision record (container probe in Dart); it may still be on its way ("dv")
+                headerFps = 0f
+                // the file's own Dolby Vision record (container probe in Dart); it may still be on its way ("header")
                 val hint = dvHint(call.argument<Map<String, Any?>>("dv"))
                 dvPolicy?.reset(hintLater = hint == null && call.argument<Boolean>("dvLater") == true)
                 if (hint != null) dvPolicy?.give(hint)
@@ -116,7 +118,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 p.playWhenReady = call.argument<Boolean>("play") != false
                 result.success(null)
             }
-            "dv" -> { dvPolicy?.give(dvHint(call.arguments as? Map<*, *>)); result.success(null) }
+            "header" -> {
+                dvPolicy?.give(dvHint(call.argument<Map<String, Any?>>("dv")))
+                headerFps = (call.argument<Number>("fps") ?: 0).toFloat()
+                matchRate()
+                result.success(null)
+            }
             "stop" -> { p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
             "play" -> { if (p!!.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play(); result.success(null) }
             "pause" -> { pause(); result.success(null) }
@@ -338,13 +345,7 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                     }
                 }
             }
-            if (matchFrameRate) {
-                val fps = selectedVideoFormat()?.frameRate ?: 0f
-                if (fps > 10f && fps != matchedFps) {
-                    matchedFps = fps
-                    applyFrameRate(fps)
-                }
-            }
+            matchRate()
             sendState()
         }
 
@@ -650,6 +651,15 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
     @Suppress("DEPRECATION")
     private fun currentDisplay(): Display? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
+
+    /// Once per film. Media3 finds the frame rate of an MP4 itself, that of an MKV is known from the header Dart has read.
+    private fun matchRate() {
+        if (!matchFrameRate) return
+        val fps = selectedVideoFormat()?.frameRate?.takeIf { it > 10f } ?: headerFps
+        if (fps <= 10f || Math.abs(fps - matchedFps) < 0.05f) return
+        matchedFps = fps
+        applyFrameRate(fps)
+    }
 
     /// Same resolution, refresh rate a whole multiple of the film's; playback pauses while the TV switches.
     private fun applyFrameRate(fps: Float) {

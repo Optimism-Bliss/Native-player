@@ -79,8 +79,8 @@ class FakeNative {
         log.add('seek @${at ~/ 1000}');
         if (a['rough'] == true) rough.add(at ~/ 1000);
         unawaited(tell());
-      case 'dv':
-        dolbyVision.add(a);
+      case 'header':
+        dolbyVision.add((a as Map)['dv']);
       case 'extSub':
         subtitle = (a as Map)['label'] as String?;
         unawaited(tell());

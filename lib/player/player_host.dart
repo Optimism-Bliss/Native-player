@@ -46,9 +46,9 @@ class PlayerHost {
   Stream<void> get pictures => _pictures.stream;
   final _pictures = StreamController<void>.broadcast();
 
-  /// Jumps this long need not end on the very frame asked for, the key frame before it is there much sooner. Short ones
-  /// stay exact: on a film with few key frames "10 seconds on" would end where it started.
-  static const roughFrom = Duration(seconds: 30);
+  /// Jumps longer than this need not end on the very frame asked for, the key frame before it is there much sooner.
+  /// Shorter ones are exact: on a film with few key frames "10 seconds on" would end where it started.
+  static const roughFrom = Duration(seconds: 60);
 
   Future<String> prop(String name) => player.prop(name);
   Future<List<String>> props(List<String> names) => player.props(names);
@@ -184,6 +184,19 @@ class PlayerHost {
     };
   }
 
+  /// How FFmpeg connects (not on Windows, where mpv uses curl).
+  ///
+  /// `tcp_nodelay`: otherwise a request waits until the server has confirmed the handshake, and a server may put that
+  /// off for 40 ms. `initial_request_size` (FFmpeg 9, unknown to older ones): only the beginning of the film is asked for
+  /// at first, so that the same connection serves for the table of key frames and for the place it is resumed at, instead
+  /// of a new one each time. [plain]: without that, for a film that could not be opened.
+  static String connections({bool plain = false}) =>
+      plain ? 'tcp_nodelay=1' : 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288';
+
+  /// Five minutes of film ahead are plenty. Without a limit mpv fetches all of it as fast as the line allows (the disk
+  /// cache counts nothing towards demuxer-max-bytes), and while it does, a jump waits for what is still on its way.
+  static const cacheSecs = '300';
+
   static Future<PlayerHost> _create() async {
     final watch = Stopwatch()..start();
     MpvLibrary.ensureInitialized();
@@ -302,9 +315,7 @@ class PlayerHost {
         'cache': 'yes',
         'network-timeout': '60',
         'stream-buffer-size': '4M',
-        // FFmpeg's own connections: without this the request waits until the server has confirmed the handshake, and
-        // that the server may put off for 40 ms
-        'stream-lavf-o': 'tcp_nodelay=1',
+        'stream-lavf-o': connections(),
         // iOS takes the chip away from an app that leaves the screen: a few failed frames then are no reason to decode
         // the rest of the film with the CPU
         if (MpvLibrary.next) 'hwdec-software-fallback': '32',
@@ -326,6 +337,7 @@ class PlayerHost {
         // When the cache runs dry, wait for a few seconds of data before playing on: one longer
         // wait instead of a stop every second on a link that is barely fast enough.
         'cache-pause-wait': '3',
+        'cache-secs': cacheSecs,
         'demuxer-readahead-secs': '60',
         // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
         'sub-use-margins': 'yes',

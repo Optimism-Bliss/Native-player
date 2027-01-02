@@ -92,6 +92,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 10));
     await m.onCall('seek', {'ms': 90000});
     await m.onCall('back');
+    await t.pump(const Duration(seconds: 1)); // two jumps in a row: the second one a moment later
     expect(native.log, ['pause', 'play', 'seek @90', 'seek @80']);
     expect(c.picture, isEmpty);
     await m.onCall('previous'); // first episode
