@@ -38,6 +38,7 @@ jobs:
           (cd ../goc && SHOTS=$K/goc flutter test --no-pub test/shots_test.dart | tail -25)
           SHOTS=$K/moi flutter test --no-pub test/shots_test.dart | tail -25
           python3 tool/muot/sosanh.py kq/goc kq/moi
+          cp tool/muot/chuong_test.dart test/; SHOTS=$K/moi flutter test --no-pub test/chuong_test.dart | tail -5
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: anh, path: 'kq/**/*.png' }
