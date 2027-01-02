@@ -2,7 +2,7 @@
 // window. Host side: host.py.
 // ignore_for_file: avoid_print
 import 'dart:async';
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
