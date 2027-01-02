@@ -15,6 +15,17 @@ jobs:
       - run: bash tool/td_android/ca.sh ca
       - uses: actions/upload-artifact@v4
         with: { name: ca, path: ca }
+  kiem:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: app, ref: '${{ fromJson(needs.plan.outputs.builds)[1].ref }}' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - { working-directory: app, run: 'flutter pub get >/dev/null; flutter analyze' }
+      - { working-directory: app, run: 'flutter test 2>&1 | tail -40', shell: 'bash -o pipefail {0}', if: always() }
   apk:
     needs: plan
     runs-on: ubuntu-24.04
