@@ -48,7 +48,9 @@ class FilmLinks {
       if (identical(_known[stable], asked)) _known.remove(stable);
     }
 
-    asked.source.then((s) => s.status >= 400 ? drop() : null, onError: (Object _) => drop());
+    asked.source.then<void>((s) {
+      if (s.status >= 400) drop();
+    }, onError: (Object _) => drop());
     return asked.source;
   }
 
@@ -210,7 +212,9 @@ class FilmSource {
 
 class _Answer {
   _Answer(this.source) {
-    source.then((_) => at = DateTime.now(), onError: (Object _) {});
+    source.then<void>((_) {
+      at = DateTime.now();
+    }, onError: (Object _) {});
   }
 
   final Future<FilmSource> source;

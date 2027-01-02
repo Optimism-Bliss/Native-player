@@ -79,7 +79,9 @@ class HdrService {
       return null;
     }
     if (_dovi.containsKey(key)) return _dovi[key];
-    return _reading[key] ??= _read(key, url, budget).whenComplete(() => _reading.remove(key));
+    return _reading[key] ??= _read(key, url, budget).whenComplete(() {
+      _reading.remove(key); // not returned: it would wait for itself
+    });
   }
 
   static final Map<String, Future<DoviConfig?>> _reading = {};
