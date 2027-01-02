@@ -106,8 +106,6 @@ class WebWindow {
         windowWidth: 1280,
         windowHeight: 800,
         title: 'TorBox STRM',
-        // never the server address in the title bar (screenshots, screen sharing)
-        titleBar: const TitleBarOptions(showHost: false),
         openMaximized: true,
         brightness: Brightness.dark,
         windows: WindowsWebviewOptions(userDataFolder: _profile, denyCameraAndMicrophone: true),

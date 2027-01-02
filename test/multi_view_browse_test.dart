@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:torbox_strm_player/bridge.dart';
@@ -40,21 +39,21 @@ class FakeBrowser implements PageBrowser {
   bool available = true;
   String? what;
   void Function(PlayRequest)? picked;
-  Rect? at;
+  void Function()? closed;
+  int ends = 0;
 
   @override
-  void begin(String w, void Function(PlayRequest request) onPicked) {
+  void begin(String w, void Function(PlayRequest request) onPicked, void Function() onClosed) {
     what = w;
     picked = onPicked;
+    closed = onClosed;
   }
 
   @override
-  void place(Rect? r) => at = r;
-  @override
   void end() {
+    ends++;
     what = null;
-    picked = null;
-    at = null;
+    picked = closed = null;
   }
 }
 
@@ -107,18 +106,16 @@ void main() {
     await t.pump();
   }
 
-  testWidgets('C opens the page over its own tile; ▶ there plays in that tile, the others go on', (t) async {
+  final note = find.textContaining('Đang chọn phim khác');
+
+  testWidgets('C opens the page beside the player; ▶ there plays in that tile, all of them go on meanwhile', (t) async {
     await start(t);
     await press(t, LogicalKeyboardKey.digit4);
     await press(t, LogicalKeyboardKey.keyC);
     expect(browser.what, 'ô 4');
-    final r = browser.at!;
-    expect(r.left, greaterThanOrEqualTo(960));
-    expect(r.top, greaterThanOrEqualTo(540 + 40 * 1.5), reason: 'the small bar above it stays visible');
-    expect(r.right, lessThanOrEqualTo(1920));
-    expect(r.bottom, lessThanOrEqualTo(1080));
-    expect(r.width, greaterThan(900));
-    expect([for (final p in players) p.state.playing], [true, true, true, false]);
+    expect([for (final p in players) p.state.playing], [true, true, true, true]);
+    expect(t.getCenter(note).dx, greaterThan(640));
+    expect(t.getCenter(note).dy, greaterThan(360));
 
     browser.picked!(PlayRequest(queue: [film('x'), film('y')], index: 1, start: const Duration(seconds: 65)));
     await t.pump();
@@ -126,6 +123,7 @@ void main() {
     expect(players[3].log, ['d @0', 'y @65']);
     expect(closed, ['film-d']);
     expect(browser.what, isNull);
+    expect(note, findsNothing);
     expect([for (final p in players) p.state.playing], [true, true, true, true]);
     expect([for (final p in players.take(3)) p.log.length], [1, 1, 1]);
     await stop(t);
@@ -134,37 +132,41 @@ void main() {
   testWidgets('giving up goes on with the film that was there', (t) async {
     await start(t);
     await press(t, LogicalKeyboardKey.keyC);
-    expect(players[0].state.playing, isFalse);
     await press(t, LogicalKeyboardKey.escape);
     expect(browser.what, isNull);
+    expect(note, findsNothing);
     expect(players[0].state.playing, isTrue);
     expect(players[0].log, ['a @0']);
     expect(find.byType(MultiViewScreen), findsOneWidget);
     await stop(t);
   });
 
-  testWidgets('the page can fill the window, and steps aside for a list of the app', (t) async {
+  testWidgets('the window closed by the viewer: nothing changes, and it can be opened again for another tile', (t) async {
     await start(t);
     await press(t, LogicalKeyboardKey.keyC);
-    final small = browser.at!;
-    await t.tap(find.byIcon(IconsaxPlusLinear.maximize_4));
+    browser.closed!();
     await t.pump();
-    await t.pump();
-    expect(browser.at!.width, greaterThan(small.width * 1.9));
-    await t.tap(find.byIcon(IconsaxPlusLinear.minus_square));
-    await t.pump();
-    await t.pump();
-    expect(browser.at, small);
+    expect(note, findsNothing);
+    expect(browser.ends, 0, reason: 'it is closed already');
+    expect([for (final p in players) p.log.length], [1, 1, 1, 1]);
     await press(t, LogicalKeyboardKey.digit2);
-    await press(t, LogicalKeyboardKey.keyA);
-    page.add(Alternatives(key: 'film-b', library: [AltOption(label: 'bản 4K', url: Uri.parse('https://s.example/s/b4k'), library: true)]));
-    await t.pumpAndSettle();
-    expect(browser.at, isNull, reason: 'the page is a window above everything Flutter draws');
-    await t.tap(find.textContaining('bản 4K'));
-    await t.pumpAndSettle();
-    expect(browser.at, small);
-    expect(players[1].log.last, startsWith('b4k'));
+    await press(t, LogicalKeyboardKey.keyC);
+    expect(browser.what, 'ô 2');
+    // another tile while it is open: the pick moves there
+    await press(t, LogicalKeyboardKey.digit3);
+    await press(t, LogicalKeyboardKey.keyC);
+    expect((browser.what, browser.ends), ('ô 3', 1));
+    await t.tap(find.byTooltip('Thôi chọn'));
+    await t.pump(const Duration(milliseconds: 400)); // a tile waits for a double tap
+    expect((browser.what, browser.ends), (null, 2));
     await stop(t);
+  });
+
+  testWidgets('closing the player while picking brings the page back', (t) async {
+    await start(t);
+    await press(t, LogicalKeyboardKey.keyC);
+    await stop(t);
+    expect(browser.ends, 1);
   });
 
   testWidgets('no page to show: the search box, as before', (t) async {
