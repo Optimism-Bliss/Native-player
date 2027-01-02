@@ -84,7 +84,7 @@ def table(rows, vs, title):
 
 def main():
     cold, warm, vs = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
-    print(sh('getprop ro.build.version.release; dumpsys webviewupdate | grep -i "current webview"; nproc; cat /proc/meminfo | head -2; wm size; wm density'))
+    print(sh("pm list features | grep -i vulkan")); print(sh('getprop ro.build.version.release; dumpsys webviewupdate | grep -i "current webview"; nproc; cat /proc/meminfo | head -2; wm size; wm density'))
     rows = []
     for srv, port in [(s, {'cũ': 8443, 'mới': 8445}[s]) for s in os.environ.get('TD_SERVERS', 'cũ').split()]: one(cold, warm, vs, srv, port, rows)
     json.dump(rows, open(f'{OUT}/rows.json', 'w'), ensure_ascii=False, indent=0)
