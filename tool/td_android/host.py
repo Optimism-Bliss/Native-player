@@ -61,14 +61,14 @@ window.TorBoxStrmBridge={event(e){M.event=JSON.stringify(e).slice(0,200)}};
 '''
 
 HEAD = r'''<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark"><title>TD</title>
-<script>const M={t0:performance.timeOrigin},mk=n=>{if(!(n in M)){M[n]=performance.timeOrigin+performance.now();done()}};mk('html');
-const after=f=>requestAnimationFrame(()=>requestAnimationFrame(f));let sent=0;
+<script>const M={t0:performance.timeOrigin},done=()=>{if(M.homenew&&M.bridge&&M.imgs)setTimeout(send,400)},mk=n=>{if(!(n in M)){M[n]=performance.timeOrigin+performance.now();done()}};let sent=0;mk('html');
+const after=f=>requestAnimationFrame(()=>requestAnimationFrame(f));
 function send(){if(sent++)return;const n=performance.getEntriesByType('navigation')[0];if(n)M.navt=Object.fromEntries(['type','redirectCount','fetchStart','domainLookupStart','connectStart','secureConnectionStart','connectEnd','requestStart','responseStart','responseEnd','domContentLoadedEventEnd','loadEventEnd','transferSize','nextHopProtocol'].map(k=>[k,n[k]]));
  for(const p of performance.getEntriesByType('paint'))M[p.name]=performance.timeOrigin+p.startTime;
  M.res=performance.getEntriesByType('resource').filter(r=>!/img/.test(r.name)).map(r=>[r.name.replace(/^https?:\/\/[^/]+/,''),Math.round(r.startTime),Math.round(r.responseStart),Math.round(r.responseEnd),r.transferSize]);
  M.ua=navigator.userAgent;M.size=innerWidth+'x'+innerHeight+'@'+devicePixelRatio;M.app=window.TorBoxStrmApp||null;
  fetch('/td/mark',{method:'POST',body:JSON.stringify(M)}).catch(()=>{})}
-const done=()=>{if(M.homenew&&M.bridge&&M.imgs)setTimeout(send,400)};setTimeout(send,12000);
+setTimeout(send,12000);
 (function(){const b=window.__boot={};['/api/stats','/api/userkv?prefix=priv','/api/home'].forEach(p=>{(b[p]=fetch(p)).catch(()=>{})})})();</script>
 <script defer src="/ui/core.js?v=__V__"></script>
 <style>:root{--bg:#0a0a0c}html,body{margin:0;background:#0a0a0c;color:#eee;font:15px/1.4 sans-serif}.nav{height:54px;background:#15151a;display:flex;align-items:center;padding:0 14px;position:sticky;top:0}
@@ -102,7 +102,7 @@ class H(BaseHTTPRequestHandler):
         if self.command != 'HEAD': self.wfile.write(body)
     def note(self, code):
         if not self.path.startswith('/td/'):
-            with LOCK: STATE['reqs'].append([round(time.time() * 1000), self.command, self.path, code])
+            with LOCK: STATE['reqs'].append([round(time.time() * 1000), self.command + ('' if 'Chrome' in (self.headers.get('user-agent') or '') and ',' in (self.headers.get('accept') or '*/*,') or self.headers.get('sec-fetch-mode') else '*'), self.path, code])
     def do_GET(self):
         p, _, q = self.path.partition('?'); ck = self.headers.get('cookie') or ''
         js = lambda o, t=0: (time.sleep(t / 1000), self.note(200), self.out(200, json.dumps(o, ensure_ascii=False).encode(), 'application/json', cache_control='no-store'))
@@ -111,12 +111,19 @@ class H(BaseHTTPRequestHandler):
         if p == '/td/run':
             with LOCK: STATE.update(run=q, reqs=[])
             return self.out(200, b'ok')
+        if p == '/td/reqs':
+            with LOCK: return self.out(200, json.dumps(STATE['reqs']).encode(), 'application/json')
+        if p == '/td/login': STATE['login'] = q != 'out'; return self.out(200, b'ok')
         if p == '/td/rev': STATE['rev'] += 1; return self.out(200, b'ok')
         if p == '/app':
             from urllib.parse import parse_qs
             self.note(302); nx = parse_qs(q).get('next', ['/'])[0]
             return self.out(302, b'', location=nx, set_cookie='tbs_app=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=315360000; Secure')
         if STATE['apponly'] and 'tbs_app=1' not in ck and p != '/health': self.note(404); return self.out(404, b'Not Found')
+        if not STATE.get('login', True):
+            if p.startswith('/api/'): self.note(401); return self.out(401, b'{}', 'application/json')
+            if p == '/login': self.note(200); return self.out(200, b'<!DOCTYPE html><html><head><meta name=viewport content="width=device-width"></head><body style="background:#123;color:#fff"><h1>DANG NHAP</h1></body></html>', 'text/html; charset=utf-8', cache_control='no-store')
+            if p == '/': self.note(302); return self.out(302, b'', location='/login?next=/')
         if p == '/':
             h, tag = html(); tag = f'W/"{tag}"'
             if self.headers.get('if-none-match') == tag: self.note(304); self.send_response(304); self.send_header('etag', tag); self.send_header('cache-control', 'no-cache'); self.end_headers(); return
