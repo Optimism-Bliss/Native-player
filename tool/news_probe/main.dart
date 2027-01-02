@@ -1,6 +1,7 @@
 // Test branch only: "Báo tập mới" against news_host.py.
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:torbox_strm_player/news/episode_news.dart';
 import 'package:torbox_strm_player/player/watch_sync.dart';
@@ -32,4 +33,11 @@ Future<void> main() async {
     await EpisodeNews.use(t);
   }
   await ask('/note?m=xong');
+  if (!Platform.isIOS) return;
+  for (var i = 0; i < 30; i++) {
+    await Future<void>.delayed(const Duration(seconds: 3));
+    final r = await const MethodChannel('torboxstrm/news').invokeMethod<String>('delivered');
+    await ask('/note?m=${Uri.encodeComponent('ĐÃ GIAO $r')}');
+    if (r!.split('; ').length > 1) break;
+  }
 }

@@ -369,6 +369,13 @@ enum EpisodeNews {
       case "stop":
         stop()
         result(nil)
+      case "delivered":
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+          UNUserNotificationCenter.current().getDeliveredNotifications { list in
+            let all = list.map { "\($0.request.content.title) / \($0.request.content.body) / ảnh \($0.request.content.attachments.count)" }
+            DispatchQueue.main.async { result("quyền \(s.authorizationStatus.rawValue): " + all.joined(separator: "; ")) }
+          }
+        }
       case "forget":
         stop()
         Key.all.forEach(store.removeObject(forKey:))

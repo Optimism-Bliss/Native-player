@@ -5,6 +5,5 @@ APP=$(ls -d build/ios/iphonesimulator/*.app | head -1); ID=$(/usr/libexec/PlistB
 U=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) for x in d[k] if 'iPhone' in x['name']][-1])")
 xcrun simctl boot $U; xcrun simctl bootstatus $U -b >/dev/null; xcrun simctl install $U "$APP"
 applesimutils --byId $U --bundle "$ID" --setPermissions notifications=YES
-xcrun simctl launch $U "$ID"; for i in $(seq 60); do grep -q HỎI out/host.log 2>/dev/null && break; sleep 2; done; for i in $(seq -w 1 24); do xcrun simctl io $U screenshot out/s$i.png >/dev/null 2>&1; date +%T; sleep 1; done
-xcrun simctl spawn $U log show --last 4m --predicate 'process == "Runner" AND (eventMessage contains "news: " OR eventMessage contains[c] "notification" OR eventMessage contains[c] "UNUser")' 2>/dev/null | cut -c1-300 | tail -40 | tee out/log.txt
-kill $H; grep -q 'token=w2.0.0.1.abc' out/host.log
+xcrun simctl launch $U "$ID"; for i in $(seq 60); do grep -q HỎI out/host.log 2>/dev/null && break; sleep 2; done; for i in $(seq 90); do grep -q 'GIAO.*;' out/host.log && break; sleep 2; done; xcrun simctl io $U screenshot out/cuoi.png >/dev/null 2>&1; cat out/host.log
+kill $H; grep -q 'GIAO.*Phàm Nhân Tu Tiên.*Tiên Nghịch' out/host.log
