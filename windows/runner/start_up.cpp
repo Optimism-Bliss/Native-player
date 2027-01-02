@@ -24,12 +24,15 @@ std::wstring Folder() {
   return n == 0 || n >= MAX_PATH ? L"" : std::wstring(local) + L"\\TorBoxSTRM";
 }
 
-// What to open, written by tbs_remember_page: the version of the app and the
-// fields below, each ending with a zero byte.
+// What to open, written by tbs_remember_page: the fields below, each ending with
+// a zero byte. One left by another version of the app is as good: Dart only
+// takes over a page opened just as it would open it now.
 std::wstring NotePath() { return Folder() + L"\\first-page"; }
 
+constexpr char kForm[] = "1";  // of the note itself
+
 struct Note {
-  enum { kVersion, kProfile, kUrl, kFallback, kBridge, kScript, kCount };
+  enum { kFormOfIt, kProfile, kUrl, kFallback, kBridge, kScript, kCount };
   std::string field[kCount];
 };
 
@@ -65,7 +68,7 @@ bool Parse(const std::string& text, Note* note) {
     field = text.substr(at, end - at);
     at = end + 1;
   }
-  return at == text.size() && note->field[Note::kVersion] == FLUTTER_VERSION &&
+  return at == text.size() && note->field[Note::kFormOfIt] == kForm &&
          !note->field[Note::kProfile].empty() && !note->field[Note::kUrl].empty();
 }
 
@@ -191,7 +194,7 @@ __declspec(dllexport) void tbs_remember_page(const char* profile,
   }
   std::string text;
   for (const char* field :
-       {FLUTTER_VERSION, profile, url, fallback, bridge, script}) {
+       {kForm, profile, url, fallback, bridge, script}) {
     text.append(field).push_back('\0');
   }
   if (text == Read(path)) {

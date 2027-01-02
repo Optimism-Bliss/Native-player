@@ -11,9 +11,8 @@ void Mark(const char* step);
 // longer than anything else. So the page that lib/screens/web_window.dart
 // opened last time is opened here, before the Flutter engine is even loaded,
 // inside |window| and below |top| pixels; Dart takes it over when it is there.
-// False when there is no page to open: the first start, after an update, or
-// when the last start did not get as far as showing its page (what broke it
-// is not tried twice).
+// False when there is no page to open: the first start, or when the last one did
+// not get as far as Dart (what broke it is not tried twice).
 bool OpenPage(HWND window, int top);
 
 // The app has been used before: it will open its page over the whole screen.
