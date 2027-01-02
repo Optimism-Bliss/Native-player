@@ -57,8 +57,15 @@ class PlayerHost {
 
   /// Media3 (TV setting): a fresh player per session, released when it ends. libmpv: one shared
   /// instance for the app's lifetime (see above).
-  static Future<PlayerHost> get() async {
-    if (TvPlaybackPrefs.nativePlayer) return createMedia3();
+  static Future<PlayerHost> get() {
+    _used = true;
+    return TvPlaybackPrefs.nativePlayer ? createMedia3() : _shared();
+  }
+
+  /// Somebody has asked for the player: it is not [warmUp]'s any more.
+  static bool _used = false;
+
+  static Future<PlayerHost> _shared() async {
     final host = _instance ??= _create();
     try {
       return await host;
@@ -75,9 +82,40 @@ class PlayerHost {
     if (_instance != null || isTvDevice || Platform.isIOS) return;
     final app = WidgetsBinding.instance.lifecycleState;
     if (app == AppLifecycleState.paused || app == AppLifecycleState.detached) return;
-    get().then((_) {}, onError: (Object e) => appLog('player: $e'));
+    _shared().then(_firstPicture).catchError((Object e) => appLog('player: $e'));
     WidgetsBinding.instance.scheduleFrame(); // the video output is made after the next one
   }
+
+  /// The first picture of all takes the longest, the renderer is set up with it: a black one, before a film needs it. On
+  /// phones that hangs on the surface of the film.
+  static Future<void> _firstPicture(PlayerHost host) async {
+    final native = host.player.platform;
+    if (native is! NativePlayer || !(Platform.isWindows || Platform.isLinux) || _used) return;
+    final watch = Stopwatch()..start();
+    final shown = host.pictures.first.timeout(const Duration(seconds: 5), onTimeout: () {});
+    await native.command(['loadfile', 'hex://$_black', 'replace']);
+    await shown;
+    if (_used) return; // a film was opened meanwhile, in its place
+    await host.player.stop();
+    appLog('player: first picture after ${watch.elapsedMilliseconds} ms');
+  }
+
+  /// Three black pictures of 640×360: ffmpeg -f lavfi -i color=black:s=640x360:r=24:d=0.1 -c:v libx264 … black.mkv
+  static const _black =
+      '1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b614287810442858102185380670100000000000297'
+      '114d9b74c0bf843f1484344dbb8b53ab841549a96653ac81a14dbb8b53ab841654ae6b53ac81cc4dbb8c53ab841254c36753ac82'
+      '01754dbb8c53ab841c53bb6b53ac82027bec01000000000000530000000000000000000000000000000000000000000000000000'
+      '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000'
+      '00000000001549a966a6bf841f89a79e2ad7b1830f42404d80844c6176665741844c617666448988405f4000000000001654ae6b'
+      '40a3bf8460d32391ae0100000000000094d7810173c58800000000000000019c810022b59c83756e64888100868f565f4d504547'
+      '342f49534f2f41564383810123e38384027bc86ae096b0820280ba8201689a810255b08855b1810155b9810155ee8100ec010000'
+      '0000000002000063a2b30164001effe1001e6764001eacd940a02ff97016a04040280000030008000003018078b16cb001000668'
+      'ebe3c4c84cfdf8f8001254c367d7bf84495b1dbb7373ce63c08b63c588000000000000000167c89945a387454e434f4445524487'
+      '8c4c617663206c69627832363467c8a145a3884455524154494f4e44879330303a30303a30302e313235303030303030001f43b6'
+      '7540a4bf84987843fae78100a3e3810000800000005b658884003f39fffef7689f029b5e61aa80e495c525db4f81ffab67707c8f'
+      'e90300000300000300000430238ff424fe1f9a930000030044000b0843021e1861721aa1e02863ac538801020000030000030000'
+      '03000003000003016fa39a8100530000000012419a226c43739ffea78400000300000301c7a39881002a0000000010019e41790d'
+      'ce7f00000300000300a4811c53bb6b97bf840f7578a6bb8fb38100b78af78101f18201d1f08109';
 
   @visibleForTesting
   static set shared(PlayerHost? host) {
