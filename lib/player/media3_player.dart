@@ -248,8 +248,12 @@ class Media3Player extends PlatformPlayer {
   Future<void> playOrPause() async => state.playing ? pause() : play();
 
   @override
-  Future<void> seek(Duration duration, {bool exact = false}) async {
-    final rough = !exact && (duration - state.position).abs() >= PlayerHost.roughFrom;
+  Future<void> seek(Duration duration) => _seek(duration, rough: (duration - state.position).abs() >= PlayerHost.roughFrom);
+
+  /// To the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, rough: false);
+
+  Future<void> _seek(Duration duration, {required bool rough}) async {
     // the progress bar reads state.position right away
     state = state.copyWith(position: duration);
     if (!positionController.isClosed) positionController.add(duration);

@@ -73,14 +73,16 @@ void main() {
     expect(native.opened, ['ep1 @0']);
     expect(native.dolbyVision, isEmpty);
     links.answer.complete(FilmSource('https://s.example/gone', status: 404));
-    await t.pump(const Duration(milliseconds: 10));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 10));
+    }
     expect(native.dolbyVision, [null], reason: 'whoever waits for the header need not wait any longer');
     await close(t, c);
   });
 
   testWidgets('a film that cannot be shown in its colours here stops with the reason', (t) async {
     final c = await open(t, known: const DoviConfig(profile: 5, level: 6, blCompat: 0));
-    await t.pump(const Duration(milliseconds: 10));
+    await t.pump(const Duration(milliseconds: 50));
     expect(c.error.value, contains('Dolby Vision P5'));
     expect(native.log.last, 'stop');
     expect(native.playing, isFalse);

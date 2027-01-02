@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -117,8 +116,8 @@ void main() {
   });
 
   test('a server that cannot be reached: the player is sent there to see for itself', () async {
-    await cloud.http.close(force: true);
     final url = cloud.stable('a.mkv');
+    await cloud.http.close(force: true);
     final (status, to, keep) = await connect(await links.forPlayer(url));
     expect((status, to, keep), (302, '$url', 'no-store'));
   });

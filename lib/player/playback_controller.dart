@@ -542,7 +542,7 @@ class PlaybackController {
       final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
       if (stale() || error.value != null) return;
       await _exactSeeks(start <= Duration.zero);
-      if (stale()) return;
+      if (stale() || error.value != null) return;
       final native = player.platform;
       if (native is NativePlayer) {
         native.onTracksKnown = () async {
@@ -564,7 +564,9 @@ class PlaybackController {
       if (!stale()) _stopWith('Không phát được: $e');
       return;
     }
-    if (stale() || error.value != null) return;
+    if (stale()) return;
+    // refused while the player was being given the film: it may have been told to stop before that
+    if (error.value != null) return unawaited(player.stop());
     _reopening = false;
     _takeUp();
     unawaited(_applySeries(generation));
@@ -1551,8 +1553,8 @@ class PlaybackController {
 
   /// To the very frame, however far away it is ([PlayerHost.roughFrom]).
   Future<void> seekExactly(Duration to) => switch (player.platform) {
-    final NativePlayer p => p.seek(to, exact: true),
-    final Media3Player p => p.seek(to, exact: true),
+    final NativePlayer p => p.seekExactly(to),
+    final Media3Player p => p.seekExactly(to),
     _ => player.seek(to),
   };
 

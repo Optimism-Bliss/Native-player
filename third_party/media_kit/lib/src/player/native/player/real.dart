@@ -723,10 +723,19 @@ class NativePlayer extends PlatformPlayer {
   }
 
   /// Seeks the currently playing [Media] in the [Player] by specified [Duration].
-  @override
   ///
-  /// TorBox STRM: [exact] or nearer than [roughFrom]: to the very frame. Further away the key frame before it will do.
-  Future<void> seek(Duration duration, {bool synchronized = true, bool exact = false}) {
+  /// TorBox STRM: further away than [roughFrom] the key frame before it will do.
+  @override
+  Future<void> seek(Duration duration, {bool synchronized = true}) {
+    final from = roughFrom;
+    final rough = from != null && (duration - state.position).abs() >= from;
+    return _seek(duration, rough: rough, synchronized: synchronized);
+  }
+
+  /// TorBox STRM: to the very frame, however far away it is.
+  Future<void> seekExactly(Duration duration) => _seek(duration, rough: false);
+
+  Future<void> _seek(Duration duration, {required bool rough, bool synchronized = true}) {
     Future<void> function() async {
       if (disposed) {
         throw AssertionError('[Player] has been disposed');
@@ -735,8 +744,6 @@ class NativePlayer extends PlatformPlayer {
       await waitForPlayerInitialization;
       await waitForVideoControllerInitializationIfAttached;
 
-      final from = roughFrom;
-      final rough = !exact && from != null && (duration - state.position).abs() >= from;
       await _command([
         'seek',
         (duration.inMilliseconds / 1000).toStringAsFixed(4),

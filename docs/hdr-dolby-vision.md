@@ -37,14 +37,20 @@ Cũ: mở file → decoder do Media3 / mpv chọn → hình (không ai kiểm pr
 Mới:
 
 ```
-mở file ─► HdrService.preflight
-            ├─ caps thiết bị (Kotlin HdrSupport.query): màn hình HDR10/HLG/HDR10+/DV, profile DV của decoder, HEVC Main10
-            └─ probe 1 request ≤1 MB: dvcC/dvvC của MKV (BlockAdditionMapping) hoặc MP4 (stsd; moov cuối file thì đọc thêm moov)
+Android:  mở file ngay ─┬─► mpv / Media3 tự đọc đầu file
+                        └─► HdrSession.begin, song song: caps thiết bị + probe (đường nối riêng tới CDN, 64 KB)
+          mpv: hook on_preloaded (đã biết track, chưa mở decoder) ─► HdrSession._decide chờ probe ≤ 1,2 s, chỉ khi
+               codec chở được HDR ─► planHdr ─► hwdec / vo đúng ngay từ khung đầu
+          Media3: `dv` gửi sau `open`; DvPolicy chỉ chờ nó với luồng DV P8 / P9 / P10
+iOS:      HdrService.preflight (caps + probe) xong mới mở file
+          ─► caps: màn hình HDR10/HLG/HDR10+/DV, profile DV của decoder, HEVC Main10 (Kotlin HdrSupport.query)
+          ─► probe: dvcC/dvvC của MKV (BlockAdditionMapping) hoặc MP4 (stsd; moov cuối file thì đọc thêm 64 KB ở đó) và
+             mô tả hình trong SPS (HDR10 / HLG biết trước khung đầu)
           ─► planHdr (lib/player/hdr/hdr_pipeline.dart, thuần Dart, có test)
           ─► blocked? → màn lỗi + "Đổi bản / nguồn"   (P5 không decoder DV)
           ─► mpv: HDR + zero-copy → hwdec=mediacodec-copy
           ─► Media3: gửi `dv` (profile, level, blCompat) cho DvPolicy
-sau khi hình lên ─► đọc tín hiệu thật (mpv video-params / Media3 colorInfo) → plan lại (HDR10 không DV chỉ biết lúc này) → log + chẩn đoán
+sau khi hình lên ─► đọc tín hiệu thật (mpv video-params / Media3 colorInfo) → plan lại nếu khác → log + chẩn đoán
 ```
 
 Quyết định (bảng ở `planHdr`; Kotlin `DvPolicy.plan` dùng cùng quy tắc):
@@ -99,7 +105,8 @@ decoder, khung rơi. Log: dòng `hdr:` và `media3: Dolby Vision …` ở "Xem n
 | `lib/player/hdr/dovi_probe.dart` | đọc MKV / MP4 qua range request |
 | `lib/player/hdr/hdr_pipeline.dart` | bảng quyết định |
 | `lib/player/hdr/hdr_service.dart` | caps + probe + preflight |
-| `lib/player/playback_controller.dart` | preflight trước `open`, chặn, copy decode, plan lại, `hdrRows` |
+| `lib/player/hdr/hdr_session.dart` | quyết định trong lúc mở (`begin`, `tracksKnown`), copy decode, plan lại |
+| `lib/player/playback_controller.dart` | thứ tự mở, chặn, `hdrRows` |
 | `lib/player/media3_player.dart` | gửi `dv`, `hdr`, `VideoParams` primaries/gamma |
 | `lib/player/player_screen.dart`, `widgets/debug_overlay.dart` | chip, hàng chẩn đoán |
 | `android/.../HdrSupport.kt` (mới), `Media3Host.kt`, `MainActivity.kt` | Kotlin |
@@ -150,8 +157,8 @@ Mở "Chẩn đoán" rồi ghi lại các hàng HDR, ảnh chụp màn hình và
   HDR10 đúng, chỉ không phải DV.
 - MaxCLL/MaxFALL/mastering lấy từ container (Matroska Colour, MP4 `mdcv`/`clli`) qua Media3; mpv dùng `sig-peak`.
   HDR10 thiếu metadata → ánh xạ theo đỉnh mặc định.
-- Probe cần máy chủ hỗ trợ `Range`; không hỗ trợ / lỗi / quá 2,5 s → coi như không DV (phát như cũ, DvPolicy vẫn
-  chặn sau cùng nếu là P5). Thêm 1 request ≤ 1 MB mỗi lần mở trên Android (kết quả nhớ theo file).
+- Probe cần máy chủ hỗ trợ `Range`; không hỗ trợ / lỗi / quá 2,5 s → coi như không DV (phát như cũ; mpv tự báo profile,
+  DvPolicy vẫn chặn sau cùng nếu là P5). Thêm 1 request 64 KB mỗi lần mở trên Android (kết quả nhớ theo file).
 - HLS/DASH, DV trong TS: không đọc dvcC, chỉ có `Format.codecs`; P7 vẫn được xử lý, compat id suy ra (P5 → không lớp nền,
   P7 → HDR10).
 - Hành vi "màn hình nhận DV" lấy từ `Display.HdrCapabilities`; nếu TV bật chế độ HDR khác trong cài đặt hệ thống,
