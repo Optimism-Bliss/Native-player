@@ -4,64 +4,37 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  check:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter pub get && flutter analyze && flutter test
-  build:
+  vet:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter config --no-analytics --enable-windows-desktop
-      - run: flutter build windows --release
-      - uses: actions/upload-artifact@v4
-        with: { name: app-moi, path: build/windows/x64/runner/Release, retention-days: 5 }
-  kiem:
-    needs: build
+      - uses: actions/download-artifact@v4
+        with: { name: app-moi3, path: app/moi, run-id: 53340860698, github-token: '${{ github.token }}' }
+      - shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
+          python tool/win_start/vet.py app/moi/TorBoxSTRM.exe out
+          Get-ChildItem out | Format-Table Name, Length
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: vet, path: out }
+  mang_that:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app }
+        with: { name: app-moi3, path: app/moi, run-id: 53340860698, github-token: '${{ github.token }}' }
       - shell: pwsh
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          python tool/win_start/kiem.py app/TorBoxSTRM.exe shots
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch 'Loopback' } | Select-Object -First 1).IPAddress
+          Add-Content C:\Windows\System32\drivers\etc\hosts "`n$ip may-chu.thu"
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections' -ErrorAction SilentlyContinue).DefaultConnectionSettings -join ' '
+          $env:HOST = 'may-chu.thu'
+          $x = 'app/moi/TorBoxSTRM.exe'
+          python tool/win_start/drive.py out warm 9 "ten=$x" "ten_khong_proxy=$x`?WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-proxy-server"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: kiem, path: shots }
-  probe:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix: { mode: [nho, mang, boot, slow] }
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app/moi }
-      - shell: pwsh
-        env: { KIND: '${{ matrix.mode }}' }
-        run: |
-          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe'
-          switch ($env:KIND) {
-            'nho' { $env:UI = 'nho'; python tool/win_start/drive.py out warm 15 $v }
-            'mang' { python tool/win_start/drive.py out warm 15 $v }
-            'boot' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 9 $v }
-            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 2 $v[1]; python tool/win_start/drive.py out2 reopen 10 $v[0]; python tool/win_start/drive.py out2 reopen 10 $v[1] }
-          }
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'do-${{ matrix.mode }}', path: 'out*' }
+        with: { name: mang-that, path: out }

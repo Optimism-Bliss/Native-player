@@ -86,11 +86,12 @@ class Server(http.server.ThreadingHTTPServer):
     def handle_error(self, *a): pass
 
 
-srv = Server(('127.0.0.1', PORT), Handler)
+HOST = os.environ.get('HOST', '127.0.0.1')  # another name: the way through DNS and proxy settings
+srv = Server(('127.0.0.1' if HOST == '127.0.0.1' else '', PORT), Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 pref = os.path.join(os.environ['APPDATA'], 'io.github.optimismbliss', 'TorBox STRM')
 os.makedirs(pref, exist_ok=True)
-json.dump({'flutter.server_url': f'http://127.0.0.1:{PORT}/'}, open(os.path.join(pref, 'shared_preferences.json'), 'w'))
+json.dump({'flutter.server_url': f'http://{HOST}:{PORT}/'}, open(os.path.join(pref, 'shared_preferences.json'), 'w'))
 
 
 def privilege(name):
