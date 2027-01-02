@@ -3,7 +3,8 @@
 //
 // Dart takes it over with the first `WebviewWindow.create` that asks for the
 // very same browser (folder, page, scripts); one that asks for another closes
-// it. What the page says in the meantime waits for Dart.
+// it. What the page says in the meantime waits for Dart. One opened without a
+// page stays hidden and is given the page that Dart asks for.
 
 #ifndef DESKTOP_WEBVIEW_WINDOW_EARLY_BROWSER_H_
 #define DESKTOP_WEBVIEW_WINDOW_EARLY_BROWSER_H_
@@ -26,7 +27,7 @@ typedef struct {
   int32_t deny_camera_and_microphone;
   // The JavaScript bridge, with DWW_BRIDGE_TOKEN where its token goes.
   const char* bridge;
-  const char* url;
+  const char* url;  // Null or empty: no page yet.
   const char* document_script;
   const char* fallback_url;
 } DWWEarlyBrowser;

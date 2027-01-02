@@ -12,6 +12,7 @@ void main() {
     StartUp.rememberPage(profile: 'p', url: 'u', fallback: 'f', bridge: 'b', script: 's');
     StartUp.forgetPage();
     StartUp.dropPage();
+    StartUp.warmUp('p');
     await StartUp.loadPlayer();
     expect(WebWindowNative.appWindow, 0);
     expect(WebWindowNative.captionPixels, 0);

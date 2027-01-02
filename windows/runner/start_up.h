@@ -15,7 +15,7 @@ void Mark(const char* step);
 // not get as far as Dart (what broke it is not tried twice).
 bool OpenPage(HWND window, int top);
 
-// The app has been used before: it will open a page, over the whole screen.
+// A page was open last time, so there will be one again.
 bool HasPage();
 
 // Brings the engine and the app's code into memory on a thread of its own. As

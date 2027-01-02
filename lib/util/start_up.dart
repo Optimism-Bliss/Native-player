@@ -21,7 +21,7 @@ class StartUp {
     }
   }
 
-  static final _mark = _find('tbs_mark');
+  static final _mark = _find('tbs_mark'), _warmUp = _find('tbs_warm_up');
 
   /// A step of opening the app is done; only the first time counts.
   static void mark(String step) {
@@ -77,6 +77,13 @@ class StartUp {
       final [profile, url, fallback, bridge, script] = [for (final s in fields) s.toNativeUtf8(allocator: a)];
       f(profile, url, fallback, bridge, script);
     });
+  }
+
+  /// No page to open yet: the browser starts already, with [profile].
+  static void warmUp(String profile) {
+    final f = _warmUp;
+    if (f == null) return;
+    using((a) => f(profile.toNativeUtf8(allocator: a)));
   }
 
   static bool _player = false;

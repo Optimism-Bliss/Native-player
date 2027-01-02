@@ -73,6 +73,14 @@ class WebWindow {
     await prefs.setBool(_prefKey, on);
   }
 
+  /// No server is known yet: the browser starts while the viewer is asked for one. The very first time that takes seconds.
+  static Future<void> warmUp() async {
+    if (Platform.isWindows && await enabled() && !_opened) StartUp.warmUp(_profile);
+  }
+
+  /// A window was asked for in this run.
+  static bool _opened = false;
+
   static String get _profile {
     if (Platform.isWindows) return '${Platform.environment['LOCALAPPDATA']}\\TorBoxSTRM\\WebWindow';
     return '${Platform.environment['HOME']}/.local/share/torbox-strm/web-window';
@@ -156,6 +164,7 @@ class WebWindow {
       await w.launch(appEntry(server).toString());
       return;
     }
+    _opened = true;
     final entry = appEntry(server).toString();
     final Webview created;
     try {

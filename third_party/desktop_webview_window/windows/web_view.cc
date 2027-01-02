@@ -245,6 +245,30 @@ void WebView::CompleteCreation(HRESULT result) {
   }
 }
 
+void WebView::Begin(FirstPage page, std::wstring javascript_bridge) {
+  first_page_ = std::move(page);
+  javascript_bridge_ = std::move(javascript_bridge);
+  if (webview_) OpenFirstPage();
+}
+
+HRESULT WebView::OpenFirstPage() {
+  std::wstring script = javascript_bridge_;
+  if (!first_page_.script.empty()) {
+    script += L"\n" + first_page_.script + kTellPainted;
+  }
+  if (!script.empty()) {
+    // Registered before the first navigation, so every page gets the bridge.
+    const HRESULT hr =
+        webview_->AddScriptToExecuteOnDocumentCreated(script.c_str(), nullptr);
+    if (FAILED(hr)) return hr;
+  }
+  if (first_page_.url.empty()) return S_OK;
+  dww::Progress("navigate");
+  navigation_uri_ = first_page_.url;
+  loading_ = true;
+  return webview_->Navigate(first_page_.url.c_str());
+}
+
 void WebView::WatchRequests() {
   watching_requests_ = true;
   webview_->AddWebResourceRequestedFilter(
@@ -323,24 +347,9 @@ HRESULT WebView::OnWebviewControllerCreated() {
   webview_controller_->put_IsVisible(visible_);
   UpdateBounds();
 
-  std::wstring script = javascript_bridge_;
-  if (!first_page_.script.empty()) {
-    script += L"\n" + first_page_.script + kTellPainted;
-  }
-  if (!script.empty()) {
-    // Registered before the first navigation, so every page gets the bridge.
-    hr = webview_->AddScriptToExecuteOnDocumentCreated(script.c_str(), nullptr);
-    if (FAILED(hr)) return hr;
-  }
-  if (!first_page_.url.empty()) {
-    // On its way before the rest: no event arrives before this function is
-    // done.
-    dww::Progress("navigate");
-    navigation_uri_ = first_page_.url;
-    loading_ = true;
-    hr = webview_->Navigate(first_page_.url.c_str());
-    if (FAILED(hr)) return hr;
-  }
+  // On its way before the rest: no event arrives before this function is done.
+  hr = OpenFirstPage();
+  if (FAILED(hr)) return hr;
 
   // Always use single window to load web page.
   webview_->add_NewWindowRequested(

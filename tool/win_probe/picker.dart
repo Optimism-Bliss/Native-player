@@ -131,6 +131,9 @@ Future<void> openPicker(String n) async {
 
 Future<void> run() async {
   await until(() => find('WebviewWindow', mainWindow) != 0, 30000);
+  for (var i = 0; i < 60 && (await ask('size')).isEmpty; i++) { // the window is there long before the page is
+    await wait(500);
+  }
   await wait(4000);
   await log('cửa sổ app ${rect(mainWindow)}');
   await drawn('trang nằm ngay dưới thanh tiêu đề', mainWindow, 32);

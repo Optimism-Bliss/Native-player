@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'screens/role_screen.dart';
+import 'screens/web_window.dart';
 import 'connect_code.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -102,9 +103,16 @@ Future<void> _start() async {
       }
     }
   }
-  if (server == null || isTvDevice || roleUnset) StartUp.dropPage();
+  final page = server != null && !isTvDevice && !roleUnset;
+  if (!page) {
+    StartUp.dropPage();
+    StartUp.forgetPage();
+  }
   runApp(TorboxStrmApp(server: server));
-  if (Platform.isWindows) Timer(const Duration(seconds: 15), StartUp.loadPlayer); // should no page come
+  if (Platform.isWindows) {
+    if (!page && !isTvDevice) Timer(const Duration(seconds: 1), WebWindow.warmUp);
+    Timer(const Duration(seconds: 15), StartUp.loadPlayer); // should no page come
+  }
 }
 
 class TorboxStrmApp extends StatelessWidget {

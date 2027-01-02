@@ -74,7 +74,7 @@ void WebviewWindow::CreateAndShow(const Options& options,
   background_ = options.background;
   const bool embedded = options.parent != nullptr;
   if (embedded) {
-    dww::Progress("opening");
+    if (!options.open_hidden) dww::Progress("opening");
     RECT area;
     GetClientRect(options.parent, &area);
     hwnd_ = wil::unique_hwnd(::CreateWindow(
@@ -145,6 +145,16 @@ void WebviewWindow::CreateAndShow(const Options& options,
       window->Close();
     }
   });
+}
+
+void WebviewWindow::Begin(const Options& options) {
+  if (closing_ || destroyed_ || !web_view_) return;
+  dww::Progress("opening");
+  web_view_->Begin(options.first_page, options.javascript_bridge);
+  ShowWindow(hwnd_.get(), SW_SHOW);
+  if (GetForegroundWindow() == GetAncestor(hwnd_.get(), GA_ROOT)) {
+    web_view_->Focus();  // does so itself when WebView2 is not there yet
+  }
 }
 
 wil::unique_hwnd WebviewWindow::CreateTopLevel(const Options& options) {

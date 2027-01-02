@@ -117,9 +117,12 @@ std::shared_ptr<Early> TakeEarly(const WebviewWindow::Options& wanted,
       has.parent == wanted.parent &&
       has.user_data_folder == wanted.user_data_folder &&
       has.deny_camera_and_microphone == wanted.deny_camera_and_microphone &&
-      has.first_page.url == wanted.first_page.url &&
-      has.first_page.script == wanted.first_page.script &&
-      utf8_to_wide(WithToken(found->bridge, wanted_token)) == wanted.javascript_bridge;
+      (has.first_page.url.empty()
+           ? !wanted.first_page.url.empty()
+           : has.first_page.url == wanted.first_page.url &&
+                 has.first_page.script == wanted.first_page.script &&
+                 utf8_to_wide(WithToken(found->bridge, wanted_token)) ==
+                     wanted.javascript_bridge);
   const auto& view = found->window->GetWebView();
   if (same && view && !view->LeftFirstSite() &&
       found->outcome.value_or(WebviewWindow::CreateOutcome::kReady) ==
@@ -168,6 +171,7 @@ int32_t dww_open_early(const DWWEarlyBrowser* browser) {
   options.first_page = {utf8_to_wide(text(browser->url)),
                         utf8_to_wide(text(browser->document_script)),
                         utf8_to_wide(text(browser->fallback_url))};
+  options.open_hidden = options.first_page.url.empty();
   next->id = dww::NextBrowserId();
   next->link = std::make_shared<BrowserLink>();
   next->window = NewWindow(next->id, next->link);
@@ -343,6 +347,10 @@ void WebviewWindowPlugin::Create(const Map& arguments,
   if (auto found = TakeEarly(options, own_token ? *own_token : std::string())) {
     Own(found->id, found->window, found->link);
     waiting_.emplace(found->id, found->link);
+    if (found->options.first_page.url.empty()) {
+      found->token.clear();  // the page gets Dart's own bridge
+      found->window->Begin(options);
+    }
     const auto answer = [reply, id = found->id, window = std::weak_ptr<WebviewWindow>(found->window),
                          token = found->token](WebviewWindow::CreateOutcome outcome,
                                                const std::string& error) {

@@ -65,6 +65,10 @@ class WebviewWindow : public std::enable_shared_from_this<WebviewWindow>,
   // ready, closed (also when closed before WebView2 finished), or failed.
   void CreateAndShow(const Options& options, CreateCallback callback);
 
+  // For a window created hidden and without a page: gives it that of |options|
+  // and shows it.
+  void Begin(const Options& options);
+
   // OS callback called by message pump.
   static LRESULT CALLBACK WndProc(HWND window,
                                   UINT message,

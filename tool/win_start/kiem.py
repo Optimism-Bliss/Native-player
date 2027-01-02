@@ -100,6 +100,15 @@ def until(f, s=25):
 def see(color, s=25): return until(lambda: near(middle(), color), s)
 def said(x): return any(x in q for _, _, q in hits)
 def key(vk): u.keybd_event(vk, 0, 0, 0); time.sleep(.03); u.keybd_event(vk, 0, 2, 0); time.sleep(.15)
+def typed(text):
+    for ch in text + '\r':
+        k = u.VkKeyScanW(ctypes.c_wchar(ch)); vk = k & 255; scan = u.MapVirtualKeyW(vk, 0)
+        if k >> 8 & 1: u.keybd_event(0x10, 0x2A, 0, 0)
+        u.keybd_event(vk, scan, 0, 0); u.keybd_event(vk, scan, 2, 0)
+        if k >> 8 & 1: u.keybd_event(0x10, 0x2A, 2, 0)
+        time.sleep(.03)
+
+
 def shot(name): ImageGrab.grab().save(os.path.join(out, name + '.png'))
 
 
@@ -131,6 +140,18 @@ def phim(c):
         key(0x1B)
         if see(BLUE, 2.5): break
     check(c, 'đóng phim thấy lại trang', see(BLUE, 3)); hits.clear(); key(0x42); check(c, 'bàn phím về trang', until(lambda: said('key?k=b'), 3)); check(c, 'đóng hẳn', close(p))
+
+
+def ket_noi(c):
+    """The very first start: the form, an address typed in, and then the page, with the keyboard."""
+    for wait in (6, 2):
+        prefs(None); shutil.rmtree(home(c), ignore_errors=True); p = start(c); check(c, 'cửa sổ hiện', until(lambda: windows(p.pid), 20)); time.sleep(wait); h = windows(p.pid)[0][0]
+        check(c, f'chờ {wait} giây: cửa sổ cỡ thường', not u.IsZoomed(h)); shot(f'{c}-{wait}'); web = [q for q in psutil.process_iter(['name', 'cmdline']) if q.info['name'] == 'msedgewebview2.exe' and c in ' '.join(q.info['cmdline'] or [])]
+        typed('http://127.0.0.1:18321'); t = time.time(); hits.clear(); a = see(BLUE, 40); q = [x for x in hits if x[2] == '/']; check(c, 'thấy trang', a, [x for _, _, x in hits][:5])
+        print('   KN', os.path.basename(os.path.dirname(exe)), f'chờ={wait} trình duyệt={len(web)} hỏi={round((q[0][0] - t) * 1000) if q else None} thấy={round(a * 1000) if a else None}', flush=True)
+        check(c, 'cầu nối', until(lambda: said('bridge?true'), 10)); time.sleep(.6); check(c, 'phóng to', u.IsZoomed(h)); check(c, 'một cửa sổ', len(windows(p.pid)) == 1, windows(p.pid)); check(c, 'vẫn là trang', near(middle(), BLUE), middle())
+        hits.clear(); key(0x42); check(c, 'bàn phím vào trang', until(lambda: said('key?k=b'), 3)); shot(f'{c}-{wait}-xong'); check(c, 'đóng', close(p))
+    p = start(c); check(c, 'lần sau mở thẳng trang', see(BLUE)); close(p)
 
 
 def tai_lai(c):
@@ -175,6 +196,7 @@ def doi_may(c):
 def khong_may(c):
     """No server any more: the form, not a page."""
     prefs(); p = start(c); see(BLUE, 60); close(p); prefs(None); p = start(c); time.sleep(6); shot(c); check(c, 'không còn trang', not near(middle(), BLUE), middle()); close(p)
+    p = start(c); until(lambda: windows(p.pid), 10); time.sleep(.3); z = u.IsZoomed(windows(p.pid)[0][0]); time.sleep(4); shot(c + '-2'); check(c, 'lần sau nữa: cửa sổ cỡ thường ngay từ đầu', not z and not u.IsZoomed(windows(p.pid)[0][0])); close(p)
 
 
 def thieu(c):
@@ -195,6 +217,7 @@ def khac_ban(c):
     check(c, 'vẫn thấy', near(middle(), BLUE), middle()); check(c, 'nhật ký: bỏ bản mở sớm', 'dropped=' in log(c)); close(p)
     p = start(c); check(c, 'lần sau giữ bản mở sớm', see(BLUE)); time.sleep(3); check(c, 'nhật ký: giữ', 'kept=' in log(c).splitlines()[-1] or 'kept=' in log(c)); close(p)
     open(f, 'wb').write(b'rac\0' * 9); p = start(c); check(c, 'ghi nhớ hỏng: vẫn mở được', see(BLUE, 40)); close(p)
+    os.remove(f); p = start(c); until(lambda: windows(p.pid), 10); time.sleep(.1); z = u.IsZoomed(windows(p.pid)[0][0]); check(c, 'từ bản cũ lên (chưa có ghi nhớ): phóng to ngay', z); check(c, 'thấy trang', see(BLUE)); close(p)
 
 
 def dong_som(c):
@@ -235,7 +258,7 @@ def cham(c):
     check(c, 'thấy trang', see(BLUE)); slow[0] = 0; close(p)
 
 
-cases = [phim, tai_lai, ngay, cong, mat_mang, doi_may, khong_may, khac_ban, dong_som, thieu, co_gian, hai_lan, cham] + ([nhung] if 'nhung' in only else [])  # nhung: no graphics capture on CI, the released app fails there too
+cases = [phim, ket_noi, tai_lai, ngay, cong, mat_mang, doi_may, khong_may, khac_ban, dong_som, thieu, co_gian, hai_lan, cham] + ([nhung] if 'nhung' in only else [])  # nhung: no graphics capture on CI, the released app fails there too
 for f in cases:
     if only and f.__name__ not in only: continue
     c = f.__name__

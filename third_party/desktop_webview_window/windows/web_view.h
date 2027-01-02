@@ -100,6 +100,10 @@ class WebView : public std::enable_shared_from_this<WebView> {
   // Before Create.
   void SetFirstPage(FirstPage page) { first_page_ = std::move(page); }
 
+  // For a view created without a page: |page|, with |javascript_bridge| in it
+  // and in every one after it, as soon as WebView2 is there.
+  void Begin(FirstPage page, std::wstring javascript_bridge);
+
   // Before Create. The view lies in a window of the application: the
   // application says what went wrong (not the browser's own page, which shows
   // the address), and the page takes the keyboard when it is ready.
@@ -208,6 +212,9 @@ class WebView : public std::enable_shared_from_this<WebView> {
   void CompleteCreation(HRESULT result);
 
   HRESULT OnWebviewControllerCreated();
+
+  // Adds the scripts and sends the first page on its way, where there are any.
+  HRESULT OpenFirstPage();
 
   // Answers the requests of declined navigations (declined_url_).
   void WatchRequests();

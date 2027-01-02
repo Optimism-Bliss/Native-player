@@ -30,6 +30,12 @@ std::wstring Folder() {
 std::wstring NotePath() { return Folder() + L"\\first-page"; }
 
 constexpr char kForm[] = "1";  // of the note itself
+constexpr char kTried = '0';   // instead of it, from when the page is opened
+                               // until Dart has taken it over
+constexpr char kNone = '-';    // all there is when no page is to be opened
+
+HWND g_app = nullptr;
+int g_top = 0;
 
 struct Note {
   enum { kFormOfIt, kProfile, kUrl, kFallback, kBridge, kScript, kCount };
@@ -56,6 +62,19 @@ std::string Read(const std::wstring& path) {
   }
   ::CloseHandle(file);
   return text;
+}
+
+// Whole or not at all: a half written note is refused by Parse.
+void Write(const std::wstring& path, const std::string& text) {
+  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  DWORD written = 0;
+  ::WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written,
+              nullptr);
+  ::CloseHandle(file);
 }
 
 bool Parse(const std::string& text, Note* note) {
@@ -141,19 +160,23 @@ void Mark(const char* step) {
 }
 
 bool HasPage() {
+  const std::string note = Read(NotePath());
+  if (!note.empty()) {
+    return note[0] != kNone;
+  }
+  // The versions before this one left the browser's folder only.
   const DWORD a = ::GetFileAttributesW((Folder() + L"\\WebWindow").c_str());
   return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 bool OpenPage(HWND window, int top) {
-  const std::wstring path = NotePath();
+  g_app = window;
+  g_top = top;
   Note note;
-  const bool good = Parse(Read(path), &note);
-  // Written again once the page is there.
-  ::DeleteFileW(path.c_str());
-  if (!good) {
+  if (!Parse(Read(NotePath()), &note)) {
     return false;
   }
+  Write(NotePath(), std::string(1, kTried));
   const DWWEarlyBrowser browser = {window,
                                    top,
                                    kPage,
@@ -187,29 +210,27 @@ __declspec(dllexport) void tbs_remember_page(const char* profile,
                                              const char* fallback,
                                              const char* bridge,
                                              const char* script) {
-  const std::wstring path = NotePath();
-  if (url == nullptr) {
-    ::DeleteFileW(path.c_str());
-    return;
-  }
   std::string text;
-  for (const char* field :
-       {kForm, profile, url, fallback, bridge, script}) {
-    text.append(field).push_back('\0');
+  if (url == nullptr) {
+    text = kNone;
+  } else {
+    for (const char* field :
+         {kForm, profile, url, fallback, bridge, script}) {
+      text.append(field).push_back('\0');
+    }
   }
-  if (text == Read(path)) {
-    return;
+  if (text != Read(NotePath())) {
+    Write(NotePath(), text);
   }
-  // Whole or not at all: a half written one is refused by Parse.
-  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
-                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE) {
-    return;
-  }
-  DWORD written = 0;
-  ::WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written,
-              nullptr);
-  ::CloseHandle(file);
+}
+
+// There is no server to open a page of yet: the browser starts while the viewer
+// is asked for one. The first time ever, with a new |profile|, that takes
+// seconds.
+__declspec(dllexport) void tbs_warm_up(const char* profile) {
+  const DWWEarlyBrowser browser = {g_app,   g_top,   kPage,   profile, 1,
+                                   nullptr, nullptr, nullptr, nullptr};
+  dww_open_early(&browser);
 }
 
 // Dart opens no page of its own (another server, no server, the embedded web
