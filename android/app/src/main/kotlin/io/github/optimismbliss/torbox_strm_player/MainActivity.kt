@@ -363,7 +363,7 @@ class MainActivity : FlutterActivity() {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         val mb = { b: Long -> b / (1024 * 1024) }
-        var text = "RAM ${mb(mem.availMem)}/${mb(mem.totalMem)} MB free${if (mem.lowMemory) " (low)" else ""}" +
+        var text = "app ${packageManager.getPackageInfo(packageName, 0).versionName}; RAM ${mb(mem.availMem)}/${mb(mem.totalMem)} MB free${if (mem.lowMemory) " (low)" else ""}" +
             ", app limit ${am.memoryClass}/${am.largeMemoryClass} MB"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val last = try {
