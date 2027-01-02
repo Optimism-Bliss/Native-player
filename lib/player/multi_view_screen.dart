@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
@@ -16,9 +17,10 @@ import 'player_host.dart';
 import '../util/log.dart';
 import 'play_error.dart';
 import 'real_tracks.dart';
+import 'widgets/live.dart';
 
-/// Một ô: trình phát mpv riêng (giải mã phần cứng), âm lượng riêng.
-class _Tile {
+/// Một ô: trình phát mpv riêng (giải mã phần cứng), âm lượng riêng. Báo ([look]) khi thứ đang vẽ trên ô đã khác.
+class _Tile extends ChangeNotifier {
   _Tile(this.item)
     : player = MultiViewScreen.testPlayer?.call() ?? Player(
         configuration: const PlayerConfiguration(title: 'TorBox STRM', bufferSize: 32 * 1024 * 1024, logLevel: MPVLogLevel.warn),
@@ -28,6 +30,9 @@ class _Tile {
   final Player player;
   /// Created in [open], after the renderer request is on the player (the native output reads it at creation).
   VideoController? video;
+
+  /// Hình của ô, giữ nguyên một widget: ô dựng lại vì chuyện khác thì phần này đứng yên.
+  Widget? picture;
   double volume = 100;
   bool muted = false;
   String? error;
@@ -39,14 +44,34 @@ class _Tile {
   /// và bộ vẽ cũ (chế độ này dùng) vẽ luôn phần đệm, thành dải xanh lá ở đáy hình.
   static const decoding = 'auto-copy-safe';
 
+  Object? _seen;
+  bool _closed = false;
+
+  void look([Object? _]) {
+    final now = (picture, error, note, player.state.playing, player.state.buffering);
+    if (_closed || now == _seen) return;
+    _seen = now;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+
   Future<void> open() async {
     final native = player.platform;
+    player.stream.playing.listen(look);
+    player.stream.buffering.listen(look);
     if (video == null) {
       if (native is! NativePlayer) return player.open(Media(url.toString())); // test
       try {
         await native.setProperty('user-data/torbox/renderer-request', PlayerHost.desktopRendererRequest(multiView: true));
       } catch (_) {}
       video = VideoController(player, configuration: const VideoControllerConfiguration(hwdec: decoding, enableHardwareAcceleration: true));
+      picture = Video(controller: video!, controls: NoVideoControls, fill: Colors.black);
+      look();
     }
     if (native is NativePlayer) {
       // như trình phát thường, bộ đệm nhỏ hơn vì 4 luồng cùng lúc
@@ -64,10 +89,13 @@ class _Tile {
     player.stream.error.listen((e) {
       final PlayError(:kind, :text) = PlayError.of(e);
       if (kind == PlayErrorKind.link || kind == PlayErrorKind.file) error = text;
+      look();
     });
     // it goes on after all: a lost connection that came back
     player.stream.position.listen((p) {
-      if (p > Duration.zero) error = null;
+      if (error == null || p <= Duration.zero) return;
+      error = null;
+      look();
     });
     await player.open(Media(url.toString()));
   }
@@ -175,14 +203,15 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       final c = key == null ? null : _waiting.remove(key);
       if (c != null && !c.isCompleted) c.complete(m);
     });
-    // tiến độ từng video về máy chủ (Xem tiếp), như trình phát thường; vẽ lại thời gian trên ô
+    // tiến độ từng video về máy chủ (Xem tiếp), như trình phát thường
     var n = 0;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       for (final t in _tiles) {
-        t.remember();
+        t
+          ..remember()
+          ..look();
       }
-      setState(() {});
       if (++n % 10 == 0) _report();
     });
   }
@@ -427,6 +456,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     _report();
     for (final t in _tiles) {
       widget.onClosed(t.item.key);
+      t.dispose();
       unawaited(t.player.dispose());
     }
     _focus.dispose();
@@ -591,7 +621,9 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
     );
   }
 
-  Widget _tileView(int i) {
+  Widget _tileView(int i) => ListenableBuilder(listenable: _tiles[i], builder: (_, _) => _tileBody(i));
+
+  Widget _tileBody(int i) {
     final t = _tiles[i];
     final s = t.player.state;
     final selected = i == _sel && _tiles.length > 1;
@@ -616,7 +648,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (t.video != null && _videoVisible) Video(controller: t.video!, controls: NoVideoControls, fill: Colors.black),
+              if (t.picture case final picture? when _videoVisible) picture,
               if (t.error != null)
                 Center(
                   child: Padding(
@@ -628,8 +660,8 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
                     ),
                   ),
                 ),
-              if (s.buffering && t.error == null) const Center(child: CircularProgressIndicator()),
-              if (showBar) Positioned(left: 0, right: 0, bottom: 0, child: _bar(t)),
+              if (s.buffering && t.error == null) const RepaintBoundary(child: Center(child: CircularProgressIndicator())),
+              if (showBar) Positioned(left: 0, right: 0, bottom: 0, child: RepaintBoundary(child: _bar(t))),
               if (i == _browse)
                 Align(
                   alignment: Alignment.topCenter,
@@ -676,8 +708,6 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
 
   Widget _bar(_Tile t) {
     final s = t.player.state;
-    final dur = s.duration.inMilliseconds.toDouble();
-    final pos = s.position.inMilliseconds.toDouble().clamp(0, dur > 0 ? dur : 1).toDouble();
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 18, 10, 6),
       decoration: const BoxDecoration(
@@ -696,14 +726,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
           ),
           _btn('Lùi 10 giây', IconsaxPlusLinear.backward_10_seconds, () => _seek(t, -10)),
           _btn('Tới 30 giây', IconsaxPlusLinear.forward_10_seconds, () => _seek(t, 30)),
-          Text('${formatDuration(s.position)} / ${formatDuration(s.duration)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          Expanded(
-            child: Slider(
-              value: pos,
-              max: dur > 0 ? dur : 1,
-              onChanged: dur > 0 ? (v) => t.player.seek(Duration(milliseconds: v.round())) : null,
-            ),
-          ),
+          Expanded(child: _TimeBar(key: ObjectKey(t), player: t.player)),
           _btn('Phụ đề (S)', IconsaxPlusLinear.subtitle, () => _subs(t)),
           _btn('Âm thanh / tốc độ', IconsaxPlusLinear.music, () => _audio(t)),
           _btn('Đổi bản / nguồn (A)', IconsaxPlusLinear.arrow_swap_horizontal, () => _alts(t)),
@@ -732,6 +755,69 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
       ),
     );
   }
+}
+
+/// Giờ và thanh thời gian của một ô. Kéo thì thanh chạy theo tay ngay; phim nhảy theo vài lần mỗi giây, lần cuối khi thả.
+class _TimeBar extends StatefulWidget {
+  const _TimeBar({super.key, required this.player});
+  final Player player;
+
+  @override
+  State<_TimeBar> createState() => _TimeBarState();
+}
+
+class _TimeBarState extends State<_TimeBar> {
+  double? _drag;
+  Timer? _next;
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    super.dispose();
+  }
+
+  void _seek() {
+    if (_drag case final ms?) widget.player.seek(Duration(milliseconds: ms.round()));
+  }
+
+  @override
+  Widget build(BuildContext context) => FilmClock(
+    player: widget.player,
+    builder: (context, clock) => Live(
+      on: clock,
+      read: () => (widget.player.state.position.inSeconds, widget.player.state.duration),
+      builder: (context, _) {
+        final s = widget.player.state;
+        final dur = s.duration.inMilliseconds.toDouble();
+        final pos = _drag ?? s.position.inMilliseconds.toDouble();
+        return Row(
+          children: [
+            Text(
+              '${formatDuration(Duration(milliseconds: pos.round()))} / ${formatDuration(s.duration)}',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            Expanded(
+              child: Slider(
+                value: min(pos, dur > 0 ? dur : 1),
+                max: dur > 0 ? dur : 1,
+                onChanged: dur <= 0
+                    ? null
+                    : (v) {
+                        setState(() => _drag = v);
+                        if (!(_next?.isActive ?? false)) _next = Timer(const Duration(milliseconds: 250), _seek);
+                      },
+                onChangeEnd: (v) {
+                  _next?.cancel();
+                  _seek();
+                  setState(() => _drag = null);
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 /// Hộp chọn phim: ô tìm + danh sách (trống = Xem tiếp + Danh sách của tôi).
