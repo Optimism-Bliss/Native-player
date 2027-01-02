@@ -60,17 +60,24 @@ class SubtitleStyle {
       border: (p.getDouble('sub_style_border') ?? 3).clamp(0, 6),
       font: SubtitleFonts.byFamily(p.getString('sub_style_font') ?? 'Be Vietnam Pro').family,
     );
+    _onDisk = current;
   }
+
+  /// As loaded or last written: [save] writes only what differs (see [PlayerSettings.save]).
+  static SubtitleStyle? _onDisk;
 
   Future<void> save() async {
     current = this;
     final p = await SharedPreferences.getInstance();
-    await p.setDouble('sub_style_scale', scale);
-    await p.setBool('sub_style_bold', bold);
-    await p.setInt('sub_style_color', color);
-    await p.setInt('sub_style_box_alpha', boxAlpha);
-    await p.setDouble('sub_style_border', border);
-    await p.setString('sub_style_font', font);
+    final was = _onDisk;
+    _onDisk = this;
+    // [current]: a later change may have come in while one of these was being written
+    if (was?.scale != scale) await p.setDouble('sub_style_scale', current.scale);
+    if (was?.bold != bold) await p.setBool('sub_style_bold', current.bold);
+    if (was?.color != color) await p.setInt('sub_style_color', current.color);
+    if (was?.boxAlpha != boxAlpha) await p.setInt('sub_style_box_alpha', current.boxAlpha);
+    if (was?.border != border) await p.setDouble('sub_style_border', current.border);
+    if (was?.font != font) await p.setString('sub_style_font', current.font);
   }
 
   static String _hex(int argb) {

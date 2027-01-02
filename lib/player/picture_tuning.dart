@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// How the picture is enlarged to the screen (desktop). Off: mpv draws at the film's size and Flutter stretches that.
@@ -80,16 +81,15 @@ class PictureTuning {
   Future<void> save(String show) async {
     if (show.isEmpty) return;
     final p = await SharedPreferences.getInstance();
-    final order = (p.getStringList(_orderKey) ?? [])..remove(show);
-    if (isDefault) {
-      await p.remove('$_prefix$show');
-    } else {
-      await p.setString('$_prefix$show', jsonEncode({'s': ?sharpen?.name, 'b': brightness, 'c': contrast, 'm': saturation}));
-      order.add(show);
-    }
+    final was = p.getStringList(_orderKey) ?? const <String>[];
+    final order = [...was]..remove(show);
+    final text = isDefault ? null : jsonEncode({'s': ?sharpen?.name, 'b': brightness, 'c': contrast, 'm': saturation});
+    // each of these writes all preferences on Windows and Linux: nothing twice
+    if (text != p.getString('$_prefix$show')) await (text == null ? p.remove('$_prefix$show') : p.setString('$_prefix$show', text));
+    if (text != null) order.add(show);
     while (order.length > keep) {
       await p.remove('$_prefix${order.removeAt(0)}');
     }
-    await p.setStringList(_orderKey, order);
+    if (!listEquals(order, was)) await p.setStringList(_orderKey, order);
   }
 }

@@ -82,7 +82,11 @@ class PlayerSettings {
   /// Lưu riêng giá trị vừa đổi (không ghi lại cả bảng cài đặt mỗi lần kéo thanh âm lượng).
   static Future<void> saveLast() async {
     final p = await SharedPreferences.getInstance();
-    Future<void> put(String k, double? v) => v == null ? p.remove(k) : p.setDouble(k, v);
+    Future<void> put(String k, double? v) async {
+      if (p.getDouble(k) == v) return;
+      await (v == null ? p.remove(k) : p.setDouble(k, v));
+    }
+
     await put('ps_last_brightness', lastBrightness);
     await put('ps_last_volume', lastVolume);
     await put('ps_last_rate', lastRate);
@@ -143,34 +147,55 @@ class PlayerSettings {
     lastVolume = p.getDouble('ps_last_volume');
     lastRate = p.getDouble('ps_last_rate');
     debugOverlay = p.getBool('ps_debug') ?? false;
+    _onDisk
+      ..clear()
+      ..addAll({for (final MapEntry(:key, :value) in _kept.entries) key: value()});
   }
+
+  /// What [save] keeps.
+  static final Map<String, Object Function()> _kept = {
+    'ps_auto_next': () => autoNext,
+    'ps_seek_back': () => seekBack,
+    'ps_seek_forward': () => seekForward,
+    'ps_buffer_mb': () => bufferMb,
+    'ps_audio_lang': () => audioLang,
+    'ps_sub_lang': () => subLang,
+    'ps_double_tap': () => doubleTapSeek,
+    'ps_swipe': () => swipeGestures,
+    'ps_swipe_seek': () => swipeSeek,
+    'ps_hold_speed': () => holdSpeed,
+    'ps_auto_skip': () => autoSkip,
+    'ps_ask_hours': () => askAfterHours,
+    'ps_clear_voice': () => clearVoice,
+    'ps_sharpen': () => sharpen.name,
+    'ps_auto_pip': () => autoPip,
+    'ps_lock_controls': () => lockControls.name,
+    'ps_multi_view': () => multiView,
+    'ps_renderer': () => renderer.name,
+    'ps_gpu_next_failed': () => gpuNextFailed,
+    'ps_phone_fps': () => phoneFrameRate,
+    'ps_dlna': () => dlnaCast,
+    'ps_rem_brightness': () => rememberBrightness,
+    'ps_rem_volume': () => rememberVolume,
+    'ps_rem_rate': () => rememberRate,
+    'ps_debug': () => debugOverlay,
+  };
+
+  /// As loaded or last written. Windows and Linux write all preferences of the app to disk for every single value that
+  /// is set, on the UI thread: only what has changed is.
+  static final Map<String, Object> _onDisk = {};
 
   static Future<void> save() async {
     final p = await SharedPreferences.getInstance();
-    await p.setBool('ps_auto_next', autoNext);
-    await p.setInt('ps_seek_back', seekBack);
-    await p.setInt('ps_seek_forward', seekForward);
-    await p.setInt('ps_buffer_mb', bufferMb);
-    await p.setString('ps_audio_lang', audioLang);
-    await p.setString('ps_sub_lang', subLang);
-    await p.setBool('ps_double_tap', doubleTapSeek);
-    await p.setBool('ps_swipe', swipeGestures);
-    await p.setBool('ps_swipe_seek', swipeSeek);
-    await p.setBool('ps_hold_speed', holdSpeed);
-    await p.setBool('ps_auto_skip', autoSkip);
-    await p.setInt('ps_ask_hours', askAfterHours);
-    await p.setBool('ps_clear_voice', clearVoice);
-    await p.setString('ps_sharpen', sharpen.name);
-    await p.setBool('ps_auto_pip', autoPip);
-    await p.setString('ps_lock_controls', lockControls.name);
-    await p.setBool('ps_multi_view', multiView);
-    await p.setString('ps_renderer', renderer.name);
-    await p.setBool('ps_gpu_next_failed', gpuNextFailed);
-    await p.setBool('ps_phone_fps', phoneFrameRate);
-    await p.setBool('ps_dlna', dlnaCast);
-    await p.setBool('ps_rem_brightness', rememberBrightness);
-    await p.setBool('ps_rem_volume', rememberVolume);
-    await p.setBool('ps_rem_rate', rememberRate);
-    await p.setBool('ps_debug', debugOverlay);
+    for (final MapEntry(:key, :value) in _kept.entries) {
+      final now = value();
+      if (_onDisk[key] == now) continue;
+      _onDisk[key] = now;
+      await switch (now) {
+        final bool v => p.setBool(key, v),
+        final int v => p.setInt(key, v),
+        _ => p.setString(key, '$now'),
+      };
+    }
   }
 }

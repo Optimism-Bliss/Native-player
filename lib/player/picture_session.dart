@@ -45,10 +45,10 @@ class PictureSession {
     await _apply();
   }
 
-  Future<void> change(PictureTuning next) async {
+  /// [keep]: false while a slider is still on the move; the place where it is let go is the one to remember.
+  Future<void> change(PictureTuning next, {bool keep = true}) async {
     tuning = next;
-    await _apply();
-    await next.save(_show);
+    await Future.wait([_apply(), if (keep) next.save(_show)]);
   }
 
   /// Size of the picture area in screen pixels.

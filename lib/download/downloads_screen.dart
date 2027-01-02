@@ -140,7 +140,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(status, style: TextStyle(color: it.state == DownloadState.error ? scheme.error : null)),
-          if (!done) Padding(padding: const EdgeInsets.only(top: 4), child: LinearProgressIndicator(value: it.size > 0 ? it.progress : null)),
+          if (!done) Padding(padding: const EdgeInsets.only(top: 4), child: LinearProgressIndicator(value: it.size > 0 || it.state != DownloadState.downloading ? it.progress : null)),
         ],
       ),
       trailing: Row(

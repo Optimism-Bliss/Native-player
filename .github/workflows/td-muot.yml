@@ -1,0 +1,69 @@
+name: Do muot
+on:
+  push:
+    branches: ['test/td-muot']
+permissions: { contents: read, actions: read }
+concurrency: { group: td-muot, cancel-in-progress: true }
+env: { CANH: 'idle,micro,disk,open,hidden,shown,toggle,drag,sheet,more,paused,multi,loop', LUOT: '2' }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: rm -rf tool/muot && flutter analyze
+      - if: always()
+        run: flutter test
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libmpv-dev liblzma-dev libsecret-1-dev xvfb ffmpeg
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: bash tool/muot/chuan-bi.sh
+      - name: Dem so lan dung lai
+        run: |
+          (cd ../goc && flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/GOC /') || true
+          flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/MOI /' || true
+      - name: Ro ri
+        run: flutter test --no-pub test/leak_test.dart || true
+      - run: |
+          flutter build linux --profile --no-pub -t lib/bench_main.dart && cp -r build/linux/x64/profile/bundle ra-moi
+          (cd ../goc && flutter build linux --profile --no-pub -t lib/bench_main.dart) && cp -r ../goc/build/linux/x64/profile/bundle ra-goc
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc=size=640x360:rate=24" -f lavfi -i "sine=frequency=300:sample_rate=48000" -t 600 -c:v libx264 -preset veryfast -crf 35 -g 48 -pix_fmt yuv420p -c:a aac -b:a 64k film.mkv; ls -la film.mkv
+      - uses: actions/upload-artifact@v4
+        with: { name: film, path: film.mkv }
+      - run: bash tool/muot/chay.sh "$CANH" "$LUOT"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: kq-linux, path: kq }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - run: bash tool/muot/chuan-bi.sh
+      - run: |
+          flutter config --no-analytics --enable-windows-desktop
+          flutter build windows --release --no-pub -t lib/bench_main.dart && cp -r build/windows/x64/runner/Release ra-moi
+          (cd ../goc && flutter build windows --release --no-pub -t lib/bench_main.dart) && cp -r ../goc/build/windows/x64/runner/Release ra-goc
+      - run: |
+          for i in $(seq 1 40); do gh run download ${{ github.run_id }} -n film 2>/dev/null && break; sleep 15; done; ls -la film.mkv
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: pwsh
+        run: ./tool/muot/chay.ps1 $env:CANH $env:LUOT
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: kq-windows, path: kq }

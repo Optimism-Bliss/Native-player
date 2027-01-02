@@ -46,6 +46,15 @@ class _MoreSheetState extends State<_MoreSheet> {
     child: Wrap(spacing: 8, runSpacing: 8, children: children),
   );
 
+  /// Colours on screen that are not on disk yet: a slider is being moved.
+  bool _unsaved = false;
+
+  @override
+  void dispose() {
+    if (widget.picture case final p? when _unsaved) unawaited(p.change(p.tuning));
+    super.dispose();
+  }
+
   Future<void> _mark(SkipMarks m, String done) async {
     await skip.mark(m);
     c.say(done);
@@ -163,8 +172,9 @@ class _MoreSheetState extends State<_MoreSheet> {
 
   List<Widget> _picture(PictureSession p) {
     final t = p.tuning;
-    void set(PictureTuning next) {
-      unawaited(p.change(next));
+    void set(PictureTuning next, {bool keep = true}) {
+      _unsaved = !keep;
+      unawaited(p.change(next, keep: keep));
       setState(() {});
     }
 
@@ -179,7 +189,8 @@ class _MoreSheetState extends State<_MoreSheet> {
               min: -PictureTuning.range.toDouble(),
               max: PictureTuning.range.toDouble(),
               divisions: PictureTuning.range,
-              onChanged: (v) => set(next(v.round())),
+              onChanged: (v) => set(next(v.round()), keep: false),
+              onChangeEnd: (v) => set(next(v.round())),
             ),
           ),
           SizedBox(width: 40, child: Text('${value > 0 ? '+' : ''}$value', textAlign: TextAlign.end)),

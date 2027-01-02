@@ -103,7 +103,7 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final seekable = widget.duration > Duration.zero;
-    return LayoutBuilder(
+    final bar = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final active = _dragFraction != null || _hoverFraction != null || _focused;
@@ -207,6 +207,8 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
         );
       },
     );
+    // hovering and dragging redraw the bar with every move of the pointer, and nothing around it
+    return RepaintBoundary(child: bar);
   }
 }
 

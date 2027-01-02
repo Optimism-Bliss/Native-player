@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -25,9 +27,20 @@ class _StyleSheet extends StatefulWidget {
 class _StyleSheetState extends State<_StyleSheet> {
   SubtitleStyle s = SubtitleStyle.current;
 
-  Future<void> _set(SubtitleStyle next) async {
+  bool _unsaved = false;
+
+  @override
+  void dispose() {
+    if (_unsaved) unawaited(s.save());
+    super.dispose();
+  }
+
+  /// [keep]: false while a slider is still on the move. The film shows it at once, the disk only gets where it is let go.
+  Future<void> _set(SubtitleStyle next, {bool keep = true}) async {
     setState(() => s = next);
-    await next.save();
+    SubtitleStyle.current = next;
+    _unsaved = !keep;
+    if (keep) unawaited(next.save());
     final p = widget.player;
     if (p != null) await next.apply(p);
   }
@@ -67,7 +80,8 @@ class _StyleSheetState extends State<_StyleSheet> {
               max: 2.5,
               divisions: 20,
               label: '${(s.scale * 100).round()}%',
-              onChanged: (v) => _set(s.copyWith(scale: v)),
+              onChanged: (v) => _set(s.copyWith(scale: v), keep: false),
+              onChangeEnd: (v) => _set(s.copyWith(scale: v)),
             ),
             Text('Viền: ${s.border.toStringAsFixed(1)}'),
             Slider(
@@ -75,7 +89,8 @@ class _StyleSheetState extends State<_StyleSheet> {
               min: 0,
               max: 6,
               divisions: 12,
-              onChanged: (v) => _set(s.copyWith(border: v)),
+              onChanged: (v) => _set(s.copyWith(border: v), keep: false),
+              onChangeEnd: (v) => _set(s.copyWith(border: v)),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

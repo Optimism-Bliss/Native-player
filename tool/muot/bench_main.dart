@@ -1,0 +1,435 @@
+// Bản đo riêng (không thuộc app): mở trình phát thật với libmpv thật, đo luồng / khung hình.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi' hide Size;
+import 'dart:io';
+import 'dart:ui' show FrameTiming;
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'bridge.dart';
+import 'player/mpv_library.dart';
+import 'player/multi_view_screen.dart';
+import 'player/page_link.dart';
+import 'player/playback_controller.dart';
+import 'player/player_host.dart';
+import 'player/player_screen.dart';
+import 'player/player_settings.dart';
+import 'player/subtitle_style.dart';
+import 'player/tv_playback_prefs.dart';
+import 'player/player_settings_screen.dart';
+import 'player/widgets/subtitle_style_sheet.dart';
+import 'player/widgets/progress_bar.dart';
+import 'player/widgets/track_sheets.dart';
+import 'theme.dart';
+import 'util/tv_mode.dart';
+
+final nav = GlobalKey<NavigatorState>();
+final frames = <FrameTiming>[];
+final out = <String, Object?>{};
+
+int _pid = pid;
+
+/// In ra, và ghi vào file (Windows: app cửa sổ không phải lúc nào cũng có đầu ra).
+void say(String line) {
+  final log = Platform.environment['BENCH_LOG'];
+  if (log != null) File(log).writeAsStringSync('$line\n', mode: FileMode.append);
+  stdout.writeln(line);
+}
+
+/// Windows: luồng Dart (giao diện) và cả tiến trình, tính bằng ns.
+Map<String, int> _winThreads() {
+  final k = DynamicLibrary.open('kernel32.dll');
+  final t = calloc<Uint64>(4);
+  int used(String fn, String self) {
+    final h = k.lookupFunction<IntPtr Function(), int Function()>(self)();
+    k.lookupFunction<
+      Int32 Function(IntPtr, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>),
+      int Function(int, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>)
+    >(fn)(h, t, t + 1, t + 2, t + 3);
+    return (t[2] + t[3]) * 100;
+  }
+
+  final main = used('GetThreadTimes', 'GetCurrentThread');
+  final r = {'MAIN': main, 'khac': used('GetProcessTimes', 'GetCurrentProcess') - main};
+  calloc.free(t);
+  return r;
+}
+
+/// tên luồng → ns đã chạy trên CPU
+Map<String, int> threads() {
+  if (Platform.isWindows) return _winThreads();
+  final m = <String, int>{};
+  for (final d in Directory('/proc/self/task').listSync()) {
+    try {
+      final tid = d.path.split('/').last;
+      final name = tid == '$_pid' ? 'MAIN' : File('${d.path}/comm').readAsStringSync().trim();
+      final ns = int.parse(File('${d.path}/schedstat').readAsStringSync().split(' ').first);
+      m[name] = (m[name] ?? 0) + ns;
+    } catch (_) {}
+  }
+  return m;
+}
+
+double rssMb() => ProcessInfo.currentRss / 1048576;
+
+double pct(List<int> v, double p) {
+  if (v.isEmpty) return 0;
+  v.sort();
+  return v[((v.length - 1) * p).round()] / 1000;
+}
+
+Future<void> window(String name, Duration d, {Future<void> Function()? during}) async {
+  await Future<void>.delayed(const Duration(milliseconds: 300));
+  frames.clear();
+  final a = threads();
+  final sw = Stopwatch()..start();
+  final job = during?.call();
+  await Future<void>.delayed(d);
+  await job;
+  final ms = sw.elapsedMilliseconds;
+  final b = threads();
+  // khung hình được báo theo lô
+  await Future<void>.delayed(const Duration(milliseconds: 1200));
+  final f = [...frames];
+  final build = [for (final x in f) x.buildDuration.inMicroseconds], raster = [for (final x in f) x.rasterDuration.inMicroseconds];
+  final cpu = <String, double>{};
+  for (final e in b.entries) {
+    final v = (e.value - (a[e.key] ?? 0)) / 1e4 / ms; // % của một nhân
+    if (v >= 0.05) cpu[e.key] = double.parse(v.toStringAsFixed(2));
+  }
+  final total = cpu.values.fold(0.0, (x, y) => x + y);
+  final r = {
+    'ms': ms,
+    'frames': f.length,
+    'fps': double.parse((f.length * 1000 / ms).toStringAsFixed(2)),
+    'build_sum_ms': double.parse((build.fold(0, (x, y) => x + y) / 1000).toStringAsFixed(2)),
+    'build_p50': pct(build, .5), 'build_p90': pct(build, .9), 'build_max': pct(build, 1),
+    'raster_p50': pct(raster, .5), 'raster_p90': pct(raster, .9), 'raster_max': pct(raster, 1),
+    'cpu_total': double.parse(total.toStringAsFixed(1)),
+    'cpu': cpu,
+    'rss': rssMb().round(),
+  };
+  out[name] = r;
+  say('BENCH ${jsonEncode({name: r})}');
+}
+
+/// Chỗ của widget đầu tiên khớp, trên màn hình.
+Rect? rectOf(bool Function(Widget) match, {int index = 0}) {
+  Rect? found;
+  var n = 0;
+  void visit(Element e) {
+    if (found != null) return;
+    if (match(e.widget) && n++ == index) {
+      final box = e.findRenderObject() as RenderBox;
+      found = box.localToGlobal(Offset.zero) & box.size;
+      return;
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement!.visitChildren(visit);
+  return found;
+}
+
+/// Kéo một ngón từ [a] tới [b] trong [steps] nhịp 16 ms rồi thả (hoặc huỷ).
+Future<void> dragAlong(Offset a, Offset b, int steps, {bool cancel = false}) async {
+  final g = GestureBinding.instance;
+  g.handlePointerEvent(PointerDownEvent(pointer: 77, position: a, kind: PointerDeviceKind.touch));
+  var at = a;
+  for (var i = 1; i <= steps; i++) {
+    final next = Offset.lerp(a, b, i / steps)!;
+    g.handlePointerEvent(PointerMoveEvent(pointer: 77, position: next, delta: next - at, kind: PointerDeviceKind.touch));
+    at = next;
+    await pause(16);
+  }
+  g.handlePointerEvent(cancel ? PointerCancelEvent(pointer: 77, position: at, kind: PointerDeviceKind.touch) : PointerUpEvent(pointer: 77, position: at, kind: PointerDeviceKind.touch));
+}
+
+/// Cài đặt của một người dùng lâu: độ lệch phụ đề, màu theo bộ, rãnh tiếng theo bộ.
+Future<void> fillPrefs() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setString('subtitle_shifts', jsonEncode({for (var i = 0; i < 400; i++) '${'a1b2c3d4' * 4}$i\nin:vi|Tiếng Việt|$i': [1, i * 10]}));
+  await p.setStringList('picture_order', [for (var i = 0; i < 300; i++) 'bo-phim-so-$i-dai-dai']);
+  await p.setString('bench_fill', 'x' * 60000);
+}
+
+Future<void> diskBench() async {
+  await fillPrefs();
+  final t = <double>[];
+  for (var i = 0; i < 21; i++) {
+    PlayerSettings.autoNext = !PlayerSettings.autoNext;
+    final sw = Stopwatch()..start();
+    await PlayerSettings.save();
+    t.add(sw.elapsedMicroseconds / 1000);
+    await pause(30);
+  }
+  final first = t.first;
+  t.sort();
+  say('BENCH-DISK một công tắc: giữa ${t[10]} ms, lớn nhất ${t.last} ms, lần đầu $first ms');
+}
+
+void hover(Offset at) {
+  GestureBinding.instance.handlePointerEvent(PointerHoverEvent(position: at, kind: PointerDeviceKind.mouse));
+}
+
+void leave() => GestureBinding.instance.handlePointerEvent(const PointerRemovedEvent(kind: PointerDeviceKind.mouse));
+
+Future<void> pause(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+
+class Home extends StatelessWidget {
+  const Home({super.key});
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: Center(child: Text('đo')));
+}
+
+PlayRequest film(String file, {int n = 1}) => PlayRequest(
+  queue: [for (var i = 0; i < n; i++) QueueItem(key: 'bench-film-$i', url: Uri.file(file), title: 'Phim đo số $i')],
+  index: 0,
+  start: Duration.zero,
+);
+
+PageLink page(StreamController<Object> incoming) => PageLink(
+  incoming: incoming.stream,
+  send: (m) async {
+    if (m['type'] == 'subs') {
+      Timer.run(() => incoming.add(SubtitleList(
+        key: m['key'] as String,
+        languages: const ['vi', 'en'],
+        translateTarget: 'vi',
+        list: [
+          for (var i = 0; i < 150; i++)
+            ServerSubtitle(id: 's$i', label: 'Ban.Phat.Hanh.Rat.Dai.S01E0$i.1080p.WEB-DL.DDP5.1.H.264-NHOM', language: i.isEven ? 'vi' : 'en', source: ['addon', 'aiostreams', 'upload'][i % 3]),
+        ],
+      )));
+    }
+  },
+);
+
+Future<PlaybackController> open(String file) async {
+  final remote = PlayerRemote();
+  final incoming = StreamController<Object>.broadcast();
+  unawaited(nav.currentState!.push(playerRoute(() => PlayerScreen(
+    request: film(file),
+    page: page(incoming),
+    remote: remote,
+    onProgress: (_, _, _) {},
+    onClosed: (_) {},
+  ))));
+  for (var i = 0; i < 400; i++) {
+    await pause(50);
+    final c = remote.controller;
+    if (c != null && c.initialized && !c.opening.value && c.player.state.position > const Duration(milliseconds: 300)) return c;
+  }
+  throw StateError('phim không chạy');
+}
+
+/// Đổi nội dung của trang đo; khung dựng nội dung mới là khung cần đo.
+final micro = ValueNotifier<Widget?>(null);
+
+Future<void> microBench() async {
+  Widget list(int n, Widget Function(int) one) => Column(children: [for (var i = 0; i < n; i++) one(i)]);
+  final cases = <String, Widget Function()>{
+    'rong': () => const SizedBox(),
+    'chu20': () => list(20, (i) => Text('Ban.Phat.Hanh.Rat.Dai.S01E0$i.1080p.WEB-DL.DDP5.1.H.264-NHOM', maxLines: 1, overflow: TextOverflow.ellipsis)),
+    'listtile20': () => list(20, (i) => ListTile(
+      dense: true, visualDensity: VisualDensity.compact, minLeadingWidth: 20, contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)), leading: const Icon(Icons.circle_outlined, size: 20),
+      title: Text('Ban.Phat.Hanh.Rat.Dai.S01E0$i.1080p.WEB-DL.DDP5.1.H.264-NHOM', maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () {})),
+    'inkrow20': () => list(20, (i) => InkWell(
+      borderRadius: BorderRadius.circular(10), onTap: () {},
+      child: SizedBox(height: 40, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+        const Icon(Icons.circle_outlined, size: 20), const SizedBox(width: 12),
+        Expanded(child: Text('Ban.Phat.Hanh.Rat.Dai.S01E0$i.1080p.WEB-DL.DDP5.1.H.264-NHOM', maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ]))))),
+    'chip8': () => Wrap(children: [for (var i = 0; i < 8; i++) ChoiceChip(label: Text('Nhãn $i'), selected: i == 1, onSelected: (_) {})]),
+    'iconbutton10': () => Row(children: [for (var i = 0; i < 10; i++) IconButton(tooltip: 'nút $i', onPressed: () {}, icon: const Icon(Icons.play_arrow))]),
+    'iconbutton10_khongtip': () => Row(children: [for (var i = 0; i < 10; i++) IconButton(onPressed: () {}, icon: const Icon(Icons.play_arrow))]),
+    'slider3': () => list(3, (i) => Slider(value: .5, onChanged: (_) {})),
+    'switch10': () => list(10, (i) => SwitchListTile(title: Text('Công tắc $i'), subtitle: const Text('Mô tả dài một dòng cho công tắc này'), value: i.isEven, onChanged: (_) {})),
+  };
+  unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: SingleChildScrollView(child: ValueListenableBuilder<Widget?>(valueListenable: micro, builder: (_, w, _) => w ?? const SizedBox()))))));
+  await pause(1500);
+  final res = <String, List<double>>{};
+  for (var round = 0; round < 6; round++) {
+    for (final e in cases.entries) {
+      micro.value = const SizedBox();
+      await pause(250);
+      await WidgetsBinding.instance.endOfFrame;
+      await pause(1100);
+      frames.clear();
+      micro.value = e.value();
+      await pause(1300);
+      if (frames.isNotEmpty) (res[e.key] ??= []).add(frames.map((f) => f.buildDuration.inMicroseconds).reduce((a, b) => a > b ? a : b) / 1000);
+    }
+  }
+  for (final e in res.entries) {
+    final v = [...e.value]..sort();
+    say('BENCH-MICRO ${e.key}: giữa ${v[v.length ~/ 2]} ms, lần đầu ${e.value.first} ms');
+  }
+  nav.currentState!.pop();
+  await pause(600);
+}
+
+Future<void> run(List<String> scenes, String file) async {
+  await pause(2500);
+  if (scenes.contains('micro')) await microBench();
+  if (scenes.contains('disk')) await diskBench();
+  if (scenes.contains('idle')) await window('idle', const Duration(seconds: 10));
+  final size = MediaQuery.sizeOf(nav.currentContext!);
+  final mid = Offset(size.width / 2, size.height * .4);
+  say('BENCH-SIZE $size ${MediaQuery.devicePixelRatioOf(nav.currentContext!)}');
+  if (scenes.contains('open')) {
+    await window('open', const Duration(milliseconds: 100), during: () async {
+      for (var i = 0; i < 6; i++) {
+        final t = Stopwatch()..start();
+        await open(file);
+        say('BENCH-OPEN ${t.elapsedMilliseconds} ms');
+        await PlayerScreen.closeOpen();
+        await pause(900);
+      }
+    });
+  }
+  if (scenes.any(const {'hidden', 'shown', 'paused', 'toggle', 'sheet', 'drag'}.contains)) {
+    final c = await open(file);
+    var ticks = 0;
+    final sub = c.player.stream.position.listen((_) => ticks++);
+    await pause(5500); // nút tự ẩn sau 4 giây
+    if (scenes.contains('hidden')) {
+      ticks = 0;
+      await window('hidden', const Duration(seconds: 20));
+      say('BENCH-TICKS ${ticks / 21.5}');
+    }
+    unawaited(sub.cancel());
+    if (scenes.contains('shown')) {
+      var n = 0;
+      hover(mid);
+      await pause(800);
+      final t = Timer.periodic(const Duration(seconds: 1), (_) => hover(mid + Offset((++n).isEven ? 1 : 0, 0)));
+      await window('shown', const Duration(seconds: 20));
+      t.cancel();
+      await pause(5000);
+    }
+    if (scenes.contains('toggle')) {
+      await window('toggle', const Duration(milliseconds: 100), during: () async {
+        for (var i = 0; i < 10; i++) {
+          hover(mid);
+          await pause(700);
+          leave();
+          await pause(700);
+        }
+      });
+    }
+    if (scenes.contains('drag')) {
+      hover(mid);
+      await pause(600);
+      final bar = rectOf((w) => w is PlayerProgressBar)!;
+      await window('drag', const Duration(milliseconds: 100), during: () => dragAlong(bar.centerLeft + const Offset(100, 0), bar.centerLeft + const Offset(700, 0), 120, cancel: true));
+      await pause(500);
+    }
+    if (scenes.contains('sheet')) {
+      hover(mid);
+      await pause(600);
+      await window('sheet', const Duration(milliseconds: 100), during: () async {
+        for (var i = 0; i < 8; i++) {
+          unawaited(showSubtitleSheet(nav.currentContext!, c));
+          await pause(900);
+          nav.currentState!.pop();
+          await pause(600);
+        }
+      });
+    }
+    if (scenes.contains('more')) {
+      hover(mid);
+      await pause(600);
+      await window('settings', const Duration(milliseconds: 100), during: () async {
+        for (var i = 0; i < 6; i++) {
+          unawaited(PlayerSettingsScreen.open(nav.currentContext!, player: c.player));
+          await pause(900);
+          nav.currentState!.pop();
+          await pause(700);
+        }
+      });
+      await fillPrefs();
+      unawaited(showSubtitleStyleSheet(nav.currentContext!, c.player));
+      await pause(1000);
+      final slider = rectOf((w) => w is Slider, index: 1) ?? rectOf((w) => w is Slider)!;
+      await window('style_drag', const Duration(milliseconds: 100), during: () => dragAlong(slider.centerLeft + const Offset(40, 0), slider.centerRight - const Offset(40, 0), 120));
+      nav.currentState!.pop();
+      await pause(700);
+      await window('style', const Duration(milliseconds: 100), during: () async {
+        for (var i = 0; i < 6; i++) {
+          unawaited(showSubtitleStyleSheet(nav.currentContext!, c.player));
+          await pause(900);
+          nav.currentState!.pop();
+          await pause(700);
+        }
+      });
+    }
+    if (scenes.contains('paused')) {
+      hover(mid);
+      await c.player.pause();
+      await pause(2000);
+      await window('paused', const Duration(seconds: 10));
+      await c.player.play();
+    }
+    await PlayerScreen.closeOpen();
+    await pause(1500);
+  }
+  if (scenes.contains('after')) await window('after', const Duration(seconds: 10));
+  if (scenes.contains('multi')) {
+    final incoming = StreamController<Object>.broadcast();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => MultiViewScreen(
+      items: [for (var i = 0; i < 4; i++) QueueItem(key: 'bench-o-$i', url: Uri.file(file), title: 'Ô $i')],
+      page: page(incoming),
+      onProgress: (_, _, _) {},
+      onClosed: (_) {},
+    ))));
+    await pause(5000);
+    await window('multi_idle', const Duration(seconds: 15));
+    hover(Offset(size.width * .25, size.height * .25));
+    await pause(500);
+    await window('multi_hover', const Duration(seconds: 15));
+    leave();
+    nav.currentState!.pop();
+    await pause(3000);
+  }
+  if (scenes.contains('loop')) {
+    for (var i = 0; i < 20; i++) {
+      await open(file);
+      await pause(700);
+      await PlayerScreen.closeOpen();
+      await pause(700);
+      if (i % 5 == 4) say('BENCH-RSS ${i + 1} ${rssMb().round()}');
+    }
+  }
+  final f = Platform.environment['BENCH_OUT'];
+  if (f != null) File(f).writeAsStringSync(jsonEncode(out));
+  await PlayerHost.stopForQuit();
+  exit(0);
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await windowManager.ensureInitialized();
+  final w = double.parse(Platform.environment['BENCH_W'] ?? '1280'), h = double.parse(Platform.environment['BENCH_H'] ?? '720');
+  unawaited(windowManager.waitUntilReadyToShow(WindowOptions(size: Size(w, h)), () async => windowManager.show()));
+  await detectTv();
+  await TvPlaybackPrefs.load();
+  await SubtitleStyle.load();
+  await PlayerSettings.load();
+  MpvLibrary.ensureInitialized();
+  SchedulerBinding.instance.addTimingsCallback(frames.addAll);
+  runApp(MaterialApp(navigatorKey: nav, debugShowCheckedModeBanner: false, theme: buildTheme(), home: const Home()));
+  final scenes = (Platform.environment['BENCH'] ?? 'idle,hidden,shown,toggle,drag,sheet,paused').split(',');
+  unawaited(run(scenes, Platform.environment['BENCH_FILE']!).catchError((Object e, StackTrace s) {
+    say('BENCH-ERROR $e\n$s');
+    exit(3);
+  }));
+}

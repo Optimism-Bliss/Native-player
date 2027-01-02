@@ -43,10 +43,13 @@ void main() {
     var cuts = <int>[];
     var status = 0;
 
+    /// Gửi từng này byte rồi im lặng, không cắt; 0 = gửi hết.
+    var holdAt = 0;
+
     setUp(() async {
       asked.clear();
       cuts = [];
-      status = 0;
+      status = holdAt = 0;
       Downloads.retryAfter = const [Duration(milliseconds: 20), Duration(milliseconds: 20), Duration(milliseconds: 20)];
       dir = await Directory.systemTemp.createTemp('tbs-dl');
       dl = Downloads.inDirectory(dir);
@@ -76,6 +79,10 @@ void main() {
         socket.write(
           'HTTP/1.1 ${from > 0 ? '206 Partial Content' : '200 OK'}\r\nContent-Length: ${left.length}\r\nConnection: close\r\n\r\n',
         );
+        if (holdAt > 0) {
+          socket.add(left.sublist(0, holdAt));
+          return;
+        }
         socket.add(cut == null ? left : left.sublist(0, cut));
         await socket.flush();
         cut == null ? await socket.close() : socket.destroy();
@@ -128,6 +135,32 @@ void main() {
       await until(() => it.state == DownloadState.error);
       expect(asked.length, 1);
       expect(it.error, contains('403'));
+    });
+
+    test('tạm dừng lúc đang nhận: phần đã nhận nằm đủ trên đĩa, tải tiếp đi từ đúng chỗ đó', () async {
+      holdAt = 123456;
+      final it = await add();
+      await until(() => it.received == holdAt);
+      expect(it.state, DownloadState.downloading);
+      expect(it.size, film.length);
+      dl.pause(it);
+      await until(() => it.state == DownloadState.paused);
+      expect(await File('${it.path}.part').length(), 123456);
+      holdAt = 0;
+      dl.resume(it);
+      await until(() => it.state == DownloadState.done);
+      expect(asked, ['-', 'bytes=123456-']);
+      expect(await File(it.path).readAsBytes(), film);
+      expect(await File('${it.path}.part').exists(), isFalse);
+    });
+
+    test('xoá lúc đang nhận: không còn gì trên đĩa', () async {
+      holdAt = 5000;
+      final it = await add();
+      await until(() => it.received == holdAt);
+      await dl.remove(it);
+      expect(dl.items, isEmpty);
+      expect([for (final f in dir.listSync()) f.path.split('/').last], ['index.json']);
     });
 
     test('danh sách ghi ra đĩa đúng bản mới nhất dù nhiều nơi cùng ghi', () async {
