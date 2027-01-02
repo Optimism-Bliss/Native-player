@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
@@ -25,6 +26,8 @@ class PictureSession {
   PictureTuning tuning = const PictureTuning();
   bool _closed = false;
   Size? _box;
+  Size _area = Size.zero;
+  bool _small = false;
 
   static bool get canSharpen => isDesktop;
 
@@ -49,9 +52,16 @@ class PictureSession {
   }
 
   /// Size of the picture area in screen pixels.
-  void box(Size pixels) {
-    // Android's small window: the film's own size will do there, and it is not resized with every pinch
-    final next = Platform.isAndroid && Pip.active.value ? Size.zero : pixels;
+  void box(Size pixels) => place(pixels, small: Platform.isAndroid && Pip.active.value);
+
+  /// [small]: in Android's small window. The film's own size will do there, and it is not resized with every pinch.
+  @visibleForTesting
+  void place(Size pixels, {required bool small}) {
+    // the window is announced before the page is laid out in its size, and so is its end: wait for that size
+    if (small != _small && pixels == _area) return;
+    _small = small;
+    _area = pixels;
+    final next = small ? Size.zero : pixels;
     if (next == _box) return;
     _box = next;
     unawaited(_apply());

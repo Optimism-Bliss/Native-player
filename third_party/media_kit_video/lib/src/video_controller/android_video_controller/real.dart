@@ -220,8 +220,13 @@ class AndroidVideoController extends PlatformVideoController {
     await _resize();
   }
 
+  int _resizes = 0;
+
   Future<void> _resize() async {
-    if (!await padTurn()) return;
+    // shape and size are often set for the same frame (into the small window and back): one resize for the two
+    final turn = ++_resizes;
+    await Future<void>.delayed(Duration.zero);
+    if (turn != _resizes || !await padTurn()) return;
     await lock.synchronized(() => _applySurfaceSize(inPlace: true));
   }
 
