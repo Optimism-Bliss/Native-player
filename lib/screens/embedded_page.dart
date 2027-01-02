@@ -62,7 +62,11 @@ class EmbeddedPage {
     return page != null && page.server == server ? page : EmbeddedPage(server);
   }
 
-  static final Completer<void> _settled = Completer();
+  static final Completer<void> _opened = Completer(), _settled = Completer();
+
+  /// What [begin] began is on its way to the network. Flutter's first frames take the main thread for a good part of a
+  /// second on a slow device; asked for before them, the page loads meanwhile.
+  static Future<void> get opened => _begun == null ? Future.value() : _opened.future.timeout(const Duration(seconds: 1), onTimeout: () {});
 
   /// The first page is there, or will not come soon (or there is none): what could wait for it goes on.
   static Future<void> get settled async {
@@ -130,14 +134,15 @@ class EmbeddedPage {
         ),
       ),
       step('navigation', _watchNavigation),
-      if (Platform.isIOS) step('first page', _prepare),
+      // sent after the navigation delegate, which the Android side stands in front of
+      if (Platform.isAndroid || Platform.isIOS) step('first page', _prepare),
     ]);
-    // after the navigation delegate, which it stands in front of
-    if (platform is AndroidWebViewController) await step('first page', () => _prepare(platform.webViewIdentifier));
     StartMarks.add('gọi trang');
     try {
       await go(next);
+      if (!_opened.isCompleted) _opened.complete();
     } catch (e, st) {
+      if (!_opened.isCompleted) _opened.complete();
       appLog('webview load failed: $e\n$st');
       _fail(
         '$e'.contains('in use by another process')
@@ -225,12 +230,13 @@ class EmbeddedPage {
 
   /// Asks whether the server knows this device. Android (PageStart.kt): the page may come from the copy kept last time;
   /// then it is said when that one turns out to be outdated.
-  Future<void> _prepare([int? webView]) async {
+  Future<void> _prepare() async {
+    final platform = web.platform;
+    final webView = platform is AndroidWebViewController ? platform.webViewIdentifier : null;
     _native.setMethodCallHandler((call) async {
       if (call.method == 'outdated') _host == null ? await web.reload() : _host!.onPageOutdated();
     });
-    final known = _native.invokeMethod<bool>('use', {'id': ?webView, 'url': server.toString()});
-    _known = await known.timeout(const Duration(milliseconds: 500), onTimeout: () => false) ?? false;
+    _known = await _native.invokeMethod<bool>('use', {'id': ?webView, 'url': server.toString()}) ?? false;
   }
 
   /// Opens [next], a path on the server (with its query); without one its start page.

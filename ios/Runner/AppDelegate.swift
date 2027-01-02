@@ -85,9 +85,16 @@ enum PageStart {
     FlutterMethodChannel(name: "torboxstrm/page", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "use" else { return result(FlutterMethodNotImplemented) }
       let host = ((call.arguments as? [String: Any])?["url"] as? String).flatMap { URL(string: $0)?.host?.lowercased() }
-      WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-        result(cookies.contains { $0.name == "tbs_app" && $0.value == "1" && $0.domain.lowercased() == host })
+      var answered = false
+      let answer = { (known: Bool) in
+        if !answered { result(known) }
+        answered = true
       }
+      WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+        answer(cookies.contains { $0.name == "tbs_app" && $0.value == "1" && $0.domain.lowercased() == host })
+      }
+      // the page does not wait for it
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { answer(false) }
     }
   }
 }

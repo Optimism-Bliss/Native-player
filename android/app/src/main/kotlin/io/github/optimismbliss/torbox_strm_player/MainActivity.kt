@@ -43,8 +43,8 @@ class MainActivity : FlutterActivity() {
         if (tvSurface) TransparencyMode.transparent else super.getTransparencyMode()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        PageStart.warmUp(this)
         super.onCreate(savedInstanceState)
+        PageStart.warmUp(this) // App.kt did, unless the process was there already for something else
     }
 
     /// What the first screen depends on (lib/mobile_start.dart). Given to Dart with its start: an answer to a question
