@@ -22,6 +22,7 @@ import '../cast/dlna_ui.dart';
 import '../cast/dlna/compat.dart';
 import '../cast/dlna/device.dart';
 import 'alt_confirm.dart';
+import '../theme.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'picture_zoom.dart';
@@ -197,7 +198,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (Platform.isIOS) _lifecycle = AppLifecycleListener(onStateChange: _onIosLifecycle);
       Pip.active.addListener(_onPip);
       if (MediaControls.needed && !c.isMedia3) _controls = MediaControls(c, onPlay: _onOutsidePlay);
+      c.opening.addListener(_warmUp);
     }, onError: (_) {});
+  }
+
+  /// The film is on: what the first sheet will need is made ready meanwhile.
+  void _warmUp() {
+    if (!mounted || c.opening.value) return;
+    c.opening.removeListener(_warmUp);
+    unawaited(warmUpText(Theme.of(context).textTheme));
   }
 
   /// Phones: Home while playing shrinks the film into a small window.

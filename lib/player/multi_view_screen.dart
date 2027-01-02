@@ -48,7 +48,7 @@ class _Tile extends ChangeNotifier {
   bool _closed = false;
 
   void look([Object? _]) {
-    final now = (picture, error, note, player.state.playing, player.state.buffering);
+    final now = (picture, item, error, note, player.state.playing, player.state.buffering);
     if (_closed || now == _seen) return;
     _seen = now;
     notifyListeners();
