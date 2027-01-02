@@ -14,8 +14,11 @@ class App : Application() {
         val state = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
         if (state.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
         FlutterInjector.instance().flutterLoader().startInitialization(this)
-        PageStart.warmUp(this)
-        // the first object of this class loads libmpv (19 MB); Flutter makes one in a moment, on the main thread
-        thread { MediaKitLibsAndroidVideoPlugin() }
+        thread {
+            // The first object of this class loads libmpv (19 MB); Flutter makes one in a moment, on the main thread.
+            // One after the other: libraries are loaded one at a time, and the main thread waits for Flutter's.
+            MediaKitLibsAndroidVideoPlugin()
+            PageStart.warmUp(this)
+        }
     }
 }

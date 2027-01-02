@@ -63,6 +63,7 @@ object PageStart {
         return if (p.getString("flutter.device_role", null) == "mobile") p.getString("flutter.server_url", null) else null
     }
 
+    @Synchronized
     fun warmUp(context: Context) {
         // Android 7 and 8: the web view plugin has to see the first web view being made
         if (warmed || Build.VERSION.SDK_INT < 28) return

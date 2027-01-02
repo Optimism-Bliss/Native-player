@@ -63,6 +63,7 @@ Future<Uri?> startMobile(List<String> args) async {
     final links = AppLinks.take((l) => pageOfLink(l) != null);
     if (facts == null) _begin(server, links.isEmpty ? null : pageOfLink(links.last));
   }
+  await EmbeddedPage.opened;
   StartMarks.add('sẵn sàng');
   unawaited(_afterwards());
   return server;
