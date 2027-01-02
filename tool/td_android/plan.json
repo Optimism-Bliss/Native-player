@@ -8,28 +8,22 @@
   },
   {
    "name": "mois",
-   "ref": "816f90e35698dc691e9286f21d2d141877e6f9d9",
+   "ref": "8e1c6199373172e08f32f9554fb3345276584a59",
    "args": "",
-   "env": "TD_META=EnableImpeller=false"
+   "env": "TD_META=EnableImpeller=false TD_LOG=1"
   }
  ],
  "runs": [
   {
-   "name": "a14",
-   "api": 34,
-   "cold": 10,
+   "name": "a17",
+   "api": "37.0",
+   "ram": "6144M",
+   "disk": "10240M",
+   "calm": "60",
+   "cold": 9,
    "warm": 3,
    "apps": "gocs mois",
-   "servers": "c\u0169 m\u1edbi",
    "trace": "1",
-   "video": "1"
-  },
-  {
-   "name": "a16",
-   "api": 36,
-   "cold": 10,
-   "warm": 0,
-   "apps": "gocs mois",
    "servers": "c\u0169 m\u1edbi"
   }
  ]
