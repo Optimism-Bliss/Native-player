@@ -20,6 +20,7 @@ sh(f'input tap {int(W*.19)} {int(H*.436)}'); time.sleep(2.5); shot('2-bang-chon'
 ok('app còn sống sau Back', bool(sh(f'pidof {pkg(v)}').strip()))
 sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(3); shot('5-xoay-ngang'); sh('settings put system user_rotation 0'); time.sleep(2.5); shot('6-xoay-doc')
 ok('xoay không khởi động lại', log().count('TD main') == 1)
+sh('settings put secure font_weight_adjustment 300'); time.sleep(3); ok('đổi cấu hình máy (chữ đậm) không khởi động lại app', log().count('TD main') == 1, str(log().count('TD main'))); sh('settings put secure font_weight_adjustment 0'); time.sleep(2)
 # bản HTML mới trên máy chủ: hiện bản giữ sẵn rồi tự tải lại
 stop(); local('/td/rev'); x = launch(v, 'k', 'k3'); time.sleep(3); r = reqs(); ok('máy chủ có bản mới: trang được tải lại từ máy chủ', any(q == ['GET', '/', 200] for q in r) or any(q == ['GET', '/', 304] for q in r), str([q for q in r if q[1] == '/']))
 stop(); x = launch(v, 'k', 'k4'); time.sleep(2); ok('lần sau nữa: không tải lại', len([q for q in reqs() if q[1] == '/' and not q[0].endswith('*')]) <= (0 if x['res'] and not any('/' == q[1] and q[0] == 'GET' for q in x['reqs']) else 1), str([q for q in reqs() if q[1] == '/']))

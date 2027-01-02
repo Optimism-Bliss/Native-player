@@ -53,6 +53,7 @@ def resources(v):
     return r
 
 def launch(v, kind, rid, extra=''):
+    rid = f'{SRV[0]}-{rid}'
     local('/td/run?' + rid); sh('logcat -b main,system,crash,events -c')
     am = sh(f'am start -W {extra} -n {pkg(v)}/{ACT}', 40)
     end = time.time() + (16 if ROLE == 'mobile' else 3.5); g = {}
@@ -87,7 +88,9 @@ def main():
     rows = []
     for srv, port in [(s, {'cũ': 8443, 'mới': 8445}[s]) for s in os.environ.get('TD_SERVERS', 'cũ').split()]: one(cold, warm, vs, srv, port, rows)
     json.dump(rows, open(f'{OUT}/rows.json', 'w'), ensure_ascii=False, indent=0)
+SRV = ['k']
 def one(cold, warm, vs, srv, port, all_rows):
+    SRV[0] = {'cũ': 'c', 'mới': 'm'}[srv]
     rows = []; print(f'\n## máy chủ {srv}')
     for v in vs: sh(f'am force-stop {pkg(v)}'); prefs(v, server=f'https://10.0.2.2:{port}/')
     for v in vs:  # lượt mồi: cookie, kho tạm của WebView, tối ưu dex
