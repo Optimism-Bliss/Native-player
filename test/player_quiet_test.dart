@@ -10,11 +10,15 @@ import 'package:torbox_strm_player/player/hdr/hdr_service.dart';
 import 'package:torbox_strm_player/player/playback_controller.dart';
 import 'package:torbox_strm_player/player/player_host.dart';
 import 'package:torbox_strm_player/player/player_screen.dart';
+import 'package:torbox_strm_player/util/fullscreen.dart';
 
 /// What a playing film costs the app itself: the player tells its position with every picture, and that must not become
 /// a frame (or a rebuilt screen) each time.
 void main() {
   late PlayerHost host;
+
+  /// Calls to the player, in order.
+  final told = <String>[];
 
   /// The player says where it is, as libmpv does.
   void at(int ms) {
@@ -33,8 +37,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     HdrService.resetForTest();
     PlaybackController.resetForTest();
+    told.clear();
     for (final c in ['torboxstrm/media3', 'torboxstrm/hdr', 'window_manager']) {
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(MethodChannel(c), (call) async => call.method == 'create' ? true : null);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(MethodChannel(c), (call) async {
+        if (c == 'torboxstrm/media3') told.add(call.method);
+        return call.method == 'create' ? true : null;
+      });
     }
     t.view.physicalSize = const Size(2560, 1440);
     t.view.devicePixelRatio = 1.5;
@@ -121,5 +129,52 @@ void main() {
     expect(rebuilt, isNot(contains(PlayerScreen)));
     expect(rebuilt[IconButton], isNull);
     await stop(t);
+  });
+
+  group('mouse on the picture', () {
+    Iterable<String> orders() => told.where((m) => m == 'play' || m == 'pause');
+
+    testWidgets('a click stops or starts the film with the press itself', (t) async {
+      await start(t);
+      final mouse = await t.startGesture(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+      await t.idle(); // no time passes
+      expect(orders(), ['pause']);
+      await mouse.up();
+      await native(t, {'position': 1000, 'duration': 7200000, 'playing': false});
+      await t.pump(const Duration(seconds: 1));
+      expect(orders(), ['pause']);
+      expect(FullscreenHelper.isFullscreen.value, isFalse);
+      await t.tapAt(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+      await t.idle();
+      expect(orders(), ['pause', 'play']);
+      await stop(t);
+    });
+
+    for (final playing in [true, false]) {
+      testWidgets('a double click changes the size of the window, and the film goes on ${playing ? 'playing' : 'waiting'}', (t) async {
+        addTearDown(() => FullscreenHelper.isFullscreen.value = false);
+        await start(t);
+        Future<void> state(bool on) => native(t, {'position': 1000, 'duration': 7200000, 'playing': on});
+        await state(playing);
+        await t.pump();
+        await t.tapAt(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+        await state(!playing);
+        await t.pump(const Duration(milliseconds: 250));
+        final second = await t.startGesture(const Offset(704, 401), kind: PointerDeviceKind.mouse);
+        await t.idle();
+        expect(orders(), playing ? ['pause', 'play'] : ['play', 'pause']);
+        await state(playing);
+        await second.up();
+        await t.pump(const Duration(seconds: 1));
+        await t.pump(const Duration(seconds: 1));
+        expect(FullscreenHelper.isFullscreen.value, isTrue);
+        expect(orders(), hasLength(2));
+        // a third one, later, is a click of its own
+        await t.tapAt(const Offset(700, 400), kind: PointerDeviceKind.mouse);
+        await t.idle();
+        expect(orders(), hasLength(3));
+        await stop(t);
+      });
+    }
   });
 }
