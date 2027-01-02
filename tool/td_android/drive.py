@@ -4,6 +4,7 @@ import json, os, re, statistics as st, subprocess, sys, time, urllib.request
 OUT = 'out'; os.makedirs(OUT, exist_ok=True)
 ACT = 'io.github.optimismbliss.torbox_strm_player.MainActivity'
 SERVER = os.environ.get('TD_SERVER', 'https://10.0.2.2:8443/')
+ROLE = os.environ.get('TD_ROLE') or 'mobile'
 pkg = lambda v: f'io.github.optimismbliss.td.{v}'
 
 def sh(c, timeout=60):
@@ -11,7 +12,7 @@ def sh(c, timeout=60):
     except subprocess.TimeoutExpired: return ''
 def local(p): return urllib.request.urlopen('http://127.0.0.1:8787' + p, timeout=10).read()
 
-def prefs(v, role='mobile', server=SERVER):
+def prefs(v, role=ROLE, server=SERVER):
     d = f'/data/data/{pkg(v)}'; now = int(time.time() * 1000)
     x = f"""<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
@@ -54,7 +55,7 @@ def resources(v):
 def launch(v, kind, rid, extra=''):
     local('/td/run?' + rid); sh('logcat -b main,system,crash,events -c')
     am = sh(f'am start -W {extra} -n {pkg(v)}/{ACT}', 40)
-    end = time.time() + 16; g = {}
+    end = time.time() + (16 if ROLE == 'mobile' else 3.5); g = {}
     while time.time() < end:
         g = json.loads(local('/td/get?' + rid))
         if g['marks']: break
