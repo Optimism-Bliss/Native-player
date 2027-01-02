@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import java.io.File
+import org.json.JSONObject
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.android.TransparencyMode
@@ -39,6 +40,20 @@ class MainActivity : FlutterActivity() {
 
     override fun getTransparencyMode(): TransparencyMode =
         if (tvSurface) TransparencyMode.transparent else super.getTransparencyMode()
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        PageStart.warmUp(this) // App.kt did, unless the process was there already for something else
+    }
+
+    /// What the first screen depends on (lib/mobile_start.dart). Given to Dart with its start: an answer to a question
+    /// would come only after the activity is up and its surface made.
+    override fun getDartEntrypointArgs(): List<String> {
+        val p = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val facts = JSONObject().put("tv", isTv()).put("link", pairLink(intent)).put("files", filesDir.path)
+        for (key in listOf("device_role", "server_url", "server_code")) facts.put(key, p.getString("flutter.$key", null))
+        return listOf(facts.toString())
+    }
 
     override fun onDestroy() {
         watchScreen(false)
@@ -83,6 +98,15 @@ class MainActivity : FlutterActivity() {
                     "enter" -> result.success(enterPip())
                     else -> result.notImplemented()
                 }
+            }
+        }
+        // the first load of the server's page (PageStart.kt)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "torboxstrm/page").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "known" -> result.success(PageStart.known(call.arguments as String))
+                // how long this process has been there, for the line about the start in the log
+                "age" -> result.success(SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+                else -> result.notImplemented()
             }
         }
         // "Tải về máy": DownloadManager của hệ thống (tải nền, kể cả khi app đã tắt) — SystemDownloads.kt
@@ -257,6 +281,7 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         started = false
         media3?.pause()
+        PageStart.leave()
         super.onStop()
     }
 
