@@ -163,10 +163,7 @@ bool OpenPage(HWND window, int top) {
                                    note.field[Note::kUrl].c_str(),
                                    note.field[Note::kScript].c_str(),
                                    note.field[Note::kFallback].c_str()};
-  Mark("t-note");
-  const bool opened = dww_open_early(&browser) != 0;
-  Mark("t-open");
-  return opened;
+  return dww_open_early(&browser) != 0;
 }
 
 // For Dart (lib/util/start_up.dart), through the executable's export table.

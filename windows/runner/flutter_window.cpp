@@ -62,18 +62,8 @@ void Await(const bool* done, ULONGLONG longest, HANDLE also = nullptr) {
         ::PostQuitMessage(static_cast<int>(message.wParam));
         return;
       }
-      LARGE_INTEGER a, b, f;
-      ::QueryPerformanceCounter(&a);
       ::TranslateMessage(&message);
       ::DispatchMessage(&message);
-      ::QueryPerformanceCounter(&b);
-      ::QueryPerformanceFrequency(&f);
-      const int ms = static_cast<int>((b.QuadPart - a.QuadPart) * 1000 / f.QuadPart);
-      if (ms >= 3) {  // EXPERIMENT: what keeps this thread
-        char text[64];
-        sprintf_s(text, "m%x-%dms", message.message, ms);
-        Mark(text);
-      }
     }
   }
 }
@@ -95,7 +85,6 @@ bool FlutterWindow::OnCreate() {
   // that keeps this thread and a good part of the processor busy just when the
   // browser needs both (side by side, the page came 100 ms later). While the
   // server answers there is time for the engine.
-  Mark("t-create");
   HANDLE read = ReadAhead();
   g_main = this;
   const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
@@ -107,11 +96,8 @@ bool FlutterWindow::OnCreate() {
   }
   if (page || HasPage()) {
     shown_ = true;
-    Mark("t-await");
     ShowCover(GetHandle(), GetPageArea());
-    Mark("t-cover");
     ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
-    Mark("t-show");
     RedrawWindow(GetHandle(), nullptr, nullptr,
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     Mark("window");

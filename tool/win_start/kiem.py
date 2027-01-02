@@ -20,7 +20,7 @@ def page(color):
 <input id=i autofocus style="position:fixed;left:40%%;top:70%%"><script>const say=p=>fetch('/probe/'+p).catch(()=>{});
 const play=()=>webviewAll.callHandler('torboxStrm',{type:'play',v:1,index:0,start:0,queue:[{key:'0123456789abcdef0123456789abcdef',url:location.origin+'/s/0123456789abcdef.mkv',title:'Phim thử'}]}).then(r=>say('play?'+encodeURIComponent(JSON.stringify(r))));
 addEventListener('keydown',e=>{say('key?k='+e.key);if(e.key==='p'){e.preventDefault();play()}});addEventListener('mousedown',()=>say('click'));
-(async()=>{for(let i=0;i<400&&!window.webviewAll;i++)await new Promise(r=>setTimeout(r,25));if(!window.webviewAll)return say('bridge?none');const r=await webviewAll.callHandler('torboxStrm',{type:'caps'});say('bridge?'+(r&&r.ok))})();
+(async()=>{for(let i=0;i<400&&!window.webviewAll;i++)await new Promise(r=>setTimeout(r,25));if(!window.webviewAll)return say('bridge?none');const r=await webviewAll.callHandler('torboxStrm',{type:'caps'});say('bridge?'+(r&&r.ok)+'&dl='+TorBoxStrmApp.dl)})();
 window.TorBoxStrmBridge={event:e=>say('event?'+encodeURIComponent(JSON.stringify(e)).slice(0,200))};</script>''' % (color,)).encode()
 
 
@@ -179,6 +179,25 @@ def thieu(c):
     p = start(c); check(c, 'có lại thì mở được', see(BLUE, 40)); close(p)
 
 
+def khac_ban(c):
+    """The note was written by another version of the app: its page is not kept."""
+    prefs(); p = start(c); see(BLUE, 60); until(lambda: said('bridge?true'), 10); close(p); f = os.path.join(home(c), 'TorBoxSTRM', 'first-page')
+    note = open(f, 'rb').read(); check(c, 'có ghi nhớ', b'dl: 1' in note, len(note)); open(f, 'wb').write(note.replace(b'dl: 1', b'dl: 7'))
+    p = start(c); check(c, 'bản mở sớm dùng mã cũ', until(lambda: said('dl=7') or said('dl=1'), 15)); check(c, 'trang cuối dùng mã mới', until(lambda: said('dl=1'), 15), [q for _, _, q in hits]); check(c, 'thấy trang', see(BLUE)); time.sleep(3)
+    check(c, 'vẫn thấy', near(middle(), BLUE), middle()); check(c, 'nhật ký: bỏ bản mở sớm', 'dropped=' in log(c)); close(p)
+    p = start(c); check(c, 'lần sau giữ bản mở sớm', see(BLUE)); time.sleep(3); check(c, 'nhật ký: giữ', 'kept=' in log(c).splitlines()[-1] or 'kept=' in log(c)); close(p)
+    open(f, 'wb').write(b'rac\0' * 9); p = start(c); check(c, 'ghi nhớ hỏng: vẫn mở được', see(BLUE, 40)); close(p)
+
+
+def dong_som(c):
+    """Closed before Flutter is there."""
+    prefs(); p = start(c); see(BLUE, 60); close(p)
+    for wait in (.03, .12, .25, .5):
+        p = start(c); t = until(lambda: windows(p.pid), 10); time.sleep(wait); t = close(p, 8); check(c, f'đóng sau {wait} giây: thoát hẳn', t, (t, p.poll()))
+    time.sleep(3); web = [q.pid for q in psutil.process_iter(['name', 'cmdline']) if q.info['name'] == 'msedgewebview2.exe' and c in ' '.join(q.info['cmdline'] or [])]; check(c, 'không còn tiến trình trình duyệt', not web, web)
+    p = start(c); check(c, 'mở lại được', see(BLUE, 40)); close(p)
+
+
 def nhung(c):
     """The page inside the Flutter window (the other kind of web view)."""
     prefs(); p = start(c); see(BLUE, 60); close(p); prefs(web_window=False); p = start(c); t = see(BLUE, 40); shot(c); check(c, 'thấy trang', t or 'page finished' in log(c), middle()); close(p)
@@ -208,7 +227,7 @@ def cham(c):
     check(c, 'thấy trang', see(BLUE)); slow[0] = 0; close(p)
 
 
-cases = [phim, ngay, cong, mat_mang, doi_may, khong_may, thieu, nhung, co_gian, hai_lan, cham]
+cases = [phim, ngay, cong, mat_mang, doi_may, khong_may, khac_ban, dong_som, thieu, co_gian, hai_lan, cham] + ([nhung] if 'nhung' in only else [])  # nhung: no graphics capture on CI, the released app fails there too
 for f in cases:
     if only and f.__name__ not in only: continue
     c = f.__name__
