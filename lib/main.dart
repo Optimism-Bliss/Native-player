@@ -21,17 +21,17 @@ import 'player/player_settings.dart';
 import 'player/subtitle_style.dart';
 import 'player/tv_playback_prefs.dart';
 
-Future<void> main() async {
-  runZonedGuarded(_start, (error, stack) => appLog('uncaught: $error\n$stack'));
+Future<void> main(List<String> args) async {
+  runZonedGuarded(() => _start(args), (error, stack) => appLog('uncaught: $error\n$stack'));
 }
 
-Future<void> _start() async {
+Future<void> _start(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     appLog('flutter: ${details.exceptionAsString()}\n${details.stack}');
   };
-  if (Platform.isAndroid || Platform.isIOS) return runApp(TorboxStrmApp(server: await startMobile()));
+  if (Platform.isAndroid || Platform.isIOS) return runApp(TorboxStrmApp(server: await startMobile(args)));
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
   if (isDesktop) {
     await windowManager.ensureInitialized();

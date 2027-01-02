@@ -37,9 +37,14 @@ Future<void> detectTv() async {
   } catch (_) {
     looksLikeTv = false;
   }
-  final role = (await prefs).getString(_roleKey);
-  roleUnset = role == null;
-  isTvDevice = role == null ? looksLikeTv : role == 'tv';
+  setRole(saved: (await prefs).getString(_roleKey), looksTv: looksLikeTv);
+}
+
+/// Android: [saved] is the role chosen on this device, if any.
+void setRole({required String? saved, required bool looksTv}) {
+  looksLikeTv = looksTv;
+  roleUnset = saved == null;
+  isTvDevice = saved == null ? looksTv : saved == 'tv';
 }
 
 /// The display this app draws on, in real pixels, as `{w:…,h:…}` for the web page:
