@@ -1,30 +1,35 @@
 {
  "builds": [
   {
-   "name": "gocs",
-   "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05",
-   "args": "",
-   "env": "TD_META=EnableImpeller=false"
-  },
-  {
-   "name": "mois",
+   "name": "moi",
    "ref": "8e1c6199373172e08f32f9554fb3345276584a59",
    "args": "",
-   "env": "TD_META=EnableImpeller=false TD_LOG=1"
+   "env": "TD_LOG=1"
+  },
+  {
+   "name": "hc",
+   "ref": "8e1c6199373172e08f32f9554fb3345276584a59",
+   "args": "",
+   "env": "TD_LOG=1 TD_HC=1"
   }
  ],
  "runs": [
   {
-   "name": "a17",
-   "api": "37.0",
-   "ram": "6144M",
-   "disk": "10240M",
-   "calm": "60",
-   "cold": 9,
-   "warm": 3,
-   "apps": "gocs mois",
-   "trace": "1",
-   "servers": "c\u0169 m\u1edbi"
+   "name": "a14",
+   "api": 34,
+   "cold": 8,
+   "warm": 0,
+   "apps": "moi hc",
+   "servers": "m\u1edbi",
+   "scroll": "1"
+  },
+  {
+   "name": "kiem-hc",
+   "api": 34,
+   "cold": 1,
+   "warm": 0,
+   "apps": "hc",
+   "check": "hc"
   }
  ]
 }

@@ -87,9 +87,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           which nginx || { sudo apt-get update -q; sudo apt-get install -yq nginx; }
-          if [ -n "${{ matrix.r.video }}" ]; then sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null; fi
+          if [ -n "${{ matrix.r.video }}${{ matrix.r.scroll }}" ]; then sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null; fi
       - uses: reactivecircus/android-emulator-runner@v2
-        env: { VIDEO: '${{ matrix.r.video }}', CHECK: '${{ matrix.r.check }}', TRACE: '${{ matrix.r.trace }}', CALM: '${{ matrix.r.calm || 0 }}', TD_ROLE: '${{ matrix.r.role }}', TD_SERVERS: "${{ matrix.r.servers || 'cũ' }}", TD_DEXOPT: '${{ matrix.r.dexopt }}' }
+        env: { VIDEO: '${{ matrix.r.video }}', CHECK: '${{ matrix.r.check }}', TRACE: '${{ matrix.r.trace }}', SCROLL: '${{ matrix.r.scroll }}', CALM: '${{ matrix.r.calm || 0 }}', TD_ROLE: '${{ matrix.r.role }}', TD_SERVERS: "${{ matrix.r.servers || 'cũ' }}", TD_DEXOPT: '${{ matrix.r.dexopt }}' }
         with:
           api-level: ${{ matrix.r.api }}
           target: google_apis

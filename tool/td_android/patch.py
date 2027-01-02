@@ -44,6 +44,10 @@ if os.path.exists(a):
 d = 'lib/main.dart'; s = open(d).read()
 s = s.replace('  WidgetsFlutterBinding.ensureInitialized();\n', "  debugPrint('TD main');\n  WidgetsFlutterBinding.ensureInitialized();\n  WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => debugPrint('TD khung-dau'));\n", 1)
 s = s.replace('  runApp(', "  debugPrint('TD runApp');\n  runApp(", 1); open(d, 'w').write(s)
+if os.environ.get('TD_HC'):  # trang vẽ thẳng vào cửa sổ Android thay vì qua một texture của Flutter
+    d = 'lib/screens/browser_screen.dart'; s = open(d).read(); a = 'WebViewWidget(key: ObjectKey(_page), controller: _web)'; assert a in s
+    s = s.replace(a, 'WebViewWidget.fromPlatformCreationParams(key: ObjectKey(_page), params: AndroidWebViewWidgetCreationParams(controller: _web.platform, displayWithHybridComposition: true))')
+    open(d, 'w').write(s.replace("import 'package:webview_all/webview_all.dart';", "import 'package:webview_all/webview_all.dart';\nimport 'package:webview_all_android/webview_all_android.dart';", 1))
 if os.environ.get('TD_LOG'):  # nhật ký không ép xuống đĩa từng dòng (nhánh perf/khoi-dong-win)
     d = 'lib/util/log.dart'; s = open(d).read(); assert ', flush: true' in s; open(d, 'w').write(s.replace(', flush: true', ''))
 d = 'lib/util/start_marks.dart'
