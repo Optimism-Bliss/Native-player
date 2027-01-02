@@ -12,6 +12,8 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' show NativePlayer;
+import 'package:media_kit_video/media_kit_video.dart' show Video;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -46,22 +48,61 @@ void say(String line) {
   stdout.writeln(line);
 }
 
-/// Windows: luồng Dart (giao diện) và cả tiến trình, tính bằng ns.
+/// Windows: từng luồng của tiến trình (tên luồng, không có tên thì tên file .dll đã mở nó) và cả tiến trình, tính bằng ns.
 Map<String, int> _winThreads() {
-  final k = DynamicLibrary.open('kernel32.dll');
-  final t = calloc<Uint64>(4);
-  int used(String fn, String self) {
-    final h = k.lookupFunction<IntPtr Function(), int Function()>(self)();
-    k.lookupFunction<
-      Int32 Function(IntPtr, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>),
-      int Function(int, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>)
-    >(fn)(h, t, t + 1, t + 2, t + 3);
-    return (t[2] + t[3]) * 100;
+  final k = DynamicLibrary.open('kernel32.dll'), nt = DynamicLibrary.open('ntdll.dll');
+  final t = calloc<Uint64>(4), e = calloc<Uint32>(8), p = calloc<IntPtr>(2), name = calloc<Uint16>(600);
+  final times = k.lookupFunction<
+    Int32 Function(IntPtr, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>),
+    int Function(int, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>)
+  >('GetThreadTimes');
+  final whole = k.lookupFunction<
+    Int32 Function(IntPtr, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>),
+    int Function(int, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>)
+  >('GetProcessTimes');
+  int id(String fn) => k.lookupFunction<Uint32 Function(), int Function()>(fn)();
+  final open = k.lookupFunction<IntPtr Function(Uint32, Int32, Uint32), int Function(int, int, int)>('OpenThread');
+  final close = k.lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+  final desc = k.lookupFunction<Int32 Function(IntPtr, Pointer<IntPtr>), int Function(int, Pointer<IntPtr>)>('GetThreadDescription');
+  final query = nt.lookupFunction<Int32 Function(IntPtr, Int32, Pointer<IntPtr>, Uint32, Pointer<Uint32>), int Function(int, int, Pointer<IntPtr>, int, Pointer<Uint32>)>('NtQueryInformationThread');
+  final module = k.lookupFunction<Int32 Function(Uint32, IntPtr, Pointer<IntPtr>), int Function(int, int, Pointer<IntPtr>)>('GetModuleHandleExW');
+  final file = k.lookupFunction<Uint32 Function(IntPtr, Pointer<Uint16>, Uint32), int Function(int, Pointer<Uint16>, int)>('GetModuleFileNameW');
+  final me = id('GetCurrentProcessId'), self = id('GetCurrentThreadId');
+  final snap = k.lookupFunction<IntPtr Function(Uint32, Uint32), int Function(int, int)>('CreateToolhelp32Snapshot')(4, 0);
+  final next = k.lookupFunction<Int32 Function(IntPtr, Pointer<Uint32>), int Function(int, Pointer<Uint32>)>('Thread32Next');
+  final r = <String, int>{};
+  e[0] = 28;
+  var more = k.lookupFunction<Int32 Function(IntPtr, Pointer<Uint32>), int Function(int, Pointer<Uint32>)>('Thread32First')(snap, e);
+  while (more != 0) {
+    if (e[3] == me) {
+      final h = open(0x40, 0, e[2]);
+      if (h != 0) {
+        var n = '?';
+        if (e[2] == self) {
+          n = 'MAIN';
+        } else {
+          p[0] = 0;
+          if (desc(h, p) >= 0 && p[0] != 0) n = Pointer<Utf16>.fromAddress(p[0]).toDartString();
+          if (n.isEmpty || n == '?') {
+            p[0] = p[1] = 0;
+            if (query(h, 9, p, 8, nullptr) >= 0 && module(6, p[0], p + 1) != 0) {
+              final len = file(p[1], name, 599);
+              n = String.fromCharCodes([for (var i = 0; i < len; i++) name[i]]).split(r'\').last;
+            }
+          }
+        }
+        if (times(h, t, t + 1, t + 2, t + 3) != 0) r[n] = (r[n] ?? 0) + (t[2] + t[3]) * 100;
+        close(h);
+      }
+    }
+    e[0] = 28;
+    more = next(snap, e);
   }
-
-  final main = used('GetThreadTimes', 'GetCurrentThread');
-  final r = {'MAIN': main, 'khac': used('GetProcessTimes', 'GetCurrentProcess') - main};
-  calloc.free(t);
+  close(snap);
+  if (whole(-1, t, t + 1, t + 2, t + 3) != 0) r['TIENTRINH'] = (t[2] + t[3]) * 100;
+  for (final x in <Pointer>[t, e, p, name]) {
+    calloc.free(x);
+  }
   return r;
 }
 
@@ -107,7 +148,8 @@ Future<void> window(String name, Duration d, {Future<void> Function()? during}) 
     final v = (e.value - (a[e.key] ?? 0)) / 1e4 / ms; // % của một nhân
     if (v >= 0.05) cpu[e.key] = double.parse(v.toStringAsFixed(2));
   }
-  final total = cpu.values.fold(0.0, (x, y) => x + y);
+  final total = cpu.remove('TIENTRINH') ?? cpu.values.fold(0.0, (x, y) => x + y);
+  if (Platform.isWindows) cpu['khac'] = double.parse((total - (cpu['MAIN'] ?? 0)).toStringAsFixed(2));
   final r = {
     'ms': ms,
     'frames': f.length,
@@ -140,6 +182,18 @@ bool colourful() {
   }
   user.lookupFunction<Int32 Function(IntPtr, IntPtr), int Function(int, int)>('ReleaseDC')(0, dc);
   return n >= 5;
+}
+
+/// Mọi hình đang có trên màn.
+List<Video> videos() {
+  final r = <Video>[];
+  void visit(Element e) {
+    if (e.widget case final Video v) r.add(v);
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement!.visitChildren(visit);
+  return r;
 }
 
 /// Chỗ của widget đầu tiên khớp, trên màn hình.
@@ -574,7 +628,39 @@ Future<void> run(List<String> scenes, String file) async {
       onClosed: (_) {},
     ))));
     await pause(5000);
+    Future<String> tiles() async {
+      final s = StringBuffer();
+      for (final v in videos()) {
+        final n = v.controller.player.platform! as NativePlayer;
+        for (final p in ['time-pos', 'estimated-frame-number', 'frame-drop-count', 'decoder-frame-drop-count', 'vo-delayed-frame-count', 'osd-width', 'osd-height', 'pause', 'hwdec-current']) {
+          s.write('${await n.getProperty(p)} ');
+        }
+        s.write('${v.controller.rect.value} | ');
+      }
+      return '$s';
+    }
+
+    say('BENCH-TILES đầu: ${await tiles()}');
     await window('multi_idle', const Duration(seconds: 15));
+    say('BENCH-TILES cuối: ${await tiles()}');
+    // như trên nhưng cả màn được dựng lại mỗi nửa giây, rồi mỗi khung
+    Element? screen;
+    void find(Element e) => e.widget is MultiViewScreen ? screen = e : e.visitChildren(find);
+    WidgetsBinding.instance.rootElement!.visitChildren(find);
+    final beat = Timer.periodic(const Duration(milliseconds: 500), (_) => screen!.markNeedsBuild());
+    await window('multi_2', const Duration(seconds: 15));
+    beat.cancel();
+    final fast = Timer.periodic(const Duration(milliseconds: 15), (_) => screen!.markNeedsBuild());
+    await window('multi_60', const Duration(seconds: 10));
+    fast.cancel();
+    for (final v in videos()) {
+      await v.controller.player.pause();
+    }
+    await window('multi_dung', const Duration(seconds: 5));
+    for (final v in videos()) {
+      await v.controller.player.play();
+    }
+    await pause(1000);
     hover(Offset(size.width * .25, size.height * .25));
     await pause(500);
     final bar = rectOf((w) => w is Slider);
