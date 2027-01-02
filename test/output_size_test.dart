@@ -140,9 +140,10 @@ void main() {
   });
 
   group('phiên xem phim', () {
-    test('cỡ của vùng xem, làm tròn chẵn; trống = theo phim', () {
+    test('đúng từng điểm ảnh của vùng xem, cỡ lẻ cũng vậy; trống = theo phim', () {
       expect(PictureSession.outputSize(const Size(2560, 1440)), (2560, 1440));
-      expect(PictureSession.outputSize(const Size(1365.3, 767)), (1366, 768));
+      expect(PictureSession.outputSize(const Size(1515, 720)), (1515, 720));
+      expect(PictureSession.outputSize(const Size(1366.0001, 766.9999)), (1366, 767));
       expect(PictureSession.outputSize(Size.zero), isNull);
     });
 
@@ -158,6 +159,7 @@ void main() {
       s.place(const Size(500, 281), small: true); // pinched
       await settle();
       s.place(const Size(500, 281), small: false); // the end of it, announced
+      s.place(Size.zero, small: false);
       s.place(full, small: false);
       await settle();
       expect(c.video.sizes, [(1600, 720), null, (1600, 720)]);
