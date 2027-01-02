@@ -252,6 +252,42 @@ void WebView::CompleteCreation(HRESULT result) {
   }
 }
 
+void WebView::WatchRequests() {
+  watching_requests_ = true;
+  webview_->AddWebResourceRequestedFilter(
+      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
+  webview_->add_WebResourceRequested(
+      Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+          [weak = weak_from_this()](ICoreWebView2 *sender,
+                  ICoreWebView2WebResourceRequestedEventArgs *args) -> HRESULT {
+            auto self = weak.lock();
+            if (!self || self->closed_ || self->declined_url_.empty()) {
+              return S_OK;
+            }
+            wil::com_ptr<ICoreWebView2WebResourceRequest> request;
+            wil::unique_cotaskmem_string uri;
+            if (FAILED(args->get_Request(&request)) || !request ||
+                FAILED(request->get_Uri(&uri)) || !uri) {
+              return S_OK;
+            }
+            std::wstring url(uri.get());
+            if (url.substr(0, url.find(L'#')) != self->declined_url_) {
+              return S_OK;
+            }
+            self->declined_url_.clear();
+            // A synthetic 204 keeps the request off the network and leaves the
+            // current document in place, like the cancelled navigation.
+            wil::com_ptr<ICoreWebView2WebResourceResponse> response;
+            if (SUCCEEDED(self->environment_->CreateWebResourceResponse(
+                    nullptr, 204, L"No Content", L"", &response))) {
+              args->put_Response(response.get());
+            }
+            return S_OK;
+          })
+          .Get(),
+      nullptr);
+}
+
 HRESULT WebView::OnWebviewControllerCreated() {
   if (!webview_controller_) {
     return E_POINTER;
@@ -294,10 +330,22 @@ HRESULT WebView::OnWebviewControllerCreated() {
   webview_controller_->put_IsVisible(visible_);
   UpdateBounds();
 
-  if (!javascript_bridge_.empty()) {
+  std::wstring script = javascript_bridge_;
+  if (!first_page_.script.empty()) {
+    script += L"\n" + first_page_.script + kTellPainted;
+  }
+  if (!script.empty()) {
     // Registered before the first navigation, so every page gets the bridge.
-    hr = webview_->AddScriptToExecuteOnDocumentCreated(
-        javascript_bridge_.c_str(), nullptr);
+    hr = webview_->AddScriptToExecuteOnDocumentCreated(script.c_str(), nullptr);
+    if (FAILED(hr)) return hr;
+  }
+  if (!first_page_.url.empty()) {
+    // On its way before the rest: no event arrives before this function is
+    // done.
+    dww::Progress("navigate");
+    navigation_uri_ = first_page_.url;
+    loading_ = true;
+    hr = webview_->Navigate(first_page_.url.c_str());
     if (FAILED(hr)) return hr;
   }
 
@@ -411,6 +459,10 @@ HRESULT WebView::OnWebviewControllerCreated() {
           .Get(),
       nullptr);
 
+  // Nobody can decline the first page, and each request that is watched waits for
+  // an answer of this thread, which may be busy starting the application.
+  if (first_page_.url.empty()) WatchRequests();
+
   // ContentLoading identifies a document that has committed, unlike a
   // navigation that was cancelled before replacing the initial empty page.
   webview_->add_ContentLoading(
@@ -419,7 +471,9 @@ HRESULT WebView::OnWebviewControllerCreated() {
                                    ICoreWebView2ContentLoadingEventArgs *args) {
             auto self = weak.lock();
             dww::Progress("content");
-            if (!self || self->closed_ || !self->startup_background_) return S_OK;
+            if (!self || self->closed_) return S_OK;
+            if (!self->watching_requests_) self->WatchRequests();
+            if (!self->startup_background_) return S_OK;
             UINT64 navigation_id;
             if (SUCCEEDED(args->get_NavigationId(&navigation_id))) {
               self->startup_navigation_id_ = navigation_id;
@@ -466,38 +520,6 @@ HRESULT WebView::OnWebviewControllerCreated() {
             if (!self->request_navigation_(url)) {
               self->declined_url_ = url.substr(0, url.find(L'#'));
               args->put_Cancel(true);
-            }
-            return S_OK;
-          })
-          .Get(),
-      nullptr);
-  webview_->AddWebResourceRequestedFilter(
-      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
-  webview_->add_WebResourceRequested(
-      Callback<ICoreWebView2WebResourceRequestedEventHandler>(
-          [weak = weak_from_this()](ICoreWebView2 *sender,
-                  ICoreWebView2WebResourceRequestedEventArgs *args) -> HRESULT {
-            auto self = weak.lock();
-            if (!self || self->closed_ || self->declined_url_.empty()) {
-              return S_OK;
-            }
-            wil::com_ptr<ICoreWebView2WebResourceRequest> request;
-            wil::unique_cotaskmem_string uri;
-            if (FAILED(args->get_Request(&request)) || !request ||
-                FAILED(request->get_Uri(&uri)) || !uri) {
-              return S_OK;
-            }
-            std::wstring url(uri.get());
-            if (url.substr(0, url.find(L'#')) != self->declined_url_) {
-              return S_OK;
-            }
-            self->declined_url_.clear();
-            // A synthetic 204 keeps the request off the network and leaves the
-            // current document in place, like the cancelled navigation.
-            wil::com_ptr<ICoreWebView2WebResourceResponse> response;
-            if (SUCCEEDED(self->environment_->CreateWebResourceResponse(
-                    nullptr, 204, L"No Content", L"", &response))) {
-              args->put_Response(response.get());
             }
             return S_OK;
           })
@@ -584,15 +606,6 @@ HRESULT WebView::OnWebviewControllerCreated() {
     if (visible_ && GetForegroundWindow() == GetAncestor(view_window_.get(), GA_ROOT)) {
       Focus();
     }
-  }
-  if (!first_page_.script.empty()) {
-    const std::wstring script = first_page_.script + kTellPainted;
-    hr = webview_->AddScriptToExecuteOnDocumentCreated(script.c_str(), nullptr);
-    if (FAILED(hr)) return hr;
-  }
-  if (!first_page_.url.empty()) {
-    dww::Progress("navigate");
-    return webview_->Navigate(first_page_.url.c_str());
   }
   return S_OK;
 }
@@ -737,6 +750,18 @@ void WebView::SetBrightness(int brightness, bool dark) {
 
 void WebView::ApplyPreferredColorScheme() {
   if (!webview_) return;
+  wil::com_ptr<ICoreWebView2_13> with_profile;
+  wil::com_ptr<ICoreWebView2Profile> profile;
+  if (embedded_ &&
+      SUCCEEDED(webview_->QueryInterface(IID_PPV_ARGS(&with_profile))) &&
+      SUCCEEDED(with_profile->get_Profile(&profile)) && profile) {
+    // The one browser of its profile; no protocol session for it.
+    profile->put_PreferredColorScheme(
+        brightness_ < 0    ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+        : brightness_ == 0 ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                           : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+    return;
+  }
   // PreferredColorScheme belongs to the shared profile. Emulate only this
   // WebView's media feature so windows can keep independent appearances.
   const wchar_t* parameters = brightness_ < 0 ? LR"({"features":[]})"
