@@ -1,33 +1,36 @@
 {
  "builds": [
   {
-   "name": "goc",
-   "ref": "f1e5e32c44c3fd60d673cb6c9dd7dc79dbb3bd05",
+   "name": "moi",
+   "ref": "f70b746d774feaf76cf138b2e4c91423603847f6",
    "args": "",
-   "env": ""
+   "env": "TD_LOG=1"
   },
   {
-   "name": "moi",
-   "ref": "8e1c6199373172e08f32f9554fb3345276584a59",
+   "name": "hc",
+   "ref": "f70b746d774feaf76cf138b2e4c91423603847f6",
    "args": "",
-   "env": ""
+   "env": "TD_LOG=1 TD_HC=1"
   }
  ],
  "runs": [
   {
-   "name": "kiem-a11",
-   "api": 30,
-   "cold": 6,
+   "name": "cuon-a16",
+   "api": 36,
+   "cold": 4,
    "warm": 0,
-   "apps": "goc moi",
-   "check": "moi"
+   "apps": "moi hc",
+   "servers": "m\u1edbi",
+   "scroll": "1"
   },
   {
-   "name": "a9",
-   "api": 28,
-   "cold": 5,
-   "warm": 2,
-   "apps": "goc moi"
+   "name": "cuon-a11",
+   "api": 30,
+   "cold": 4,
+   "warm": 0,
+   "apps": "moi hc",
+   "servers": "m\u1edbi",
+   "scroll": "1"
   }
  ]
 }
