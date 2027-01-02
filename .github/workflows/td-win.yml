@@ -4,30 +4,28 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  build:
+  co:
+    strategy: { fail-fast: false, matrix: { may: [nho-1, nho-2, mang-1] } }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter config --no-analytics --enable-windows-desktop
-      - run: flutter build windows --release
-      - uses: actions/upload-artifact@v4
-        with: { name: app-moc, path: build/windows/x64/runner/Release, retention-days: 5 }
-  moc:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-moc, path: app }
+        with: { name: app-co, path: app, run-id: 53342543825, github-token: '${{ github.token }}' }
       - shell: pwsh
+        env: { KIND: '${{ matrix.may }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $env:UI = 'nho'; python tool/win_start/drive.py out warm 9 'moc=app/TorBoxSTRM.exe'
+          $x = 'app/TorBoxSTRM.exe'
+          $v = @("khong_co=$x")
+          $a = [ordered]@{
+            mang_trong = '--enable-features=NetworkServiceInProcess2,NetworkServiceInProcess'
+            mang_kho_trong = '--enable-features=NetworkServiceInProcess2,NetworkServiceInProcess --disable-features=StorageServiceOutOfProcess'
+            ca_gpu = '--enable-features=NetworkServiceInProcess2,NetworkServiceInProcess --disable-features=StorageServiceOutOfProcess --in-process-gpu'
+          }
+          foreach ($k in $a.Keys) { $v += "$k=$x`?TBS_ARGS=" + $a[$k] }
+          if ($env:KIND -like 'nho*') { $env:UI = 'nho' }
+          python tool/win_start/drive.py out warm 11 $v
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: moc, path: out }
+        with: { name: 'co-${{ matrix.may }}', path: out }
