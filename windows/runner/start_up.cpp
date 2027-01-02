@@ -1,7 +1,11 @@
+#include <winsock2.h>  // before windows.h
+#include <ws2tcpip.h>
+
 #include "start_up.h"
 
 #include <desktop_webview_window/early_browser.h>
 
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -91,6 +95,38 @@ bool Parse(const std::string& text, Note* note) {
          !note->field[Note::kProfile].empty() && !note->field[Note::kUrl].empty();
 }
 
+DWORD WINAPI LookUp(void* param) {
+  const std::unique_ptr<std::wstring> host(static_cast<std::wstring*>(param));
+  WSADATA data;
+  if (::WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+    return 0;
+  }
+  ADDRINFOW* found = nullptr;
+  if (::GetAddrInfoW(host->c_str(), nullptr, nullptr, &found) == 0) {
+    ::FreeAddrInfoW(found);
+  }
+  ::WSACleanup();
+  Mark("name");
+  return 0;
+}
+
+// The server's name is looked up while the browser starts, which then finds the
+// answer in Windows' own cache.
+void LookUpHostOf(const std::string& url) {
+  const size_t from = url.find("://");
+  if (from == std::string::npos) {
+    return;
+  }
+  const std::string host =
+      url.substr(from + 3, url.find_first_of(":/?#", from + 3) - from - 3);
+  auto name = std::make_unique<std::wstring>(host.begin(), host.end());
+  HANDLE thread = ::CreateThread(nullptr, 0, LookUp, name.get(), 0, nullptr);
+  if (thread != nullptr) {
+    name.release();
+    ::CloseHandle(thread);
+  }
+}
+
 // Of a library the pages it runs from, of another file what the cache holds.
 void Fetch(const std::wstring& path, bool library) {
   HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
@@ -177,6 +213,9 @@ bool OpenPage(HWND window, int top) {
     return false;
   }
   Write(NotePath(), std::string(1, kTried));
+  if (::GetEnvironmentVariableW(L"TBS_DNS", nullptr, 0) != 0) {  // EXPERIMENT
+    LookUpHostOf(note.field[Note::kUrl]);
+  }
   const DWWEarlyBrowser browser = {window,
                                    top,
                                    kPage,

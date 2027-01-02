@@ -4,24 +4,6 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  ti-le:
-    strategy: { fail-fast: false, matrix: { ti_le: [125, 150] } }
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: app-moi, path: app, run-id: 53347236949, github-token: '${{ github.token }}' }
-      - shell: pwsh
-        run: |
-          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 2
-          python tool/win_start/dpi.py ${{ matrix.ti_le }}
-          Start-Sleep 2
-          python tool/win_start/kiem.py app/TorBoxSTRM.exe shots phim ket_noi khong_may khac_ban mat_mang co_gian cham
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'ti-le-${{ matrix.ti_le }}', path: shots }
   build:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -33,21 +15,19 @@ jobs:
       - run: flutter config --no-analytics --enable-windows-desktop
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: app-doc, path: build/windows/x64/runner/Release, retention-days: 5 }
-  doc:
+        with: { name: app-ten, path: build/windows/x64/runner/Release, retention-days: 5 }
+  ten:
     needs: build
-    strategy: { fail-fast: false, matrix: { may: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { may: [1, 2] } }
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-doc, path: app/truoc }
+        with: { name: app-ten, path: app }
       - shell: pwsh
         run: |
-          $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          Copy-Item -Recurse app/truoc app/am; Copy-Item -Recurse app/truoc app/khong; Copy-Item -Recurse app/truoc app/sau; $env:OTHER = 'app/am/TorBoxSTRM.exe'
-          python tool/win_start/drive.py out boot 8 'truoc=app/truoc/TorBoxSTRM.exe?TBS_DOC=1' 'khong=app/khong/TorBoxSTRM.exe?TBS_DOC=0' 'sau=app/sau/TorBoxSTRM.exe?TBS_DOC=2'
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'doc-${{ matrix.may }}', path: out }
+          $env:PYTHONUTF8 = 1; pip install -q psutil
+          $env:UPSTREAM = (Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses } | Select-Object -First 1).ServerAddresses[0]; "upstream $env:UPSTREAM"
+          reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /s | Select-String 'Auto|Proxy|DefaultConnection'
+          python tool/win_start/dns.py app/TorBoxSTRM.exe 10
