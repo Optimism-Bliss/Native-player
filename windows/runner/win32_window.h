@@ -16,12 +16,6 @@ constexpr UINT kFocusContent = WM_APP + 71;
 // rendering and input handling
 class Win32Window {
  public:
-  struct Point {
-    unsigned int x;
-    unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
-  };
-
   struct Size {
     unsigned int width;
     unsigned int height;
@@ -32,13 +26,12 @@ class Win32Window {
   Win32Window();
   virtual ~Win32Window();
 
-  // Creates a win32 window with |title| that is positioned and sized using
-  // |origin| and |size|. New windows are created on the default monitor. Window
-  // sizes are specified to the OS in physical pixels, hence to ensure a
-  // consistent size this function will scale the inputted width and height as
-  // as appropriate for the default monitor. The window is invisible until
-  // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  // Creates a win32 window with |title| in the middle of the screen the mouse
+  // is on. Window sizes are specified to the OS in physical pixels, hence to
+  // ensure a consistent size this function will scale |size| as appropriate for
+  // that screen, and keep it within it. The window is invisible until |Show| is
+  // called. Returns true if the window was created successfully.
+  bool Create(const std::wstring& title, const Size& size);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
@@ -58,6 +51,10 @@ class Win32Window {
 
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
+
+  // Where the web page lies: the client area without the title bar the app draws
+  // at its top (lib/util/window_frame.dart). Full screen has none.
+  RECT GetPageArea();
 
  protected:
   // Processes and route salient window messages for mouse handling,
@@ -97,6 +94,9 @@ class Win32Window {
   // Gives the keyboard to the web page when it covers the window, else to
   // Flutter.
   void FocusContent();
+
+  // The web page inside this window, null when there is none.
+  HWND Page();
 
   bool quit_on_close_ = false;
 

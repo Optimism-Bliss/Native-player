@@ -4,14 +4,29 @@ import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_all/webview_all.dart' show WebViewJavaScriptCall, WebViewJavaScriptWorld;
+import 'package:webview_all_windows/webview_all_windows.dart' show WindowsWebViewController;
 
 import '../bridge.dart';
 import '../player/player_settings.dart';
 import '../settings.dart' show appEntry;
 import '../util/log.dart';
+import '../util/start_up.dart';
 import '../util/tv_mode.dart';
+import '../util/win_windows.dart';
+
+/// Microsoft's WebView2 runtime is not on this PC.
+class WebViewMissing implements Exception {
+  const WebViewMissing();
+
+  static const message =
+      'Máy chưa có Microsoft Edge WebView2 Runtime. Tải tại https://go.microsoft.com/fwlink/p/?LinkId=2124703 rồi mở lại app.';
+
+  @override
+  String toString() => message;
+}
 
 /// Windows: the web UI in its own native WebView2 window instead of inside the
 /// Flutter window. The embedded WebView draws through Windows Graphics
@@ -92,30 +107,49 @@ class WebWindow {
 })();
 ''';
 
+  /// The window (Windows), 0 when there is none.
+  int get handle => _w?.nativeWindowHandle ?? 0;
+
   Future<void> open() async {
     final w = _w;
     if (w != null) {
       await w.launch(appEntry(server).toString());
       return;
     }
-    if (!await WebviewWindow.isWebviewAvailable()) {
-      throw StateError('Máy chưa có Microsoft Edge WebView2 Runtime');
+    final app = WebWindowNative.appWindow;
+    final entry = appEntry(server).toString(), script = _shim();
+    // the mark that [appEntry] leaves lasts over a year, so the page is asked for directly: one round trip less. A server
+    // that wants the mark and does not find it answers 404.
+    final page = server.replace(path: server.path.isEmpty ? '/' : server.path).toString();
+    WebWindowNative.cover(true);
+    final Webview created;
+    try {
+      created = await WebviewWindow.create(
+        configuration: CreateConfiguration(
+          windowWidth: 1280,
+          windowHeight: 800,
+          title: 'TorBox STRM',
+          openMaximized: true,
+          brightness: Brightness.dark,
+          windows: WindowsWebviewOptions(
+            userDataFolder: _profile,
+            denyCameraAndMicrophone: true,
+            parentWindow: app,
+            parentTop: WebWindowNative.captionPixels,
+            background: 0x0A0A0C, // --bg of the page
+            url: page,
+            fallbackUrl: entry,
+            documentScript: script,
+          ),
+        ),
+      );
+    } on PlatformException catch (e) {
+      if (e.code != 'webview_unavailable') rethrow;
+      throw const WebViewMissing();
     }
-    final created = await WebviewWindow.create(
-      configuration: CreateConfiguration(
-        windowWidth: 1280,
-        windowHeight: 800,
-        title: 'TorBox STRM',
-        openMaximized: true,
-        brightness: Brightness.dark,
-        windows: WindowsWebviewOptions(userDataFolder: _profile, denyCameraAndMicrophone: true),
-      ),
-    );
     _w = created;
     isOpen.value = true;
-    await created.addScriptToExecuteOnDocumentCreated(_shim());
     created.addJavaScriptMessageHandler('torboxCall', _onMessage);
-    await created.setOnUrlRequestCallback(_allow);
     // a failure is reported before the end of the loading it belongs to
     var loading = false, failed = false;
     created.navigationState.addListener(() {
@@ -148,8 +182,17 @@ class WebWindow {
         }
       }),
     );
-    appLog('web window: load $origin');
-    await created.launch(appEntry(server).toString());
+    await created.setOnUrlRequestCallback(_allow);
+    if (Platform.isWindows) {
+      await created.listen();
+      if (app != 0) {
+        StartUp.rememberPage(profile: _profile, url: page, fallback: entry, bridge: WebviewWindow.earlyBridge, script: script);
+      }
+      return;
+    }
+    await created.addScriptToExecuteOnDocumentCreated(script);
+    appLog('web window: load');
+    await created.launch(entry);
   }
 
   bool _allow(String url) {
@@ -213,5 +256,23 @@ class WebWindow {
     _w = null;
     isOpen.value = false;
     await w?.close();
+  }
+}
+
+/// The web UI inside the Flutter window ([WebWindow.enabled] is off): WebView2 keeps its profile in a folder we own (not
+/// next to the exe, which may be read-only), and a missing runtime is reported instead of a blank page.
+Future<void> prepareWindowsWebView() async {
+  try {
+    final version = await WindowsWebViewController.getWebViewVersion();
+    appLog('WebView2 runtime: ${version ?? 'missing'}');
+    if (version == null || version.isEmpty) {
+      webViewProblem = WebViewMissing.message;
+      return;
+    }
+    final data = '${Platform.environment['LOCALAPPDATA']}\\TorBoxSTRM\\WebView2';
+    await WindowsWebViewController.ensureEnvironment(userDataPath: data);
+  } catch (e, st) {
+    appLog('WebView2 setup failed: $e\n$st');
+    webViewProblem = 'Không khởi tạo được WebView2: $e';
   }
 }

@@ -2,9 +2,13 @@
 
 #include <optional>
 
-#include <desktop_webview_window/webview_window_composer.h>
+#include <desktop_webview_window/early_browser.h>
 
+#include <string_view>
+
+#include "cover_window.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "start_up.h"
 
 namespace {
 
@@ -12,6 +16,46 @@ namespace {
 // fills its own window, without the title bar the plugin would draw.
 DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
   return DWW_COMPOSE_HANDLED;
+}
+
+bool g_answered = false;
+
+void OnProgress(const char* step) {
+  Mark(step);
+  const std::string_view at = step;
+  g_answered = true;
+  if (at == "painted" || at == "failed") {
+    HideCover();
+  } else if (at == "loaded") {
+    HideCoverIn(2000);  // it has drawn itself by then, or never will
+  } else {
+    RaiseCover();
+  }
+}
+
+// Starting the engine keeps this thread busy, and WebView2 answers through the
+// thread's messages. Two things are waited for here with the messages going on:
+// WebView2's first answer, a matter of moments, after which the browser's
+// processes start and go on beside the engine; and |read|, without which the
+// engine would only wait for the disk.
+void AwaitStart(bool page, HANDLE read) {
+  const ULONGLONG end = ::GetTickCount64() + 3000;
+  bool reading = read != nullptr;
+  while (((page && !g_answered) || reading) && ::GetTickCount64() < end) {
+    if (::MsgWaitForMultipleObjects(reading ? 1 : 0, &read, FALSE, 20,
+                                    QS_ALLINPUT) == WAIT_OBJECT_0 && reading) {
+      reading = false;
+    }
+    MSG message;
+    while (::PeekMessage(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        ::PostQuitMessage(static_cast<int>(message.wParam));
+        return;
+      }
+      ::TranslateMessage(&message);
+      ::DispatchMessage(&message);
+    }
+  }
 }
 
 }  // namespace
@@ -24,6 +68,26 @@ FlutterWindow::~FlutterWindow() {}
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
+  }
+
+  HANDLE read = ReadAhead();
+  if (HasPage()) {
+    shown_ = true;
+    ShowCover(GetHandle(), GetPageArea());
+    ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
+    RedrawWindow(GetHandle(), nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    Mark("window");
+  }
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
+  dww_on_progress(OnProgress);
+  AwaitStart(OpenPage(GetHandle(), GetPageArea().top), read);
+  if (read != nullptr) {
+    CloseHandle(read);
+  }
+  if (GetHandle() == nullptr) {
+    return false;  // closed already
   }
 
   RECT frame = GetClientArea();
@@ -39,12 +103,16 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   media_controls_ = std::make_unique<MediaControls>(
       GetHandle(), flutter_controller_->engine()->messenger());
-  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
-  dww_set_composer(&composer);
+  Mark("engine");
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    Mark("frame");
+    if (!shown_) {
+      shown_ = true;
+      this->Show();
+      Mark("window");
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -87,7 +155,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

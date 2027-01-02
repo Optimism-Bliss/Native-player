@@ -18,6 +18,7 @@ import '../cast/dlna_ui.dart';
 import '../download/downloads.dart';
 import '../download/downloads_screen.dart';
 import '../news/episode_news.dart';
+import '../player/mpv_library.dart';
 import '../player/page_browser.dart';
 import '../player/page_link.dart';
 import '../player/playback_controller.dart';
@@ -41,6 +42,7 @@ import '../update/update_ui.dart';
 import '../update/updater.dart';
 import '../util/links.dart';
 import '../util/log.dart';
+import '../util/start_up.dart';
 import 'connect_screen.dart';
 import 'qr_scan_screen.dart';
 import '../util/win_windows.dart';
@@ -443,6 +445,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (window) {
       await _openWindow();
     } else {
+      if (Platform.isWindows) {
+        StartUp.dropPage();
+        await prepareWindowsWebView();
+        if (!mounted) return;
+      }
       setState(() => _decided = true);
       await _setup();
     }
@@ -467,20 +474,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await w.open();
       _loaded = true;
       if (_placed) return await _place(); // asked again ("Thử lại", "Về trang chủ")
-      FullscreenHelper.escapeClosesPlayer = true;
-      // the web window is the app's face; the player window comes back for playback
-      // main() shows the app window after its first frame; hiding earlier is undone
-      await appWindowShown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
-      final single = await WebWindowNative.embed();
+      // one window: the page fills the app window, the player replaces it while a film plays
+      final single = WebWindowNative.adopt(w.handle);
       // two windows: the player is a full-screen layer over the web window (Esc closes it);
       // one window: a normal desktop player (Esc leaves full screen first, the window stays)
       FullscreenHelper.escapeClosesPlayer = !single;
       if (single) {
-        // one window: the page fills the app window, the player replaces it while a film plays
-        await windowManager.show();
         await windowManager.maximize();
-        await windowManager.focus();
       } else {
+        // the web window is the app's face; the player window comes back for playback
+        // main() shows the app window after its first frame; hiding earlier is undone
+        await appWindowShown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
         // two windows: a page that did not load is said by the browser's own error page there
         _loadError = null;
       }
@@ -489,10 +493,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _place();
     } catch (e, st) {
       appLog('web window failed: $e\n$st');
+      WebWindowNative.cover(false);
       if (!mounted) return;
       setState(() {
         _retrying = false;
-        _loadError = 'Không mở được cửa sổ web: $e';
+        _loadError = e is WebViewMissing ? WebViewMissing.message : 'Không mở được cửa sổ web: $e';
       });
       await _place();
     }
@@ -510,6 +515,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _onWindowLoaded() {
+    StartUp.report();
+    Timer(const Duration(seconds: 1), StartUp.loadPlayer);
     if (!mounted || (_loadError == null && !_retrying)) return;
     setState(() {
       _retrying = false;
@@ -934,6 +941,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   /// Windows, xem nhiều ô (thử nghiệm): 2–4 video cùng lúc.
   Future<void> _openMultiView(MultiPlayRequest request) {
+    MpvLibrary.ensureInitialized();
     final page = PageLink(incoming: _toPlayer.stream, send: _sendEvent);
     return _openPlayerPage(
       () => MultiViewScreen(
@@ -991,6 +999,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _changeServer() async {
     unawaited(EpisodeNews.forget());
+    StartUp.forgetPage();
     await ServerStore.clear();
     // the web window closes with this screen: from here on the app's own window is all there is
     _over++;
@@ -1211,6 +1220,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           await _quitMobile();
         }
       case 'web-window':
+        StartUp.forgetPage();
         await WebWindow.setEnabled(!_external);
         if (mounted) _snack('Đã lưu — mở lại app để áp dụng');
       case 'tv-remote':
@@ -1343,9 +1353,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// Main window while the web UI is in its own window.
   Widget _windowPanel(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    // one window: seen only behind what steps in front of the page, and while the page loads (again)
+    // one window: seen only behind what steps in front of the page, and while the page loads (again). On Windows the
+    // page's own window lies over this from the start: nothing may move here, it would only take time from the page
     if (!_placed || WebWindowNative.embedded) {
-      return Center(child: _placed && !_retrying ? null : const CircularProgressIndicator());
+      return Center(child: _retrying || !_placed && !Platform.isWindows ? const CircularProgressIndicator() : null);
     }
     return ValueListenableBuilder<bool>(
       valueListenable: _window!.isOpen,
