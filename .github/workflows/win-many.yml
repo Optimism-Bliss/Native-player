@@ -1,0 +1,24 @@
+name: Windows many copies probe
+on:
+  push:
+    branches: ['test/mo-nhieu-app']
+permissions: { contents: read }
+concurrency: { group: win-many, cancel-in-progress: true }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { kind: [lan-luot, cung-luc, dong-mo, quyen-1, quyen-2] } }
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $env:PYTHONUTF8 = 1; pip install -q pillow
+          gh release download v2.6.7 -p '*portable.zip' -D dl; Expand-Archive dl/*.zip app
+          $exe = (Get-ChildItem app -Recurse -Filter TorBoxSTRM.exe)[0].FullName
+          icacls (Split-Path $exe) /grant 'Everyone:(OI)(CI)RX' /T /Q | Out-Null
+          python tool/win_many/drive.py $exe ${{ matrix.kind }} shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'shots-${{ matrix.kind }}', path: shots }
