@@ -75,7 +75,25 @@ class EmbeddedPage {
   }
 
   /// How much of the page is there, in percent.
-  final ValueNotifier<int> progress = ValueNotifier(0);
+  int progress = 0;
+
+  /// The same for the line at the top, once the page takes its time. One that is on the device already is there before
+  /// that, and every step of the line would be one more picture to draw while it comes up.
+  final ValueNotifier<int?> line = ValueNotifier(null);
+  Timer? _slow;
+
+  void _onProgress(int percent) {
+    progress = percent;
+    if (percent >= 100) {
+      _slow?.cancel();
+      _slow = null;
+      line.value = null;
+    } else if (line.value != null) {
+      line.value = percent;
+    } else {
+      _slow ??= Timer(const Duration(milliseconds: 600), () => line.value = progress);
+    }
+  }
 
   /// The page was there once.
   bool loaded = false;
@@ -221,7 +239,7 @@ class EmbeddedPage {
         final host = _host;
         return host == null ? _attached.future.then((h) => h.onNavigation(request)) : host.onNavigation(request);
       },
-      onProgress: (p) => progress.value = p,
+      onProgress: _onProgress,
       onUrlChange: (change) {
         final url = change.url;
         if (url != null && _ours(url)) _at = url.substring(origin.length);
@@ -282,7 +300,10 @@ class EmbeddedPage {
       _known = await const MethodChannel('torboxstrm/page').invokeMethod<bool>('known', server.toString()) ?? false;
 
   /// Opens [next], a path on the server (with its query); without one its start page.
-  Future<void> go([String? next]) => web.loadRequest(address(server, next: next, known: _known));
+  Future<void> go([String? next]) {
+    _onProgress(0);
+    return web.loadRequest(address(server, next: next, known: _known));
+  }
 
   @visibleForTesting
   static Uri address(Uri server, {String? next, required bool known}) {

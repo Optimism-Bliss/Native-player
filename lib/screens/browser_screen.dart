@@ -555,9 +555,8 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
     // of leaving an empty window, and point at the log.
     Future<void>.delayed(const Duration(seconds: 20), () {
       if (!mounted || page != _page || page.loaded || _loadError != null) return;
-      final progress = page.progress.value;
-      appLog('page not loaded after 20 s (progress $progress%)');
-      setState(() => _loadError = 'Trang không phản hồi sau 20 giây (tiến độ $progress%).');
+      appLog('page not loaded after 20 s (progress ${page.progress}%)');
+      setState(() => _loadError = 'Trang không phản hồi sau 20 giây (tiến độ ${page.progress}%).');
     });
     await page.start(at);
   }
@@ -1224,9 +1223,10 @@ class _BrowserScreenState extends State<BrowserScreen> implements PageHost {
                         left: 0,
                         right: 0,
                         child: ValueListenableBuilder(
-                          valueListenable: _page.progress,
-                          builder: (_, progress, _) =>
-                              progress < 100 ? LinearProgressIndicator(value: progress / 100, minHeight: 2) : const SizedBox.shrink(),
+                          valueListenable: _page.line,
+                          builder: (_, percent, _) => percent == null
+                              ? const SizedBox.shrink()
+                              : LinearProgressIndicator(value: percent / 100, minHeight: 2),
                         ),
                       ),
                     if (_loadError != null)
