@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'fetch.dart';
+import 'fetch1.dart' as truoc;
 
 int cpuOf(String tid) => int.parse(File('/proc/self/task/$tid/schedstat').readAsStringSync().split(' ').first);
 int cpuAll() => Directory('/proc/self/task').listSync().fold(0, (a, d) {
@@ -56,6 +57,8 @@ Future<void> main(List<String> a) async {
   final cpu = procTicks();
   if (a[0] == 'cu') {
     await old(url, path, (_) {});
+  } else if (a[0] == 'moi1') {
+    await truoc.FileFetch(url, path, onProgress: (_, _) {}).done;
   } else {
     await FileFetch(url, path, onProgress: (_, _) {}).done;
   }

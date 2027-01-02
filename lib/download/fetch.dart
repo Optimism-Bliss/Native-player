@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 /// Kết nối im lặng quá lâu thì coi như đã đứt.
@@ -136,12 +137,15 @@ Future<void> _receive(HttpClient client, Uri url, File part, int size, void Func
   tell((have, size));
 
   final file = await part.open(mode: have > 0 ? FileMode.append : FileMode.write);
-  final block = BytesBuilder(copy: false);
-  // ghi khối này trong lúc nhận khối sau; đĩa chậm hơn mạng thì chờ, không dồn vào RAM
+  // hai khối dùng luân phiên: ghi khối này trong lúc nhận vào khối kia; đĩa chậm hơn mạng thì chờ, không dồn vào RAM
+  var filling = Uint8List(_block), full = Uint8List(_block), filled = 0;
   Future<void> writing = Future.value();
   Future<void> write() async {
     await writing;
-    if (block.isNotEmpty) writing = file.writeFrom(block.takeBytes())..ignore();
+    if (filled == 0) return;
+    (filling, full) = (full, filling);
+    writing = file.writeFrom(full, 0, filled)..ignore();
+    filled = 0;
   }
 
   var told = have, due = false;
@@ -154,9 +158,15 @@ Future<void> _receive(HttpClient client, Uri url, File part, int size, void Func
   try {
     await for (final chunk in res.timeout(fetchSilence)) {
       if (stopped()) break;
-      block.add(chunk);
+      for (var at = 0; at < chunk.length;) {
+        final n = min(chunk.length - at, _block - filled);
+        filling.setRange(filled, filled + n, chunk, at);
+        at += n;
+        filled += n;
+        if (filled == _block) await write();
+      }
       have += chunk.length;
-      if (block.length < _block && !due) continue;
+      if (!due) continue;
       due = false;
       await write();
     }
