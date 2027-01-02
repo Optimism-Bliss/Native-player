@@ -1,29 +1,22 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:package_info_plus/package_info_plus.dart';
-
-
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:webview_all_windows/webview_all_windows.dart';
 
+import 'mobile_start.dart';
 import 'screens/role_screen.dart';
-import 'connect_code.dart';
 import 'settings.dart';
 import 'theme.dart';
-import 'util/app_channel.dart';
 import 'util/fullscreen.dart';
-import 'util/links.dart';
 import 'util/log.dart';
 import 'util/quit.dart';
 import 'util/tv_mode.dart';
 import 'news/episode_news.dart';
 import 'util/window_frame.dart';
 import 'player/mpv_library.dart';
-import 'player/pip.dart';
 import 'player/player_settings.dart';
 import 'player/subtitle_style.dart';
 import 'player/tv_playback_prefs.dart';
@@ -38,16 +31,7 @@ Future<void> _start() async {
     FlutterError.presentError(details);
     appLog('flutter: ${details.exceptionAsString()}\n${details.stack}');
   };
-  if (Platform.isAndroid) {
-    try {
-      androidLogDir = (await getApplicationSupportDirectory()).path;
-    } catch (_) {}
-  } else if (Platform.isIOS) {
-    // Documents: visible in the Files app (On My iPhone › TorBox STRM) to send the log
-    try {
-      androidLogDir = (await getApplicationDocumentsDirectory()).path;
-    } catch (_) {}
-  }
+  if (Platform.isAndroid || Platform.isIOS) return runApp(TorboxStrmApp(server: await startMobile()));
   appLog('start ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
   if (isDesktop) {
     await windowManager.ensureInitialized();
@@ -72,31 +56,7 @@ Future<void> _start() async {
   await PlayerSettings.load();
   await EpisodeNews.load();
   MpvLibrary.ensureInitialized();
-  await Pip.prepare();
-  if (Platform.isAndroid) {
-    // which build runs where, how much RAM is free, and why the previous run ended
-    // (a TV box killed for memory leaves no error of its own in this log)
-    try {
-      final version = (await PackageInfo.fromPlatform()).version;
-      final info = await appChannel.invokeMethod<String>('startInfo');
-      appLog('start info: app $version, ${isTvDevice ? 'TV' : 'phone'}; $info');
-    } catch (e) {
-      appLog('start info: $e');
-    }
-  }
-  await AppLinks.init();
-  var server = await ServerStore.load();
-  // opened from a server code QR (torboxstrm://connect?c=...) before any server was set
-  if (server == null) {
-    for (final l in AppLinks.take((l) => codeFromLink(l) != null)) {
-      final code = codeFromLink(l)!;
-      final s = decodeServerCode(code);
-      if (s != null) {
-        await ServerStore.save(s, viaCode: encodeServerCode(s));
-        server = s;
-      }
-    }
-  }
+  final server = await ServerStore.load();
   runApp(TorboxStrmApp(server: server));
 }
 

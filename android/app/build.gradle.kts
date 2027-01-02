@@ -76,6 +76,8 @@ flutter {
 dependencies {
     // FileProvider for installing downloaded updates.
     implementation("androidx.core:core:1.13.1")
+    // getting the web view ready before Flutter asks for it (PageStart.kt); the version webview_all_android uses
+    implementation("androidx.webkit:webkit:1.17.1")
     // Android TV player (NativePlayerActivity), the same stack as Fladder's TV player.
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
