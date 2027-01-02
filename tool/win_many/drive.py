@@ -16,6 +16,7 @@ hits = []
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
+        if scenario == 'cham': time.sleep(9)
         body = b'ok' if self.path.startswith('/health') else PAGE
         self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(body))); self.end_headers()
         self.wfile.write(body)
@@ -97,6 +98,10 @@ elif scenario == 'an':  # the first copy shows no window (closing slowly)
     start(); time.sleep(15); look('1')
     for h, c, t, p, v in windows(): u.ShowWindow(h, 0)
     start(); time.sleep(10); look('2-cho'); time.sleep(20); look('3')
+elif scenario == 'cham':  # the page is late: what does the app's own window show meanwhile?
+    start(); time.sleep(13); ImageGrab.grab().save(os.path.join(out, 'dang-cho.png')); time.sleep(14); look('1')
+elif scenario == 'hong':  # the server is gone: the error page of the app
+    srv.shutdown(); srv.server_close(); start(); time.sleep(25); ImageGrab.grab().save(os.path.join(out, 'loi.png'))
 elif scenario == 'thu-nho':
     start(); time.sleep(15)
     for h, c, t, p, v in windows(): u.ShowWindow(h, 6) if v else None

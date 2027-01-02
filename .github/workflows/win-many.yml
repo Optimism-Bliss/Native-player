@@ -18,7 +18,7 @@ jobs:
         with: { name: app, path: build/windows/x64/runner/Release }
   probe:
     needs: build
-    strategy: { fail-fast: false, matrix: { kind: [lan-luot, cung-luc, dong-mo, quyen-1, quyen-2, an, khoa-cam, thu-nho, treo] } }
+    strategy: { fail-fast: false, matrix: { kind: [lan-luot, dong-mo, an, khoa-cam, thu-nho, treo, cham, hong] } }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
