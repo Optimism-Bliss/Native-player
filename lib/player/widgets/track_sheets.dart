@@ -381,37 +381,55 @@ class _TrackTile extends StatelessWidget {
   final VoidCallback onTap;
   final String? badge;
 
+  static final _shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+
+  /// Looks like a dense, compact [ListTile] to the pixel, for two thirds of the work: a subtitle sheet opens with twenty.
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          Icon(
+            selected ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.record,
+            size: 20,
+            color: selected ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 12),
+          // Long addon labels (full release names) stay on one line.
+          Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium)),
+          if (badge != null)
+            Container(
+              margin: const EdgeInsets.only(left: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(badge!, style: text.labelSmall),
+            ),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
-      child: ListTile(
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        minLeadingWidth: 20,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        tileColor: selected ? scheme.primaryContainer.withValues(alpha: 0.6) : null,
-        leading: Icon(
-          selected ? IconsaxPlusBold.tick_circle : IconsaxPlusLinear.record,
-          size: 20,
-          color: selected ? scheme.primary : null,
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          customBorder: _shape,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: selected
+                ? Ink(
+                    decoration: ShapeDecoration(shape: _shape, color: scheme.primaryContainer.withValues(alpha: 0.6)),
+                    child: row,
+                  )
+                : row,
+          ),
         ),
-        // Long addon labels (full release names) stay on one line.
-        title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium),
-        trailing: badge == null
-            ? null
-            : Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(badge!, style: text.labelSmall),
-              ),
-        onTap: onTap,
       ),
     );
   }
