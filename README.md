@@ -114,7 +114,7 @@ Thông tin bàn giao, kết quả kiểm thử và các việc làm sau nằm tr
 - [desktop_webview_window](https://pub.dev/packages/desktop_webview_window): Apache-2.0 (cửa sổ web riêng trên Windows).
 - [qr_flutter](https://pub.dev/packages/qr_flutter): BSD-3-Clause (mã QR trên TV).
 - [mobile_scanner](https://pub.dev/packages/mobile_scanner): BSD-3-Clause (quét QR trong app).
-- Phông Rubik (SIL OFL 1.1) và Droid Sans Fallback (Apache 2.0), lấy từ asset của Fladder.
+- Phông Be Vietnam Pro, Noto Sans, Roboto (SIL OFL 1.1) và Droid Sans Fallback (Apache 2.0).
 - Giao diện player tham khảo bố cục của Fladder (GPLv3).
 
 ## Giấy phép
