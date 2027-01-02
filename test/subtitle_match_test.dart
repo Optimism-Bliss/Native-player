@@ -10,6 +10,7 @@ import 'package:torbox_strm_player/player/page_link.dart';
 import 'package:torbox_strm_player/player/playback_controller.dart';
 import 'package:torbox_strm_player/player/player_host.dart';
 import 'package:torbox_strm_player/player/subtitle_match.dart';
+import 'package:torbox_strm_player/player/subtitle_shifts.dart';
 import 'package:torbox_strm_player/player/widgets/subtitle_match_sheet.dart';
 
 import 'playback_controller_test.dart' show FakeNative;
@@ -62,6 +63,7 @@ void main() {
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       SharedPreferences.setMockInitialValues({});
+      SubtitleShifts.forget();
       HdrService.resetForTest();
       PlaybackController.resetForTest();
       native = FakeNative(t.binding.defaultBinaryMessenger);

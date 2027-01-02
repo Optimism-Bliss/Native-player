@@ -89,7 +89,7 @@ void main() {
     SubtitleTiming make() => SubtitleTiming(ask: ask, correct: (s, o) async => corrections.add((s, o)), say: said.add);
     setUp(corrections.clear);
 
-    testWidgets('corrects once found and undoes it for another subtitle', (t) async {
+    testWidgets('corrects once found; nothing more is said about it with another subtitle', (t) async {
       final tm = make();
       await tm.start(sub, audio: true);
       await tm.onAnswer(timing(1, 'running'));
@@ -98,10 +98,10 @@ void main() {
       await tm.onAnswer(timing(2, 'done', scale: 1.001, offset: -1500));
       expect(corrections, [(1.001, const Duration(milliseconds: -1500))]);
       expect(said.single, startsWith('Đã khớp phụ đề: −1.5 s'));
-      await tm.switchedTo('aio:x');
+      tm.switchedTo('aio:x');
+      expect(tm.state.value, isNotNull);
+      tm.switchedTo('aio:y');
       expect(corrections, hasLength(1));
-      await tm.switchedTo('aio:y');
-      expect(corrections.last, (1.0, Duration.zero));
       expect(tm.state.value, isNull);
       tm.dispose();
     });
@@ -109,7 +109,7 @@ void main() {
     testWidgets('a result that arrives after the subtitle was changed is not applied to the new one', (t) async {
       final tm = make();
       await tm.start(sub);
-      await tm.switchedTo(other.id);
+      tm.switchedTo(other.id);
       await tm.onAnswer(timing(1, 'done', offset: 2000));
       expect(corrections, isEmpty);
       await t.pump(const Duration(seconds: 10));

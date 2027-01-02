@@ -277,7 +277,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                         },
                 ),
             const Divider(height: 12),
-            _SubtitleTuning(player: player),
+            _SubtitleTuning(c: c),
             _TranslateRow(c: c),
             _SyncRow(c: c),
             if (c.canMatchSubtitle)
@@ -419,8 +419,8 @@ class _TrackTile extends StatelessWidget {
 
 /// Subtitle delay and size. With mpv they also work for libass-rendered ASS tracks.
 class _SubtitleTuning extends StatefulWidget {
-  const _SubtitleTuning({required this.player});
-  final Player player;
+  const _SubtitleTuning({required this.c});
+  final PlaybackController c;
 
   @override
   State<_SubtitleTuning> createState() => _SubtitleTuningState();
@@ -434,7 +434,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
   void initState() {
     super.initState();
     () async {
-      final [delay, scale] = await widget.player.props(['sub-delay', 'sub-scale']);
+      final [delay, scale] = await widget.c.player.props(['sub-delay', 'sub-scale']);
       final d = double.tryParse(delay) ?? 0;
       final s = double.tryParse(scale) ?? 1;
       if (mounted) {
@@ -451,7 +451,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 
   Future<void> _setDelay(double v) async {
     setState(() => _delay = double.parse(v.clamp(-600.0, 600.0).toStringAsFixed(1)));
-    await widget.player.setProps({'sub-delay': _delay.toStringAsFixed(1)});
+    await widget.c.setSubtitleDelay(_delay);
   }
 
   /// Nhập số giây (âm = phụ đề hiện sớm hơn), chấp nhận dấu phẩy.
@@ -490,7 +490,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
 
   Future<void> _setScale(double v) async {
     setState(() => _scale = v);
-    await widget.player.setProps({'sub-scale': v.toStringAsFixed(2)});
+    await widget.c.player.setProps({'sub-scale': v.toStringAsFixed(2)});
   }
 
   @override
@@ -505,7 +505,7 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (!widget.player.canMoveSubtitle)
+          if (!widget.c.player.canMoveSubtitle)
             Text(PlaybackController.cannotMove, style: text.bodySmall)
           else ...[
             Row(

@@ -185,6 +185,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Pip.onDismissed = () {
         if (mounted) c.player.pause();
       };
+      Pip.onScreenOff = () {
+        if (mounted) c.player.pause();
+      };
       Pip.onSkip = c.seekRelative;
       if (Platform.isIOS) _lifecycle = AppLifecycleListener(onStateChange: _onIosLifecycle);
       Pip.active.addListener(_onPip);
