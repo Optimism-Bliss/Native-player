@@ -2,9 +2,13 @@
 
 #include <optional>
 
-#include <desktop_webview_window/webview_window_composer.h>
+#include <desktop_webview_window/early_browser.h>
 
+#include <string_view>
+
+#include "cover_window.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "start_up.h"
 
 namespace {
 
@@ -12,6 +16,56 @@ namespace {
 // fills its own window, without the title bar the plugin would draw.
 DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
   return DWW_COMPOSE_HANDLED;
+}
+
+FlutterWindow* g_main = nullptr;
+
+// How far the page is (dww_on_progress).
+bool g_environment = false;  // the browser's processes can be started
+bool g_asked = false;        // the server has been asked for it, or never will
+
+void OnProgress(const char* step) {
+  Mark(step);
+  const std::string_view at = step;
+  if (at == "opening") {
+    if (g_main != nullptr) {
+      ShowCover(g_main->GetHandle(), g_main->GetPageArea());
+    }
+  } else if (at == "environment") {
+    g_environment = true;
+  } else if (at == "navigate") {
+    g_asked = true;
+  } else if (at == "painted") {
+    HideCover();
+  } else if (at == "loaded") {
+    HideCoverIn(2000);  // it has drawn itself by then, or never will
+  } else if (at == "failed") {
+    g_environment = g_asked = true;
+    HideCoverIn(10000);  // Dart says so, and takes it away (WebWindowNative)
+  }
+}
+
+// Goes on with this thread's messages, through which WebView2 answers, until
+// |done| is set and |also| is signalled (where given), or for |longest|
+// milliseconds.
+void Await(const bool* done, ULONGLONG longest, HANDLE also = nullptr) {
+  const ULONGLONG end = ::GetTickCount64() + longest;
+  bool waiting = also != nullptr;
+  while (((done != nullptr && !*done) || waiting) && ::GetTickCount64() < end) {
+    if (::MsgWaitForMultipleObjects(waiting ? 1 : 0, &also, FALSE, 10,
+                                    QS_ALLINPUT) == WAIT_OBJECT_0 && waiting) {
+      waiting = false;
+    }
+    MSG message;
+    while (::PeekMessage(&message, nullptr, 0, 0, PM_REMOVE)) {
+      if (message.message == WM_QUIT) {
+        ::PostQuitMessage(static_cast<int>(message.wParam));
+        return;
+      }
+      ::TranslateMessage(&message);
+      ::DispatchMessage(&message);
+    }
+  }
 }
 
 }  // namespace
@@ -24,6 +78,38 @@ FlutterWindow::~FlutterWindow() {}
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
+  }
+
+  // What takes longest goes first. The browser's processes start while the
+  // window appears, and ask the server for the page before the engine starts:
+  // that keeps this thread and a good part of the processor busy just when the
+  // browser needs both (side by side, the page came 100 ms later). While the
+  // server answers there is time for the engine.
+  HANDLE read = ReadAhead();
+  g_main = this;
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
+  dww_on_progress(OnProgress);
+  const bool page = OpenPage(GetHandle(), GetPageArea().top);
+  if (page) {
+    Await(&g_environment, 60);
+  }
+  if (page || HasPage()) {
+    shown_ = true;
+    ShowCover(GetHandle(), GetPageArea());
+    ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
+    RedrawWindow(GetHandle(), nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    Mark("window");
+  }
+  // Not for long after the PC has just been started. Without |read| the engine
+  // would only wait for the disk.
+  Await(page ? &g_asked : nullptr, 1000, read);
+  if (read != nullptr) {
+    CloseHandle(read);
+  }
+  if (GetHandle() == nullptr) {
+    return false;  // closed already
   }
 
   RECT frame = GetClientArea();
@@ -39,12 +125,16 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   media_controls_ = std::make_unique<MediaControls>(
       GetHandle(), flutter_controller_->engine()->messenger());
-  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
-  dww_set_composer(&composer);
+  Mark("engine");
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    Mark("frame");
+    if (!shown_) {
+      shown_ = true;
+      this->Show();
+      Mark("window");
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -56,6 +146,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  g_main = nullptr;
+  dww_close_early();  // closed before Dart was there
   media_controls_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -87,7 +179,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

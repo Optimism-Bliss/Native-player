@@ -50,7 +50,9 @@ dependencies:
   path_provider: ^2.1.6
   file_picker: ^13.4.1
   qr_flutter: ^4.1.0
-  desktop_webview_window: ^0.4.3
+  # 0.4.3 with changes, see third_party/README.md
+  desktop_webview_window:
+    path: third_party/desktop_webview_window
   mobile_scanner: ^7.5.0
   ffi: ^2.2.0
 dev_dependencies:

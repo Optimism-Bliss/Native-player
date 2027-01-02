@@ -7,11 +7,13 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "cover_window.cpp"
   "flutter_window.cpp"
   "main.cpp"
   "media_controls.cpp"
   "picker_window.cpp"
   "single_copy.cpp"
+  "start_up.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -30,7 +32,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTT
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_PATCH=${FLUTTER_VERSION_PATCH}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTTER_VERSION_BUILD}")
 
-# Vietnamese text in single_copy.cpp.
+# Vietnamese text in single_copy.cpp and cover_window.cpp.
 target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 
 # Disable Windows macros that collide with C++ standard library functions.
