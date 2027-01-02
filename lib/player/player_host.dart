@@ -269,6 +269,9 @@ class PlayerHost {
         'cache': 'yes',
         'network-timeout': '60',
         'stream-buffer-size': '4M',
+        // FFmpeg's own connections: without this the request waits until the server has confirmed the handshake, and
+        // that the server may put off for 40 ms
+        'stream-lavf-o': 'tcp_nodelay=1',
         // iOS takes the chip away from an app that leaves the screen: a few failed frames then are no reason to decode
         // the rest of the film with the CPU
         if (MpvLibrary.next) 'hwdec-software-fallback': '32',

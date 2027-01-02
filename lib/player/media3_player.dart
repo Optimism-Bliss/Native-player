@@ -227,8 +227,12 @@ class Media3Player extends PlatformPlayer {
       'play': play,
       // the file's Dolby Vision record (lib/player/hdr), so the decoder choice does not depend on guesses
       'dv': playable.extras?['dv'],
+      'dvLater': playable.extras?['dvLater'] == true,
     });
   }
+
+  /// The record of the file that is being opened, read meanwhile; null when it has none.
+  Future<void> dolbyVision(Map<String, Object?>? record) async => _call('dv', record);
 
   @override
   Future<void> stop() async => _call('stop');

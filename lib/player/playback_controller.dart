@@ -11,6 +11,7 @@ import '../bridge.dart';
 import '../util/tv_mode.dart';
 import '../cast/dlna/session.dart';
 import 'embedded_lines.dart';
+import 'film_links.dart';
 import 'hdr/hdr_pipeline.dart';
 import 'hdr/hdr_session.dart';
 import 'media3_player.dart';
@@ -201,6 +202,8 @@ class PlaybackController {
   /// Takes the shared player and starts the film. Completes when the player is there; opening the film goes on after
   /// that, so a slow link holds up neither the controls nor leaving.
   Future<void> init() async {
+    // the longest way is to the server: asked while the player is made ready
+    FilmLinks.instance.look(_currentUrl);
     await _previous.timeout(const Duration(seconds: 8), onTimeout: () => appLog('player: the last session is slow to end'));
     if (_disposed) return;
     _series = await SeriesTrackChoice.load(_group);
@@ -522,26 +525,27 @@ class PlaybackController {
         await _leavePreviousFile();
         if (stale()) return;
       }
+      if (again) FilmLinks.instance.forget(url);
       // HDR10 / Dolby Vision: the file's own metadata decides the pipeline before the decoder is chosen
-      final plan = await _hdr.prepare(
-        key: _probeKey(item),
-        url: url,
-        alive: () => !stale(),
-      );
-      if (plan == null) return; // another file took over
-      if (plan.blocked) {
-        appLog('hdr: không phát: ${plan.fallbackReason}');
-        _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
-        return;
+      bool alive() => !stale();
+      if (_hdr.decidesWhileOpening) {
+        _hdr.begin(key: _probeKey(item), url: url, alive: alive, refused: _refuse);
+      } else {
+        final plan = await _hdr.prepare(key: _probeKey(item), url: url, alive: alive);
+        if (plan == null) return; // another file took over
+        if (plan.blocked) return _refuse(plan);
+        await _hdr.apply(plan);
+        if (stale()) return;
       }
-      await _hdr.apply(plan);
-      if (stale()) return;
+      // a film that breaks again and again is opened the plain way: every connection asks the server itself
+      final from = again && _reopens > 1 ? url.toString() : await FilmLinks.instance.forPlayer(url);
+      if (stale() || error.value != null) return;
       _given = true;
       await player.open(
         Media(
-          url.toString(),
+          from,
           start: start > Duration.zero ? start : null,
-          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap()},
+          extras: {if (_hdr.dovi != null) 'dv': _hdr.dovi!.toMap(), 'dvLater': _hdr.decidesWhileOpening},
         ),
         play: play,
       );
@@ -550,7 +554,7 @@ class PlaybackController {
       if (!stale()) _stopWith('Không phát được: $e');
       return;
     }
-    if (stale()) return;
+    if (stale() || error.value != null) return;
     _reopening = false;
     _takeUp();
     unawaited(_applySeries(generation));
@@ -560,6 +564,12 @@ class PlaybackController {
     if (local != null) unawaited(selectLocalSubtitle(local));
     final sub = item.subtitle;
     if (sub != null) unawaited(_addFileSubtitle(sub, generation));
+  }
+
+  /// The film cannot be shown on this device in its colours.
+  void _refuse(HdrPlan plan) {
+    appLog('hdr: không phát: ${plan.fallbackReason}');
+    _stopWith('${plan.fallbackReason} Bấm "Đổi bản / nguồn" để chọn bản khác.');
   }
 
   /// The player has the file: what it says counts from here on. It may have said that the film is on already.
@@ -754,6 +764,7 @@ class PlaybackController {
     _sync?.setPlaying(false);
     opening.value = recovering.value = false;
     error.value = message;
+    FilmLinks.instance.forget(_currentUrl);
     _openedUrl = null;
     unawaited(player.stop());
   }

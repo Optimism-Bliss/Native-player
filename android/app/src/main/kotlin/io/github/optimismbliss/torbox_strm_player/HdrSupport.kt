@@ -7,8 +7,11 @@ import android.media.MediaCodecList
 import android.media.MediaCrypto
 import android.os.Build
 import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
@@ -200,16 +203,31 @@ class DvPolicy(private val context: Context, private val log: (String) -> Unit) 
     private val hevc10 by lazy { HdrSupport.hevcMain10Decoder() }
     private val displayDv by lazy { HdrSupport.displayDolbyVision(context) }
 
-    fun reset() {
+    /// Open until the container has been read: Dart does that beside the player, which has started already.
+    @Volatile private var reading: CountDownLatch? = null
+
+    /// [hintLater]: [give] follows.
+    fun reset(hintLater: Boolean) {
         hint = null
         note = ""
         blocked = null
+        reading = if (hintLater) CountDownLatch(1) else null
+    }
+
+    fun give(h: Hint?) {
+        hint = h
+        reading?.countDown()
     }
 
     fun plan(f: Format): Plan {
         if (!enabled || f.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION) return Plan.Passthrough
         val dv = HdrSupport.dvOf(f.codecs) ?: return Plan.Passthrough
         val profile = dv.profile
+        // only these leave open what the base layer is; asked on the playback thread, at most once per film
+        if (hint == null && profile >= 8 && Looper.myLooper() != Looper.getMainLooper()) {
+            reading?.await(1200, TimeUnit.MILLISECONDS)
+            reading = null
+        }
         val compat = hint?.takeIf { it.profile == profile }?.blCompat ?: when (profile) {
             5 -> 0
             7 -> 6

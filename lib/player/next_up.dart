@@ -2,7 +2,7 @@ import 'dart:async';
 
 import '../bridge.dart';
 import '../util/log.dart';
-import 'hdr/dovi_probe.dart';
+import 'film_links.dart';
 import 'hdr/hdr_service.dart';
 import 'watch_guard.dart';
 
@@ -65,11 +65,6 @@ class NextUp {
 
   static Future<bool> _fetch(String probeKey, Uri url) async {
     if (HdrService.enabled) return HdrService.warm(probeKey, url, budget: _budget);
-    final src = HttpRangeSource(url, timeout: _budget);
-    try {
-      return (await src.read(0, 1 << 16))?.isNotEmpty ?? false;
-    } finally {
-      src.close();
-    }
+    return (await FilmLinks.instance.source(url).timeout(_budget)).status < 400;
   }
 }

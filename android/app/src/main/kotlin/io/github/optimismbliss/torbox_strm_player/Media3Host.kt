@@ -106,21 +106,16 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
                 matchedFps = 0f
                 dropped = 0
                 inputColor = emptyMap()
-                dvPolicy?.let { pol ->
-                    pol.reset()
-                    // the file's own Dolby Vision record (container probe in Dart); null when it was not readable
-                    (call.argument<Map<String, Any?>>("dv"))?.let { d ->
-                        val profile = (d["profile"] as? Number)?.toInt()
-                        if (profile != null) {
-                            pol.hint = DvPolicy.Hint(profile, (d["level"] as? Number)?.toInt() ?: 0, (d["blCompat"] as? Number)?.toInt())
-                        }
-                    }
-                }
+                // the file's own Dolby Vision record (container probe in Dart); it may still be on its way ("dv")
+                val hint = dvHint(call.argument<Map<String, Any?>>("dv"))
+                dvPolicy?.reset(hintLater = hint == null && call.argument<Boolean>("dvLater") == true)
+                if (hint != null) dvPolicy?.give(hint)
                 p!!.setMediaItem(MediaItem.Builder().setUri(u).build(), (call.argument<Number>("startMs") ?: 0).toLong())
                 p.prepare()
                 p.playWhenReady = call.argument<Boolean>("play") != false
                 result.success(null)
             }
+            "dv" -> { dvPolicy?.give(dvHint(call.arguments as? Map<*, *>)); result.success(null) }
             "stop" -> { p!!.stop(); p.clearMediaItems(); dropExternal(); result.success(null) }
             "play" -> { if (p!!.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play(); result.success(null) }
             "pause" -> { pause(); result.success(null) }
@@ -177,6 +172,12 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
 
     private fun log(line: String) = handler.post { channel.invokeMethod("log", line) }
 
+    /// Null: no Dolby Vision, or not readable.
+    private fun dvHint(d: Map<*, *>?): DvPolicy.Hint? {
+        val profile = (d?.get("profile") as? Number)?.toInt() ?: return null
+        return DvPolicy.Hint(profile, (d["level"] as? Number)?.toInt() ?: 0, (d["blCompat"] as? Number)?.toInt())
+    }
+
     private fun create(args: Map<*, *>) {
         if (!released) release()
         released = false
@@ -218,7 +219,8 @@ class Media3Host(private val activity: Activity, private val channel: MethodChan
             )
         }
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            // starts with one second of film at hand (ExoPlayer's own default); after running dry it waits for more
+            .setBufferDurationsMs(30_000, 120_000, 1_000, 5_000)
             .setTargetBufferBytes(
                 if (bufferMb > 0) bufferMb * 1024 * 1024 else if (lowRam) 48 * 1024 * 1024 else 96 * 1024 * 1024
             )

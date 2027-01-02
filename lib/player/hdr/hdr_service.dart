@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../util/log.dart';
+import '../film_links.dart';
 import '../mpv_library.dart';
 import 'dovi_config.dart';
 import 'dovi_probe.dart';
@@ -67,7 +68,8 @@ class HdrService {
   }
 
   /// Reads the Dolby Vision record of [url] (one ranged request, cached per [key]); never throws and
-  /// never waits more than [budget]: a file that cannot be probed plays as before.
+  /// never waits more than [budget] for the film itself: a file that cannot be probed plays as before. The time the
+  /// server takes to say where the film is does not count: the player cannot start without that either.
   static Future<DoviConfig?> probe(
     String key,
     Uri url, {
@@ -77,8 +79,21 @@ class HdrService {
       return null;
     }
     if (_dovi.containsKey(key)) return _dovi[key];
-    final src = HttpRangeSource(url, timeout: budget);
+    return _reading[key] ??= _read(key, url, budget).whenComplete(() => _reading.remove(key));
+  }
+
+  static final Map<String, Future<DoviConfig?>> _reading = {};
+
+  static Future<DoviConfig?> _read(String key, Uri url, Duration budget) async {
+    HttpRangeSource? src;
     try {
+      var film = url;
+      if (FilmLinks.isStable(url)) {
+        final found = await FilmLinks.instance.source(url);
+        if (found.status >= 400) return null;
+        film = Uri.parse(found.url);
+      }
+      src = HttpRangeSource(film, timeout: budget);
       final r = await probeDolbyVision(src, onVideo: (v) => _video[key] ??= v)
           .timeout(budget + const Duration(milliseconds: 500));
       _dovi[key] = r;
@@ -86,13 +101,13 @@ class HdrService {
     } on Object {
       return null; // not cached: a later open may succeed
     } finally {
-      src.close();
+      src?.close();
     }
   }
 
   /// Reads the record of a file that is opened later, see [probe]. False when the file could not be read.
   static Future<bool> warm(String key, Uri url, {required Duration budget}) async {
-    if (!_dovi.containsKey(key)) await probe(key, url, budget: budget);
+    if (!_dovi.containsKey(key)) await probe(key, url, budget: budget).timeout(budget, onTimeout: () => null);
     return _dovi.containsKey(key);
   }
 
@@ -126,5 +141,6 @@ class HdrService {
     _caps = null;
     _dovi.clear();
     _video.clear();
+    _reading.clear();
   }
 }

@@ -1,0 +1,218 @@
+// Opening probe (test branch only): opens films with the app's real player screen from a server far away (network
+// delay made by the host, tool/open_probe/net.sh) and logs how long each takes until the picture moves.
+// Compiles against the released code too, so that both can be measured the same way.
+// ignore_for_file: avoid_print
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'package:torbox_strm_player/bridge.dart';
+import 'package:torbox_strm_player/player/media3_player.dart';
+import 'package:torbox_strm_player/player/mpv_library.dart';
+import 'package:torbox_strm_player/player/page_link.dart';
+import 'package:torbox_strm_player/player/playback_controller.dart';
+import 'package:torbox_strm_player/player/player_host.dart';
+import 'package:torbox_strm_player/player/player_screen.dart';
+import 'package:torbox_strm_player/player/player_settings.dart';
+import 'package:torbox_strm_player/player/subtitle_style.dart';
+import 'package:torbox_strm_player/player/tv_playback_prefs.dart';
+import 'package:torbox_strm_player/theme.dart';
+import 'package:torbox_strm_player/util/log.dart';
+import 'package:torbox_strm_player/util/tv_mode.dart';
+
+const host = String.fromEnvironment('HOST', defaultValue: '10.0.2.2');
+
+class _Trust extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => super.createHttpClient(context)..badCertificateCallback = (_, _, _) => true;
+}
+
+final nav = GlobalKey<NavigatorState>();
+Future<void> wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+final _http = HttpClient();
+
+Future<void> say(String m) async {
+  print('PROBE $m');
+  try {
+    await (await (await _http.getUrl(Uri.parse('http://127.0.0.1:8765/log').replace(queryParameters: {'m': m}))).close()).drain<void>();
+  } catch (_) {}
+}
+
+final results = <String, List<int>>{};
+Future<void> took(String name, int ms, [String more = '']) async {
+  (results[name] ??= []).add(ms);
+  await say('$name $ms ms $more');
+}
+
+class Session {
+  Session(this.c, this.remote, this.pressed);
+  final PlaybackController c;
+  final PlayerRemote remote;
+  final Stopwatch pressed;
+  Player get player => c.player;
+}
+
+QueueItem item(String f, {bool tls = true}) => QueueItem(
+  key: '$f-key',
+  url: Uri.parse('${tls ? 'https' : 'http'}://$host:${tls ? 8443 : 8081}/s/$f'),
+  title: f,
+);
+
+/// [name]: what the time from the press to the moving picture is logged as.
+Future<Session> open(String name, List<String> files, {int start = 0, bool tls = true}) async {
+  final remote = PlayerRemote();
+  final incoming = StreamController<Object>.broadcast();
+  final watch = Stopwatch()..start();
+  unawaited(
+    nav.currentState!.push(
+      playerRoute(
+        () => PlayerScreen(
+          remote: remote,
+          // a page that answers late, as the real one does
+          page: PageLink(
+            incoming: incoming.stream,
+            send: (e) async {
+              if (e['type'] == 'subs') {
+                Timer(const Duration(milliseconds: 2500), () => incoming.add(SubtitleList(key: e['key'] as String, list: const [])));
+              }
+            },
+          ),
+          request: PlayRequest(queue: [for (final f in files) item(f, tls: tls)], index: 0, start: Duration(seconds: start)),
+          onProgress: (_, _, _) {},
+          onClosed: (_) {},
+        ),
+      ),
+    ),
+  );
+  while (remote.controller == null) {
+    await wait(5);
+  }
+  final c = remote.controller!;
+  if (tls && !TvPlaybackPrefs.nativePlayer) {
+    while (PlayerHost.existing == null) {
+      await wait(2);
+    }
+    // the certificate of the test server is its own
+    final p = (await PlayerHost.existing!).player.platform;
+    if (p is NativePlayer) unawaited(p.setProperty('tls-verify', 'no'));
+  }
+  while (!c.initialized) {
+    await wait(5);
+  }
+  await moving(c, Duration(seconds: start));
+  await took(name, watch.elapsedMilliseconds, 'at ${c.player.state.position} ${await c.prop('hwdec-current')} ${await c.prop('current-vo')}');
+  return Session(c, remote, watch);
+}
+
+/// The film plays from about [from].
+Future<void> moving(PlaybackController c, Duration from) async {
+  final limit = Stopwatch()..start();
+  while (limit.elapsed < const Duration(seconds: 40)) {
+    final s = c.player.state;
+    if (!c.opening.value && !s.buffering && s.position > Duration.zero && (s.position - from).inSeconds.abs() < 15) return;
+    if (c.error.value != null) return say('!! ${c.error.value}');
+    await wait(5);
+  }
+  await say('!! no picture');
+}
+
+Future<void> seek(Session s, String name, int to) async {
+  final p = s.player.platform;
+  final watch = Stopwatch()..start();
+  await s.player.seek(Duration(seconds: to));
+  if (p is NativePlayer) {
+    await wait(10);
+    while (await s.c.prop('seeking') != 'no' && watch.elapsedMilliseconds < 30000) {
+      await wait(8);
+    }
+  } else {
+    await wait(60);
+    while ((s.player.state.buffering || (s.player.state.position.inSeconds - to).abs() > 15) && watch.elapsedMilliseconds < 30000) {
+      await wait(8);
+    }
+  }
+  await took(name, watch.elapsedMilliseconds, 'at ${s.player.state.position}');
+}
+
+Future<void> close(Session s, String name) async {
+  final watch = Stopwatch()..start();
+  await s.remote.close?.call();
+  await took(name, watch.elapsedMilliseconds);
+  await wait(900);
+}
+
+Future<void> run() async {
+  await wait(2500);
+  await say('start ${Platform.operatingSystemVersion}');
+  var s = await open('mở lần đầu', ['film.mkv']);
+  await wait(4000);
+  await close(s, 'đóng');
+  for (var i = 0; i < 3; i++) {
+    s = await open('mở từ đầu', ['film.mkv']);
+    await wait(2500);
+    await close(s, 'đóng');
+    s = await open('xem dở MKV', ['film.mkv', 'film2.mkv'], start: 400);
+    await wait(3000);
+    await seek(s, 'tua +10s', s.player.state.position.inSeconds + 10);
+    await wait(1500);
+    await seek(s, 'tua xa', 700);
+    await wait(1500);
+    await seek(s, 'tua lùi xa', 100);
+    await wait(1500);
+    final watch = Stopwatch()..start();
+    unawaited(s.c.next());
+    await wait(20);
+    await moving(s.c, Duration.zero);
+    await took('đổi tập', watch.elapsedMilliseconds);
+    await wait(1500);
+    await close(s, 'đóng');
+    s = await open('xem dở MP4 (moov cuối)', ['film-end.mp4'], start: 400);
+    await wait(2500);
+    await close(s, 'đóng');
+    s = await open('HDR10 HEVC', ['hdr.mkv'], start: 30);
+    await wait(3500);
+    await say('hdr ${s.c.hdrPlan.value} vo=${await s.c.prop('current-vo')} hwdec=${await s.c.prop('hwdec-current')} gamma=${await s.c.prop('video-params/gamma')}');
+    await close(s, 'đóng');
+  }
+  if (Platform.isAndroid) {
+    isTvDevice = true;
+    await TvPlaybackPrefs.load();
+    for (var i = 0; i < 3; i++) {
+      s = await open('TV xem dở MKV', ['film.mkv', 'film2.mkv'], start: 400, tls: false);
+      if (i == 0) await say('player ${s.player.platform is Media3Player ? 'Media3' : 'mpv'}');
+      await wait(3000);
+      await seek(s, 'TV tua xa', 700);
+      await wait(1500);
+      await close(s, 'TV đóng');
+    }
+  }
+  for (final e in results.entries) {
+    final v = e.value.toList()..sort();
+    await say('RESULT ${e.key.padRight(26)} ${v[v.length ~/ 2]} ms  ($v)');
+  }
+  final log = File(logFilePath);
+  if (await log.exists()) {
+    final req = await _http.postUrl(Uri.parse('http://127.0.0.1:8765/upload?name=app.log'));
+    req.add(await log.readAsBytes());
+    await (await req.close()).drain<void>();
+  }
+  await say('DONE');
+}
+
+Future<void> main() async {
+  HttpOverrides.global = _Trust();
+  WidgetsFlutterBinding.ensureInitialized();
+  androidLogDir = (await getApplicationSupportDirectory()).path;
+  await detectTv();
+  roleUnset = false;
+  isTvDevice = false;
+  await TvPlaybackPrefs.load();
+  await SubtitleStyle.load();
+  await PlayerSettings.load();
+  MpvLibrary.ensureInitialized();
+  runApp(MaterialApp(navigatorKey: nav, theme: buildTheme(), home: const Scaffold(body: Center(child: Text('Trang phim')))));
+  unawaited(run());
+}

@@ -2446,6 +2446,23 @@ class NativePlayer extends PlatformPlayer {
           prop.ref.id,
         );
       }
+      if (prop.ref.name.cast<Utf8>().toDartString() == 'on_preloaded') {
+        final id = prop.ref.id;
+        final wait = onTracksKnown;
+        if (wait == null) {
+          mpv.mpv_hook_continue(ctx, id);
+        } else {
+          // Not awaited here: what is asked of mpv meanwhile is answered by events.
+          unawaited(
+            Future.sync(wait).catchError((Object exception, StackTrace stacktrace) {
+              print(exception);
+              print(stacktrace);
+            }).whenComplete(() {
+              if (!disposed) mpv.mpv_hook_continue(ctx, id);
+            }),
+          );
+        }
+      }
       if (prop.ref.name.cast<Utf8>().toDartString() == 'on_unload') {
         // --------------------------------------------------
         for (final hook in onUnloadHooks) {
@@ -2707,10 +2724,13 @@ class NativePlayer extends PlatformPlayer {
 
       // Add libmpv hooks for supporting custom HTTP headers in [Media].
       final load = 'on_load'.toNativeUtf8();
+      final preloaded = 'on_preloaded'.toNativeUtf8();
       final unload = 'on_unload'.toNativeUtf8();
       mpv.mpv_hook_add(ctx, 0, load.cast(), 0);
+      mpv.mpv_hook_add(ctx, 0, preloaded.cast(), 0);
       mpv.mpv_hook_add(ctx, 0, unload.cast(), 0);
       calloc.free(load);
+      calloc.free(preloaded);
       calloc.free(unload);
 
       await NativeReferenceHolder.instance.add(ctx);
@@ -2911,6 +2931,10 @@ class NativePlayer extends PlatformPlayer {
 
   /// The methods which must execute synchronously before playback of a source can begin.
   final List<Future<void> Function()> onLoadHooks = [];
+
+  /// TorBox STRM: called when the tracks of a file are known and no decoder is open yet (mpv's `on_preloaded` hook).
+  /// mpv waits for it; events go on being handled meanwhile. It has to end soon also when another file takes over.
+  Future<void> Function()? onTracksKnown;
 
   /// The methods which must execute synchronously before playback of a source can end.
   final List<Future<void> Function()> onUnloadHooks = [];
