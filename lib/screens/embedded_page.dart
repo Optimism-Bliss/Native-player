@@ -52,27 +52,28 @@ class EmbeddedPage {
   bool loaded = false;
 
   static EmbeddedPage? _begun;
+  static final Completer<void> _opened = Completer(), _settled = Completer();
 
   /// Opens the page before there is a screen for it. [next]: see [go].
-  static void begin(Uri server, {String? next}) => _begun = EmbeddedPage(server)..start(next);
+  static void begin(Uri server, {String? next}) {
+    final page = _begun = EmbeddedPage(server);
+    opened = _opened.future.timeout(const Duration(seconds: 1), onTimeout: () {});
+    settled = _settled.future.timeout(const Duration(seconds: 8), onTimeout: () {});
+    unawaited(page.start(next));
+  }
+
+  /// What [begin] began is on its way to the network. Flutter's first frames take the main thread for a good part of a
+  /// second on a slow device; asked for before them, the page loads meanwhile.
+  static Future<void> opened = Future.value();
+
+  /// It is there, or will not come soon: what could wait for it goes on.
+  static Future<void> settled = Future.value();
 
   /// The page of [server], begun already or not.
   static EmbeddedPage take(Uri server) {
     final page = _begun;
     _begun = null;
     return page != null && page.server == server ? page : EmbeddedPage(server);
-  }
-
-  static final Completer<void> _opened = Completer(), _settled = Completer();
-
-  /// What [begin] began is on its way to the network. Flutter's first frames take the main thread for a good part of a
-  /// second on a slow device; asked for before them, the page loads meanwhile.
-  static Future<void> get opened => _begun == null ? Future.value() : _opened.future.timeout(const Duration(seconds: 1), onTimeout: () {});
-
-  /// The first page is there, or will not come soon (or there is none): what could wait for it goes on.
-  static Future<void> get settled async {
-    await (_begun == null ? Future<void>.value() : _settled.future.timeout(const Duration(seconds: 8), onTimeout: () {}));
-    await Future<void>.delayed(const Duration(milliseconds: 700));
   }
 
   final Completer<PageHost> _attached = Completer();
@@ -194,7 +195,7 @@ class EmbeddedPage {
       onProgress: (p) => progress.value = p,
       onUrlChange: (change) {
         final url = change.url;
-        if (url != null && url.startsWith(origin)) _at = url.substring(origin.length);
+        if (url != null && _ours(url)) _at = url.substring(origin.length);
       },
       onPageStarted: (url) {
         StartMarks.add('trang bắt đầu');
@@ -209,7 +210,7 @@ class EmbeddedPage {
         if (!_settled.isCompleted) _settled.complete();
         final uri = Uri.tryParse(url);
         if (uri == null) return;
-        if (url.startsWith(origin)) _known = true; // `/app` has been passed
+        if (_ours(url)) _known = true; // `/app` has been passed
         _host?.onPageFinished(uri);
       },
       onWebResourceError: (e) {
@@ -232,8 +233,10 @@ class EmbeddedPage {
     };
   });
 
+  bool _ours(String url) => url.startsWith('$origin/');
+
   /// For the log: where on the server, never which server.
-  String _path(String url) => url.startsWith(origin) ? url.substring(origin.length) : '(ngoài máy chủ)';
+  String _path(String url) => _ours(url) ? url.substring(origin.length) : '(ngoài máy chủ)';
 
   void _fail(String message) {
     if (!_settled.isCompleted) _settled.complete();
