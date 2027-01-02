@@ -188,7 +188,7 @@ class _MoreSheetState extends State<_MoreSheet> {
     );
 
     return [
-      _head(skip.canMark ? 'Hình ảnh · nhớ riêng cho bộ này' : 'Hình ảnh · nhớ riêng cho phim này'),
+      _head((skip.c.request.group ?? '').isNotEmpty ? 'Hình ảnh · nhớ riêng cho bộ này' : 'Hình ảnh · nhớ riêng cho phim này'),
       if (PictureSession.canSharpen) ...[
         _chips([
           for (final v in Sharpen.values)

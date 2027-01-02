@@ -49,7 +49,7 @@ List<SkipSegment> segmentsFromChapters(List<Chapter> chapters, Duration duration
 }
 
 /// Parts other viewers marked for this episode (server: TheIntroDB), in seconds. Files of one episode differ: an
-/// ending that falls where endings are shows that the times fit this file.
+/// ending that falls where endings are, and leaves time for one, shows that the times fit this file.
 List<SkipSegment> segmentsFromServer(Object? raw, Duration duration) {
   if (raw is! List || duration <= Duration.zero) return const [];
   Duration at(num s) => Duration(milliseconds: (s * 1000).round());
@@ -58,14 +58,18 @@ List<SkipSegment> segmentsFromServer(Object? raw, Duration duration) {
       if (x is Map && x['start'] is num && (x['end'] is num || x['end'] == null))
         if (SkipKind.values.asNameMap()[x['kind']] case final kind?) (kind: kind, start: at(x['start'] as num), end: x['end'] == null ? duration : at(x['end'] as num)),
   ];
+  // up to 6 minutes, in a short episode no more than a quarter of it
   const usual = Duration(minutes: 6);
-  final longest = duration * 0.15 > usual ? duration * 0.15 : usual;
-  bool fits(Duration start) => duration - start >= const Duration(seconds: 10) && duration - start <= longest;
-  final sure = parts.any((p) => p.kind == SkipKind.outro && fits(p.start));
+  final longest = [duration * 0.15, duration * 0.25 < usual ? duration * 0.25 : usual].reduce((a, b) => a > b ? a : b);
+  final sure = parts.any((p) {
+    final left = duration - p.start;
+    return p.kind == SkipKind.outro && left >= const Duration(seconds: 40) && left <= longest && p.end <= duration + const Duration(seconds: 5);
+  });
   return [
     for (final p in parts)
-      if (p.kind == SkipKind.outro ? fits(p.start) : p.start < p.end && p.end < duration * 0.5)
-        SkipSegment(p.kind, p.start, p.end < duration ? p.end : duration, sure: sure),
+      if (p.start < p.end)
+        if (p.kind == SkipKind.outro ? duration - p.start >= const Duration(seconds: 10) && duration - p.start <= longest : p.end < duration * 0.5)
+          SkipSegment(p.kind, p.start, p.end < duration ? p.end : duration, sure: sure),
   ];
 }
 
@@ -119,7 +123,13 @@ class SkipMarks {
     final hasOutro = left != null && left < duration * 0.5;
     return [
       for (final s in found)
-        if (!switch (s.kind) { SkipKind.intro => hasIntro, SkipKind.outro => hasOutro, SkipKind.recap => false }) s,
+        if (!switch (s.kind) {
+          SkipKind.intro => hasIntro,
+          SkipKind.outro => hasOutro,
+          // one that runs into the marked opening would skip past its end
+          SkipKind.recap => hasIntro && s.start < end && s.end > _introFrom(end),
+        })
+          s,
       if (hasIntro) SkipSegment(SkipKind.intro, _introFrom(end), end),
       if (hasOutro) SkipSegment(SkipKind.outro, duration - left, duration),
     ];

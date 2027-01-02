@@ -29,7 +29,10 @@ class SkipSession {
   Object? _server;
   Duration _duration = Duration.zero;
   int _load0 = 0, _ask0 = 0;
-  bool _marked = false;
+
+  /// Set by the viewer here / not on the server yet.
+  bool _marked = false, _unsent = false;
+  Future<void> _sending = Future.value();
   bool _closed = false;
 
   /// Already skipped by itself in this file: going back to watch it is up to the viewer.
@@ -37,12 +40,14 @@ class SkipSession {
 
   String get _group => c.request.group ?? '';
 
-  /// Marks belong to a show; a single film has none.
-  bool get canMark => _group.isNotEmpty && c.request.queue.isNotEmpty;
+  /// Marks belong to a show; a single film has none. An episode played from a source outside the library has no group
+  /// here, its show is known to the server by [QueueItem.spec].
+  bool get canMark => c.request.queue.isNotEmpty && (_group.isNotEmpty || (c.current.spec ?? '').startsWith('tv:'));
 
   Future<void> _start() async {
     marks = await SkipMarks.load(_group);
     if (_closed) return;
+    _unsent = marks.unsent;
     unawaited(_ask());
     await _load(c.player.state.duration);
   }
@@ -50,7 +55,7 @@ class SkipSession {
   Uri? get _url => c.request.watch?.url.resolve('skip');
 
   Map<String, String> get _item {
-    final i = c.request.queue[c.index.value];
+    final i = c.current;
     return {if (RegExp(r'^[0-9a-f]{32}$').hasMatch(i.key)) 'key': i.key, 'mid': ?i.mid, 'spec': ?i.spec};
   }
 
@@ -63,22 +68,31 @@ class SkipSession {
     final j = res?.json;
     if (_closed || turn != _ask0 || j is! Map) return;
     _server = j['segments'];
-    if (!_marked) {
-      if (marks.unsent || (j['marks'] == null && !marks.isEmpty)) {
-        unawaited(_send(marks));
-      } else if (j['marks'] case final Map<Object?, Object?> m) {
-        marks = SkipMarks.fromJson(m);
-        unawaited(marks.save(_group));
-      }
+    if (_unsent || (!_marked && j['marks'] == null && !marks.isEmpty)) {
+      unawaited(_send());
+    } else if (j['marks'] case final Map<Object?, Object?> m when !_marked) {
+      marks = SkipMarks.fromJson(m);
+      unawaited(marks.save(_group));
     }
     _apply();
     if (_fromServer.isNotEmpty) appLog('skip: $_fromServer (TheIntroDB)');
   }
 
-  Future<void> _send(SkipMarks m) async {
-    final target = c.request.watch, url = _url;
-    final res = target == null || url == null ? null : await target.call(url, body: {..._item, ...m.toJson()});
-    await m.save(_group, unsent: target != null && (res == null || res.status >= 300));
+  /// Keeps the marks here, then tells the server: one call at a time, so that the last marks are the ones it ends up
+  /// with. Until it has them they count as unsent, also when the player is closed in between.
+  Future<void> _send() async {
+    final target = c.request.watch, url = _url, item = _item;
+    _unsent = target != null && url != null;
+    await marks.save(_group, unsent: _unsent);
+    if (target == null || url == null) return;
+    await (_sending = _sending.then((_) async {
+      final m = marks;
+      if (!_unsent) return;
+      final res = await target.call(url, body: {...item, ...m.toJson()});
+      if (res == null || res.status >= 300 || !identical(m, marks)) return;
+      _unsent = false;
+      await m.save(_group);
+    }));
   }
 
   List<SkipSegment> get _fromServer => segmentsFromServer(_server, _duration);
@@ -100,9 +114,14 @@ class SkipSession {
   }
 
   Future<void> _load(Duration duration) async {
-    if (_closed || duration <= Duration.zero || duration == _duration) return;
+    if (_closed || duration == _duration) return;
     final turn = ++_load0;
     _duration = duration;
+    // told between two files: what comes next is another file, even when it is just as long
+    if (duration <= Duration.zero) {
+      _chapters = _segments = const [];
+      return;
+    }
     final n = (int.tryParse(await c.prop('chapters')) ?? 0).clamp(0, 200);
     final values = n < 2 ? const <String>[] : await c.props([for (var i = 0; i < n; i++) ...['chapter-list/$i/title', 'chapter-list/$i/time']]);
     if (_closed || turn != _load0) return;
@@ -154,8 +173,7 @@ class SkipSession {
     // just marked here: the film goes on from where it is, it is the next episodes that skip
     final here = current.value;
     if (here != null) _auto.add(here.kind);
-    await next.save(_group);
-    await _send(next);
+    await _send();
   }
 
   void dispose() {

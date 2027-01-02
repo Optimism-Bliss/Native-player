@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:torbox_strm_player/bridge.dart';
@@ -16,6 +18,9 @@ import 'playback_controller_test.dart' show FakeNative;
 class _Server extends WatchTarget {
   _Server(this.answer) : super(url: Uri.parse('https://s.example/api/watch/report'), token: 't');
   Map<String, Object?>? Function(Uri to) answer;
+
+  /// Holds back what it is told until then.
+  Completer<void>? slow;
   final List<Uri> asked = [];
   final List<Object?> told = [];
 
@@ -23,6 +28,7 @@ class _Server extends WatchTarget {
   Future<({int status, Object? json})?> call(Uri to, {Object? body, bool read = false}) async {
     if (!to.path.endsWith('/skip')) return (status: 200, json: null); // progress reports
     (body == null ? asked.add(to) : told.add(body));
+    if (body != null) await slow?.future;
     final a = answer(to);
     return a == null ? null : (status: 200, json: a);
   }
@@ -37,6 +43,8 @@ void main() {
     Future<void> Function(WidgetTester t, PlaybackController c, SkipSession s) body, {
     String? marks = '{"ie":90,"ol":100}',
     _Server? server,
+    String group = 'bo',
+    String? spec,
   }) => testWidgets(name, (t) async {
     SharedPreferences.setMockInitialValues({'skip_marks:bo': ?marks});
     PlayerSettings.autoNext = true;
@@ -49,10 +57,10 @@ void main() {
     PlayerHost.shared = await PlayerHost.createMedia3();
     final c = PlaybackController(
       request: PlayRequest(
-        queue: [for (var i = 1; i <= 2; i++) QueueItem(key: 'e$i', url: Uri.parse('https://s.example/s/ep$i.mkv'), title: 'Tập $i', mid: 'tmdb|tv|9|s1e$i')],
+        queue: [for (var i = 1; i <= 2; i++) QueueItem(key: 'e$i', url: Uri.parse('https://s.example/s/ep$i.mkv'), title: 'Tập $i', mid: 'tmdb|tv|9|s1e$i', spec: spec)],
         index: 0,
         start: Duration.zero,
-        group: 'bo',
+        group: group,
         watch: server,
       ),
       onProgress: (_, _, _) {},
@@ -162,6 +170,51 @@ void main() {
     expect(await kept(), isNull);
   });
 
+  final once = _Server((_) => null);
+  once.answer = (_) => parts(120, 2900, marks: once.told.isEmpty ? null : {'ie': 90, 'ol': 100});
+  show('sent once, not again with every episode', marks: '{"ie":90,"ol":100,"u":1}', server: once, (t, c, s) async {
+    await c.next();
+    await t.pump(const Duration(milliseconds: 10));
+    expect((once.asked.length, once.told.length), (2, 1));
+  });
+
+  final slow = _Server((_) => parts(120, 2900, marks: {'ie': 75}));
+  show('marked twice in a row, closed before the answer: the last marks win and are not lost', marks: null, server: slow, (t, c, s) async {
+    slow.slow = Completer();
+    unawaited(s.mark(const SkipMarks(introEnd: Duration(seconds: 50))));
+    await t.pump(const Duration(milliseconds: 10));
+    unawaited(s.mark(const SkipMarks(introEnd: Duration(seconds: 55))));
+    await t.pump(const Duration(milliseconds: 10));
+    expect(await kept(), '{"ie":55,"u":1}');
+    expect(slow.told, hasLength(1), reason: 'one call at a time');
+    slow.slow!.complete();
+    await t.pump(const Duration(milliseconds: 10));
+    expect(slow.told.last, {'mid': 'tmdb|tv|9|s1e1', 'ie': 55});
+    expect(await kept(), '{"ie":55}');
+  });
+
+  final lost = _Server((_) => null);
+  show('the server could not be told: tried again with the next episode', marks: null, server: lost, (t, c, s) async {
+    await s.mark(const SkipMarks(introEnd: Duration(seconds: 50)));
+    lost
+      ..told.clear()
+      ..answer = (_) => parts(120, 2900, marks: {'ie': 75});
+    await c.next();
+    await t.pump(const Duration(milliseconds: 10));
+    expect(lost.told.single, {'mid': 'tmdb|tv|9|s1e2', 'ie': 50});
+    expect((s.marks.introEnd, await kept()), (const Duration(seconds: 50), '{"ie":50}'));
+  });
+
+  final outside = _Server((_) => parts(120, 2900, marks: {'ie': 75}));
+  show('an episode from outside the library: known by its number', marks: null, group: '', spec: 'tv:9:1:1', server: outside, (t, c, s) async {
+    expect(outside.asked.single.queryParameters['spec'], 'tv:9:1:1');
+    expect((s.canMark, s.marks.introEnd), (true, const Duration(seconds: 75)));
+  });
+  final film = _Server((_) => parts(120, 2900));
+  show('a film is not asked about', marks: null, group: '', spec: 'movie:9', server: film, (t, c, s) async {
+    expect((s.canMark, film.asked.length), (false, 0));
+  });
+
   final off = _Server((_) => null);
   show('no server: marks stay here and are sent the next time', server: off, (t, c, s) async {
     await s.mark(const SkipMarks(introEnd: Duration(seconds: 50)));
@@ -169,11 +222,9 @@ void main() {
     off
       ..told.clear()
       ..answer = (_) => parts(120, 2900, marks: {'ie': 75});
-    await c.next();
-    await t.pump(const Duration(milliseconds: 10));
     final again = SkipSession(c);
     await t.pump(const Duration(milliseconds: 10));
-    expect(off.told.last, {'mid': 'tmdb|tv|9|s1e2', 'ie': 50});
+    expect(off.told.single, {'mid': 'tmdb|tv|9|s1e1', 'ie': 50});
     expect(await kept(), '{"ie":50}');
     again.dispose();
   });
