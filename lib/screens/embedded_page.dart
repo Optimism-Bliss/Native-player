@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_android/webview_all_android.dart';
 
@@ -47,26 +46,16 @@ class EmbeddedPage {
     PlatformWebViewControllerCreationParams(profileName: Platform.isLinux ? 'torbox-strm' : null),
   );
 
-  /// Android 10+, off until tried on real devices: the page is drawn straight into the app's window instead of into a
-  /// picture that Flutter puts on the screen. On the emulator a page scrolls with three times the pictures for two thirds
-  /// of the work; what Flutter draws over the page costs more, and behind a film the page counts as hidden, so that its
-  /// timers run late.
-  static bool direct = false;
-
-  static const _directKey = 'page_direct';
-
-  static Future<void> loadDirect() async {
-    if (!Platform.isAndroid) return;
-    direct = (await SharedPreferences.getInstance()).getBool(_directKey) ?? false;
-  }
-
-  /// From the next start.
-  static Future<void> setDirect(bool on) async => (await SharedPreferences.getInstance()).setBool(_directKey, on);
+  /// Trial builds for Android (`--dart-define=PAGE_DIRECT=true`), off until tried on real devices: the page is drawn
+  /// straight into the app's window instead of into a picture that Flutter puts on the screen. On the emulator a page
+  /// scrolls with two to three times the pictures for two thirds of the work; what Flutter draws over the page costs
+  /// more, behind a film the page counts as hidden, and before Android 10 every picture takes a detour through memory.
+  static const _direct = bool.fromEnvironment('PAGE_DIRECT');
 
   /// The page on the screen.
   Widget view() {
     final platform = web.platform;
-    return platform is AndroidWebViewController && direct
+    return platform is AndroidWebViewController && _direct
         ? WebViewWidget.fromPlatformCreationParams(
             key: ObjectKey(this),
             params: AndroidWebViewWidgetCreationParams(controller: platform, displayWithHybridComposition: true),
