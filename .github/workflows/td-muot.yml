@@ -31,8 +31,16 @@ jobs:
         run: |
           (cd ../goc && flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/GOC /') || true
           flutter test --no-pub test/rebuild_count_test.dart | grep -E "DEM|rror" | sed 's/^/MOI /' || true
-      - name: So tung diem anh
-        run: cp tool/muot/tile_test.dart test/ && flutter test --no-pub test/tile_test.dart | grep -E "TILE|rror|xception" || true
+      - name: So anh
+        run: |
+          cp tool/muot/shots_test.dart test/; cp tool/muot/shots_test.dart ../goc/test/
+          export K=$PWD/kq; mkdir -p kq
+          (cd ../goc && SHOTS=$K/goc flutter test --no-pub test/shots_test.dart | tail -25)
+          SHOTS=$K/moi flutter test --no-pub test/shots_test.dart | tail -25
+          python3 tool/muot/sosanh.py kq/goc kq/moi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: anh, path: 'kq/**/*.png' }
       - name: Ro ri
         run: flutter test --no-pub test/leak_test.dart || true
   tai:

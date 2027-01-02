@@ -319,11 +319,33 @@ Future<void> run(List<String> scenes, String file) async {
       for (var i = 0; i < 6; i++) {
         final t = Stopwatch()..start();
         await open(file);
-        say('BENCH-OPEN ${t.elapsedMilliseconds} ms');
+        final ms = t.elapsedMilliseconds;
+        t.reset();
         await PlayerScreen.closeOpen();
+        say('BENCH-OPEN $ms ms, đóng ${t.elapsedMilliseconds} ms');
         await pause(900);
       }
     });
+    // link nhận kết nối rồi im lặng: bấm thoát lúc phim chưa lên
+    final dead = await ServerSocket.bind('127.0.0.1', 0);
+    dead.listen((_) {});
+    for (var i = 0; i < 3; i++) {
+      unawaited(nav.currentState!.push(playerRoute(() => PlayerScreen(
+        request: PlayRequest(queue: [QueueItem(key: 'bench-chet-$i', url: Uri.parse('http://127.0.0.1:${dead.port}/x$i.mkv'), title: 'Link im lặng')], index: 0, start: Duration.zero),
+        onProgress: (_, _, _) {},
+        onClosed: (_) {},
+      ))));
+      await pause(2500);
+      final t = Stopwatch()..start();
+      await PlayerScreen.closeOpen();
+      say('BENCH-CLOSE-DEAD ${t.elapsedMilliseconds} ms');
+      t.reset();
+      await open(file);
+      say('BENCH-OPEN-AFTER-DEAD ${t.elapsedMilliseconds} ms');
+      await PlayerScreen.closeOpen();
+      await pause(900);
+    }
+    await dead.close();
   }
   if (scenes.any(const {'hidden', 'shown', 'paused', 'toggle', 'sheet', 'drag'}.contains)) {
     final c = await open(file);
