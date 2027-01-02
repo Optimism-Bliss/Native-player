@@ -209,6 +209,10 @@ class WebView : public std::enable_shared_from_this<WebView> {
 
   HRESULT OnWebviewControllerCreated();
 
+  // Answers the requests of declined navigations (declined_url_).
+  void WatchRequests();
+  bool watching_requests_ = false;
+
   [[nodiscard]] bool CanGoBack() const;
 
   [[nodiscard]] bool CanGoForward() const;
