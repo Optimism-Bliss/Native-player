@@ -21,6 +21,7 @@ s = s.replace('        super.configureFlutterEngine(flutterEngine)\n', f'''     
         {log('plugin-xong')}
 ''', 1)
 if 'override fun onCreate(' in s:
+    s = s.replace('        super.onCreate(savedInstanceState)\n    }', '        super.onCreate(savedInstanceState)\n        ' + log('onCreate-xong') + '\n    }', 1)
     s = re.sub(r'(override fun onCreate\(savedInstanceState: android\.os\.Bundle\?\) \{\n)', r'\1        ' + log('onCreate') + '\n', s, count=1)
 else:
     s = s.replace('    override fun onDestroy() {', f'''    override fun onCreate(savedInstanceState: android.os.Bundle?) {{
@@ -31,8 +32,15 @@ else:
 
     override fun onDestroy() {{''', 1)
 open(k, 'w').write(s)
+a = os.path.join(os.path.dirname(k), 'App.kt')
+if os.path.exists(a):
+    t = open(a).read().replace('        super.onCreate()\n', '        super.onCreate()\n        ' + log('app') + '\n', 1); open(a, 'w').write(t)
 # mốc Dart: bắt đầu main, runApp, khung đầu
 d = 'lib/main.dart'; s = open(d).read()
 s = s.replace('  WidgetsFlutterBinding.ensureInitialized();\n', "  debugPrint('TD main');\n  WidgetsFlutterBinding.ensureInitialized();\n  WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => debugPrint('TD khung-dau'));\n", 1)
 s = s.replace('  runApp(', "  debugPrint('TD runApp');\n  runApp(", 1); open(d, 'w').write(s)
+d = 'lib/util/start_marks.dart'
+if os.path.exists(d):
+    s = open(d).read()
+    s = s.replace("  static void add(String name) {\n", "  static void add(String name) {\n    debugPrint('TD mark $name');\n", 1).replace("import 'dart:io';\n", "import 'dart:io';\n\nimport 'package:flutter/foundation.dart';\n", 1); open(d, 'w').write(s)
 print('ok', name)

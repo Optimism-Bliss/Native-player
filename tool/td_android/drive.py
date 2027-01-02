@@ -33,8 +33,8 @@ def parse(log, v):
     first(rf'^\s*{NUM}.*Start proc \d+:{re.escape(p)}/', 'proc')
     first(rf'^\s*{NUM}.*Displayed {re.escape(p)}/', 'displayed')
     first(rf'^\s*{NUM}.*Fully drawn {re.escape(p)}/', 'fully')
-    for n in ('onCreate', 'dang-ky', 'mpv-nap', 'plugin-xong', 'onCreate-xong'): first(rf'^\s*{NUM}.* TD\s*: {n}\s*$', n)
-    for n, rx in {'main': 'TD main', 'runApp': 'TD runApp', 'khung': 'TD khung-dau', 'ghi-dau': 'start android', 'load': r'load http', 'started': 'page started', 'finished': 'page finished'}.items():
+    for n in ('app', 'onCreate', 'dang-ky', 'mpv-nap', 'plugin-xong', 'onCreate-xong'): first(rf'^\s*{NUM}.* TD\s*: {n}\s*$', n)
+    for n, rx in {'main': 'TD main', 'runApp': '(TD runApp|TD mark sẵn sàng)', 'khung': 'TD khung-dau', 'ghi-dau': 'start android', 'load': '(load http|TD mark gọi trang)', 'started': 'page started', 'finished': 'page finished'}.items():
         first(rf'^\s*{NUM}.* flutter\s*: {rx}', n)
     return r
 
@@ -68,7 +68,7 @@ def launch(v, kind, rid, extra=''):
     x.update(v=v, kind=kind, rid=rid, ok=bool(m), err=m.get('err') or m.get('caperr') or ('khong cau noi' if m.get('nobridge') else None), src=m.get('from'), navt=m.get('navt'), res=m.get('res'), caps=m.get('caps'), ua=m.get('ua'), size=m.get('size'), appjs=m.get('app'), reqs=[q[1:] for q in g.get('reqs', [])])
     x.update(resources(v)); open(f'{OUT}/log-{rid}.txt', 'w').write(log); return x
 
-KEYS = ['proc', 'onCreate', 'dang-ky', 'mpv-nap', 'plugin-xong', 'main', 'ghi-dau', 'runApp', 'onCreate-xong', 'load', 'khung', 'displayed', 'w:t0', 'w:html', 'w:core', 'w:stats', 'w:first-contentful-paint', 'w:home', 'w:bridge', 'w:homenew', 'w:imgs', 'app_pss', 'web_pss', 'app_cpu', 'web_cpu']
+KEYS = ['proc', 'app', 'onCreate', 'dang-ky', 'mpv-nap', 'plugin-xong', 'main', 'ghi-dau', 'runApp', 'onCreate-xong', 'load', 'khung', 'displayed', 'w:t0', 'w:html', 'w:core', 'w:stats', 'w:first-contentful-paint', 'w:home', 'w:bridge', 'w:homenew', 'w:imgs', 'app_pss', 'web_pss', 'app_cpu', 'web_cpu']
 def table(rows, vs, title):
     lines = [f'\n### {title}', '| mốc | ' + ' | '.join(vs) + ' |', '|---|' + '---|' * len(vs)]
     for k in KEYS + (['total'] if title != 'lạnh' else []):
