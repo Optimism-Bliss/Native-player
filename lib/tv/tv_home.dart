@@ -64,7 +64,9 @@ class _TvHomeState extends State<TvHome> {
   void initState() {
     super.initState();
     // the TV start screen checks for updates too (the browser screen is not open on a TV most of the time)
-    Updater.currentVersion().then((v) => mounted ? setState(() => _version = v) : null);
+    WidgetsBinding.instance.waitUntilFirstFrameRasterized
+        .then((_) => Updater.currentVersion())
+        .then((v) => mounted ? setState(() => _version = v) : null);
     Future<void>.delayed(const Duration(seconds: 3), _checkUpdate);
     _lifecycle = AppLifecycleListener(onResume: _checkUpdate, onShow: _watchAddress, onHide: () => _addressTimer?.cancel());
     _rx.start().then((_) => mounted ? setState(() {}) : null);

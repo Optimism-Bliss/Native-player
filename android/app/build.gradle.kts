@@ -52,6 +52,9 @@ android {
     // media_kit (libmpv) and libass both ship the NDK C++ runtime.
     packaging {
         jniLibs {
+            // Compressed in the package and unpacked by the installation: updates are fetched from GitHub, where no store
+            // compresses them on the way (arm64: 58 -> 30 MB, for 22 MB more on the device). Starting takes as long.
+            useLegacyPackaging = true
             pickFirsts += "**/libc++_shared.so"
         }
     }
