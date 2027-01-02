@@ -37,7 +37,7 @@ def core_js():
     return '\n'.join(out) + CORE
 
 CORE = r'''
-mk('core');
+mk('core');window.__ask();
 const $=s=>document.querySelector(s),LS={get(k,d){try{return localStorage.getItem(k)??d}catch{return d}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
 async function api(p){const b=window.__boot[p];delete window.__boot[p];const r=await(b||fetch(p));if(r.status===401){location.href='/login';throw 1}return r.json()}
@@ -45,6 +45,7 @@ const card=it=>`<div class="card" data-g="${esc(it.group)}"><div class="ph"><img
 const row=r=>`<div class="rowh"><h2>${esc(r.title)}</h2></div><div class="scroller">${r.items.map(card).join('')}</div>`;
 function render(d,from){$('#hero').innerHTML=`<div class="hero"><h1>${esc(d.hero[0].titles.vi)}</h1><p>${esc(d.hero[0].overview)}</p><button class="btn" id="menu">MENU</button></div>`;
   const rows=$('#rows');rows.innerHTML='';const put=i=>{const s=document.createElement('section');s.className='rowsec';s.innerHTML=row(d.rows[i]);rows.append(s)};
+  if(window.__NEWSRV){window.__d=d;const h=$('#hero').innerHTML,r=d.rows.slice(0,3).map(x=>'<section class="rowsec">'+row(x)+'</section>').join('');setTimeout(()=>LS.set('hinh',JSON.stringify({h,r})),300)}
   let i=0;for(;i<3;i++)put(i);const more=()=>{if(i<d.rows.length){put(i++);(window.requestIdleCallback||(f=>setTimeout(f,16)))(more)}};more();
   $('#menu').onclick=()=>{mk('tap');window.webviewAll&&window.webviewAll.callHandler('torboxStrm',{type:'menu',v:1})};
   after(()=>{M.from=M.from||from;mk('home')});
@@ -69,12 +70,13 @@ function send(){if(sent++)return;const n=performance.getEntriesByType('navigatio
  M.ua=navigator.userAgent;M.size=innerWidth+'x'+innerHeight+'@'+devicePixelRatio;M.app=window.TorBoxStrmApp||null;
  fetch('/td/mark',{method:'POST',body:JSON.stringify(M)}).catch(()=>{})}
 setTimeout(send,12000);
-(function(){const b=window.__boot={};['/api/stats','/api/userkv?prefix=priv','/api/home'].forEach(p=>{(b[p]=fetch(p)).catch(()=>{})})})();</script>
+window.__ask=function(){window.__ask=()=>{};const b=window.__boot={};['/api/stats','/api/userkv?prefix=priv','/api/home'].forEach(p=>{(b[p]=fetch(p)).catch(()=>{})});if(window.__NEWSRV){const n=performance.getEntriesByType('navigation')[0];if(!(n&&n.transferSize>0))fetch('/',{cache:'no-cache'}).catch(()=>{})}};</script>
+<script>__NEW__</script>
 <script defer src="/ui/core.js?v=__V__"></script>
 <style>:root{--bg:#0a0a0c}html,body{margin:0;background:#0a0a0c;color:#eee;font:15px/1.4 sans-serif}.nav{height:54px;background:#15151a;display:flex;align-items:center;padding:0 14px;position:sticky;top:0}
 .hero{height:260px;padding:20px;background:linear-gradient(#2a2140,#0a0a0c)}.btn{background:#fff;color:#000;border:0;border-radius:8px;padding:12px 26px;font-size:16px}.rowh h2{font-size:17px;margin:14px}.scroller{display:flex;gap:10px;overflow-x:auto;padding:0 14px}
 .card{flex:0 0 118px}.ph{height:177px;background:#222;border-radius:8px;overflow:hidden}.ph img{width:100%;height:100%;object-fit:cover}.ct{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cy{font-size:12px;color:#999}
-__CSS__</style></head><body><header class="nav" id="nav"><b id="logo">TorBox</b></header><main id="main"><div id="hero"></div><div id="rows"></div></main>__PAD__</body></html>'''
+__CSS__</style></head><body><header class="nav" id="nav"><b id="logo">TorBox</b></header><main id="main"><div id="hero"></div><div id="rows"></div><script>if(window.__shot){const s=window.__shot;document.getElementById('hero').innerHTML=s.h;document.getElementById('rows').innerHTML=s.r;M.from='hinh';after(()=>{mk('home');window.__ask()})}</script></main>__PAD__</body></html>'''
 
 def page(v):
     r = random.Random(5)
@@ -83,7 +85,8 @@ def page(v):
     return HEAD.replace('__V__', v).replace('__CSS__', css).replace('__PAD__', pad)
 
 JS = core_js().encode(); JSV = hashlib.sha256(JS).hexdigest()[:12]
-def html(): h = page(JSV).replace('<title>TD', '<title>TD%d' % STATE['rev']).encode(); return h, hashlib.sha256(h).hexdigest()[:12]
+NEWJS = "window.__NEWSRV=1;if(location.pathname==='/app')history.replaceState(null,'',new URLSearchParams(location.search).get('next')||'/');try{if(location.pathname+location.search==='/')window.__shot=JSON.parse(localStorage.getItem('hinh')||'null')}catch(e){}if(!window.__shot)window.__ask();"
+def html(new=False): h = page(JSV).replace('<title>TD', '<title>TD%d' % STATE['rev']).replace('__NEW__', NEWJS if new else 'window.__ask();').encode(); return h, hashlib.sha256(h).hexdigest()[:12]
 GZ = {}
 def gz(b): 
     k = hash(b); GZ[k] = GZ.get(k) or gzip.compress(b, 6); return GZ[k]
@@ -104,7 +107,7 @@ class H(BaseHTTPRequestHandler):
         if not self.path.startswith('/td/'):
             with LOCK: STATE['reqs'].append([round(time.time() * 1000), self.command + ('' if 'Chrome' in (self.headers.get('user-agent') or '') and ',' in (self.headers.get('accept') or '*/*,') or self.headers.get('sec-fetch-mode') else '*'), self.path, code])
     def do_GET(self):
-        p, _, q = self.path.partition('?'); ck = self.headers.get('cookie') or ''
+        p, _, q = self.path.partition('?'); ck = self.headers.get('cookie') or ''; new = bool(self.headers.get('x-td-new'))
         js = lambda o, t=0: (time.sleep(t / 1000), self.note(200), self.out(200, json.dumps(o, ensure_ascii=False).encode(), 'application/json', cache_control='no-store'))
         if p == '/td/get':
             with LOCK: return self.out(200, json.dumps({'marks': STATE['marks'].get(q), 'reqs': STATE['reqs']}).encode(), 'application/json')
@@ -117,17 +120,20 @@ class H(BaseHTTPRequestHandler):
         if p == '/td/rev': STATE['rev'] += 1; return self.out(200, b'ok')
         if p == '/app':
             from urllib.parse import parse_qs
-            self.note(302); nx = parse_qs(q).get('next', ['/'])[0]
-            return self.out(302, b'', location=nx, set_cookie='tbs_app=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=315360000; Secure')
+            self.note(200 if new else 302); nx = parse_qs(q).get('next', ['/'])[0]
+            ck1 = 'tbs_app=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=315360000; Secure'
+            if new and nx.split('?')[0] == '/' and STATE.get('login', True):
+                h, tag = html(True); return self.out(200, h, 'text/html; charset=utf-8', etag=f'W/"{tag}"', cache_control='private, max-age=2592000' if nx == '/' else 'no-cache', vary='accept-encoding', set_cookie=ck1)
+            return self.out(302, b'', location=nx, set_cookie=ck1)
         if STATE['apponly'] and 'tbs_app=1' not in ck and p != '/health': self.note(404); return self.out(404, b'Not Found')
         if not STATE.get('login', True):
             if p.startswith('/api/'): self.note(401); return self.out(401, b'{}', 'application/json')
             if p == '/login': self.note(200); return self.out(200, b'<!DOCTYPE html><html><head><meta name=viewport content="width=device-width"></head><body style="background:#123;color:#fff"><h1>DANG NHAP</h1></body></html>', 'text/html; charset=utf-8', cache_control='no-store')
             if p == '/': self.note(302); return self.out(302, b'', location='/login?next=/')
         if p == '/':
-            h, tag = html(); tag = f'W/"{tag}"'
-            if self.headers.get('if-none-match') == tag: self.note(304); self.send_response(304); self.send_header('etag', tag); self.send_header('cache-control', 'no-cache'); self.end_headers(); return
-            self.note(200); return self.out(200, h, 'text/html; charset=utf-8', etag=tag, cache_control='no-cache', vary='accept-encoding')
+            h, tag = html(new); tag = f'W/"{tag}"'; keep = 'private, max-age=2592000' if new and not q else 'no-cache'
+            if self.headers.get('if-none-match') == tag: self.note(304); self.send_response(304); self.send_header('etag', tag); self.send_header('cache-control', keep); self.end_headers(); return
+            self.note(200); return self.out(200, h, 'text/html; charset=utf-8', etag=tag, cache_control=keep, vary='accept-encoding')
         if p == '/ui/core.js': self.note(200); return self.out(200, JS, 'text/javascript; charset=utf-8', cache_control='public, max-age=31536000, immutable')
         if p.startswith('/img/'): self.note(200); return self.out(200, IMGS[int(p[5:].split('.')[0])], 'image/png', cache_control='public, max-age=31536000, immutable')
         if p == '/api/stats': return js({'me': {'uid': 1, 'name': 'Thu', 'admin': True, 'perms': {}}, 'total': 1234, 'types': [{'id': i, 'n': i * 7} for i in range(60)]}, 12)

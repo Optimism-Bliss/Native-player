@@ -12,9 +12,9 @@ for v in sys.argv[1:]:
     print(f'== {v}: trang chủ {x.get("w:home")} gọi trang {x.get("load")} khung {x.get("khung")}')
     tp = TraceProcessor(trace=f)
     q = lambda s: list(tp.query(s))
-    pr = q(f"select upid, start_ts from process where name='{pkg(v)}' order by start_ts desc limit 1")
-    if not pr: print('không thấy tiến trình'); continue
-    up = pr[0].upid; t0 = pr[0].start_ts or q(f"select min(s.ts) as t from slice s join thread_track tt on s.track_id=tt.id join thread t using(utid) where t.upid={up}")[0].t
+    r = q("select t.upid as upid, min(s.ts) as ts from slice s join thread_track tt on s.track_id=tt.id join thread t using(utid) where s.name like 'FlutterLoader#startInit%' group by 1 order by ts desc limit 1")
+    if not r: print('không thấy tiến trình'); continue
+    up = r[0].upid; t0 = (q(f"select min(s.ts) as t from slice s join thread_track tt on s.track_id=tt.id join thread t using(utid) where t.upid={up} and s.name='bindApplication'")[0].t or r[0].ts)
     for name, cond in (('luồng chính', 't.is_main_thread=1'), ('luồng khác', 't.is_main_thread=0')):
         print(f'-- {name} (ms từ lúc có tiến trình: bắt đầu, dài)')
         mn = 3e6 if 'chính' in name else 12e6

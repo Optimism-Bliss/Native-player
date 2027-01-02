@@ -26,6 +26,9 @@ stop(); x = launch(v, 'k', 'k4'); time.sleep(2); ok('lần sau nữa: không t�
 # liên kết thông báo tập mới
 stop(); local('/td/run?k5'); sh('logcat -c'); sh(f"am start -a android.intent.action.VIEW -d 'torboxstrm://show?g=tv%7Cabc' -n {pkg(v)}/{ACT}"); time.sleep(6); r = reqs(); shot('7-thong-bao'); print('   yêu cầu:', r); ok('chạm thông báo lúc app tắt: mở đúng bộ', 'tv%7Cabc' in log() or any('tv%7Cabc' in q[1] for q in r))
 local('/td/run?k6'); sh(f"am start -a android.intent.action.VIEW -d 'torboxstrm://show?g=tv%7Cxyz' -n {pkg(v)}/{ACT}"); time.sleep(4); r = reqs(); ok('chạm thông báo lúc app đang mở', any('xyz' in q[1] for q in r), str(r[:3]))
+# hệ thống tắt tiến trình hiển thị trang lúc app ở nền: quay lại phải thấy trang
+def renderer(): return [l.split()[1] for l in sh('ps -A -o USER,PID,NAME').splitlines() if 'sandboxed_process' in l]
+sh('input keyevent HOME'); time.sleep(2); ps = renderer(); [sh(f'kill -9 {p}') for p in ps]; time.sleep(2); local('/td/run?k6b'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(6); r = reqs(); shot('7b-mat-tien-trinh-trang'); ok('trang mất lúc ở nền: quay lại tự mở đúng chỗ', bool(ps) and bool(sh(f'pidof {pkg(v)}').strip()) and any(q[1] == '/api/stats' for q in r), str(ps) + str(r[:4]))
 # đăng xuất ở nơi khác: tới trang đăng nhập
 stop(); local('/td/login?out'); local('/td/run?k7'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(6); r = reqs(); shot('8-het-phien'); ok('hết phiên: tới trang đăng nhập', any(q[1].startswith('/login') for q in r), str(r))
 stop(); local('/td/run?k8'); sh(f'am start -n {pkg(v)}/{ACT}'); time.sleep(5); r = reqs(); ok('hết phiên, lần sau: thẳng tới đăng nhập', not any(q[1].startswith('/api') for q in r), str(r)); local('/td/login?in')

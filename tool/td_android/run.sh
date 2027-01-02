@@ -9,7 +9,7 @@ curl -sk -o /dev/null -w 'bat tay tcp %{time_connect} tls %{time_appconnect} ton
 adb root; sleep 3; adb wait-for-device; adb shell settings put global package_verifier_enable 0; adb shell settings put secure immersive_mode_confirmations confirmed
 for v in "$@"; do ls -l apk/$v.apk; adb install -r -g "apk/$v.apk"; done
 sleep ${SETTLE:-20}
-python3 tool/td_android/drive.py "$COLD" "$WARM" "$@"
+python3 -u tool/td_android/drive.py "$COLD" "$WARM" "$@"
 [ -n "$VIDEO" ] && python3 tool/td_android/video.py "$@" | tee out/video.txt
 [ -n "$TRACE" ] && { pip install -q perfetto 2>&1 | tail -1; python3 tool/td_android/trace.py "$@" 2>&1 | tee out/vet.txt; }
 [ -n "$CHECK" ] && python3 tool/td_android/check.py "$CHECK" 2>&1 | tee out/kiem.log

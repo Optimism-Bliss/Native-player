@@ -71,7 +71,7 @@ def launch(v, kind, rid, extra=''):
 KEYS = ['proc', 'app', 'onCreate', 'dang-ky', 'mpv-nap', 'plugin-xong', 'main', 'ghi-dau', 'runApp', 'onCreate-xong', 'load', 'khung', 'displayed', 'w:t0', 'w:html', 'w:core', 'w:stats', 'w:first-contentful-paint', 'w:home', 'w:bridge', 'w:homenew', 'w:imgs', 'app_pss', 'web_pss', 'app_cpu', 'web_cpu']
 def table(rows, vs, title):
     lines = [f'\n### {title}', '| mốc | ' + ' | '.join(vs) + ' |', '|---|' + '---|' * len(vs)]
-    for k in KEYS + (['total'] if title != 'lạnh' else []):
+    for k in KEYS + (['total'] if 'lạnh' not in title else []):
         c = []
         for v in vs:
             a = [r[k] for r in rows if r['v'] == v and r.get(k) is not None]
@@ -82,11 +82,15 @@ def table(rows, vs, title):
 
 def main():
     cold, warm, vs = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
-    for v in vs: prefs(v)
     print(sh('getprop ro.build.version.release; dumpsys webviewupdate | grep -i "current webview"; nproc; cat /proc/meminfo | head -2; wm size; wm density'))
     rows = []
+    for srv, port in [(s, {'cũ': 8443, 'mới': 8445}[s]) for s in os.environ.get('TD_SERVERS', 'cũ').split()]: one(cold, warm, vs, srv, port, rows)
+    json.dump(rows, open(f'{OUT}/rows.json', 'w'), ensure_ascii=False, indent=0)
+def one(cold, warm, vs, srv, port, all_rows):
+    rows = []; print(f'\n## máy chủ {srv}')
+    for v in vs: sh(f'am force-stop {pkg(v)}'); prefs(v, server=f'https://10.0.2.2:{port}/')
     for v in vs:  # lượt mồi: cookie, kho tạm của WebView, tối ưu dex
-        for i in range(2): x = launch(v, 'moi', f'moi-{v}-{i}'); print('mồi', v, i, x.get('w:home'), x['ok'], x['err'], x['reqs'], flush=True); time.sleep(9); sh('input keyevent HOME'); time.sleep(1.5); sh(f'am force-stop {pkg(v)}')
+        for i in range(3 if srv == 'mới' else 2): x = launch(v, 'moi', f'moi-{v}-{i}'); print('mồi', v, i, x.get('w:home'), x['ok'], x['err'], x['reqs'], flush=True); time.sleep(9); sh('input keyevent HOME'); time.sleep(1.5); sh(f'am force-stop {pkg(v)}')
         if os.environ.get('TD_DEXOPT'): print(sh(f'cmd package compile -m speed-profile -f {pkg(v)}', 120).strip())
     for i in range(cold):
         for v in vs[i % len(vs):] + vs[:i % len(vs)]:
@@ -94,7 +98,7 @@ def main():
             time.sleep(1.5)
             x = launch(v, 'lanh', f'lanh-{v}-{i}'); rows.append(x)
             print(i, v, {k: x.get(k) for k in ('displayed', 'load', 'w:t0', 'w:home', 'w:bridge', 'w:homenew', 'ok', 'err', 'src')}, flush=True)
-    table([r for r in rows if r['kind'] == 'lanh'], vs, 'lạnh')
+    table([r for r in rows if r['kind'] == 'lanh'], vs, f'lạnh, máy chủ {srv}')
     if warm:
         for v in vs:
             for o in vs: sh(f'am force-stop {pkg(o)}')
@@ -105,7 +109,8 @@ def main():
                 sh('input keyevent HOME'); time.sleep(2)
                 t = re.search(r'TotalTime: (\d+)', sh(f'am start -W -n {pkg(v)}/{ACT}', 40)); rows.append({'v': v, 'kind': 'nong', 'total': int(t.group(1)) if t else None}); time.sleep(1)
         table([r for r in rows if r['kind'] == 'am'], vs, 'ấm (tiến trình còn, mở lại màn hình)'); table([r for r in rows if r['kind'] == 'nong'], vs, 'từ nền trở lại')
-    json.dump(rows, open(f'{OUT}/rows.json', 'w'), ensure_ascii=False, indent=0)
+    for r in rows: r['srv'] = srv
+    all_rows += rows
     for v in vs:
         r = [x for x in rows if x['v'] == v and x['kind'] == 'lanh'][-1]
         print(v, 'yêu cầu:', r['reqs'], '\n  điều hướng:', r['navt'], '\n  tài nguyên:', r['res'], '\n  app:', r['appjs'], r['caps'], r['size'], r['ua'], 'nguồn', r['src'])
