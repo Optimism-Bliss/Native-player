@@ -12,3 +12,4 @@ for f in $FILES; do
   for s in 403 0; do for m in cũ mới; do python3 $B/bench4.py $m $f $s; done; done
   for m in cũ mới; do GAP=3 SEEKS="600 300 700 200" python3 $B/bench3.py $m $f 403; done
 done
+# lượt 12 lần hai

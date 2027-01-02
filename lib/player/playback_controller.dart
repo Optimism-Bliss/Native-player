@@ -610,6 +610,7 @@ class PlaybackController {
       if (native is NativePlayer) {
         unawaited(native.setProperty('stream-lavf-o', PlayerHost.connections(resumed: !plain && start > Duration.zero)));
         unawaited(_exactSeeks(start <= Duration.zero));
+        _waitFor(1);
         unawaited(_readOn());
         native.onFarJump = _onFarJump;
         native.onTracksKnown = () async {
@@ -768,17 +769,30 @@ class PlaybackController {
       unawaited(_hdr.whenPictureUp());
       unawaited(_matchFrameRate());
       _lookAhead();
+      _begun?.cancel();
+      _begun = Timer(const Duration(seconds: 8), () => _waitFor(3));
     } else if (_playingLogged) {
       if (buffering) {
         _waitSince ??= DateTime.now();
       } else if (_waitSince != null) {
         final ms = DateTime.now().difference(_waitSince!).inMilliseconds;
         _waitSince = null;
-        _waits++;
+        if (++_waits == 1) _waitFor(3);
         unawaited(_netStats().then((n) => appLog('play: waited for data $ms ms (lần $_waits) · $n')));
       }
     }
     if (_stalled) _watchStall();
+  }
+
+  Timer? _begun;
+
+  /// Run dry, mpv goes on once it has this many seconds of film. Three, so that a line that is barely fast enough makes
+  /// it stop once and not every second. One for the first time in a film that has just begun: what comes in only gathers
+  /// speed then, and a picture that stands still right away is the worst of all waits.
+  void _waitFor(int seconds) {
+    _begun?.cancel();
+    final native = player.platform;
+    if (!_disposed && native is NativePlayer) unawaited(native.setProperty('cache-pause-wait', '$seconds'));
   }
 
   Timer? _ahead;
@@ -1751,7 +1765,7 @@ class PlaybackController {
       _disposed = true;
       _openGeneration++;
       if (!_fileLoaded.isCompleted) _fileLoaded.complete(false);
-      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer, _ahead]) {
+      for (final t in [_seekReport, _progressTimer, _stallTimer, _noticeTimer, _altTimer, _ahead, _begun]) {
         t?.cancel();
       }
       _sound?.close();
