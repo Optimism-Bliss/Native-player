@@ -11,19 +11,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - run: flutter pub get && flutter analyze && flutter test
-      - run: |
-          sudo apt-get update -q && sudo apt-get install -yq ffmpeg clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libmpv-dev liblzma-dev libsecret-1-dev
-          flutter config --no-analytics --enable-linux-desktop && flutter build linux --release
-          bash tool/win_probe/clips.sh work
-      - uses: actions/upload-artifact@v4
-        with: { name: clips, path: work }
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: app-moi, target: lib/main.dart }
-          - { name: app-chon, target: tool/win_probe/picker.dart }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -32,9 +20,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - run: flutter config --no-analytics --enable-windows-desktop
-      - run: flutter build windows --release -t ${{ matrix.target }}
+      - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: '${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
+        with: { name: app-moi, path: build/windows/x64/runner/Release, retention-days: 5 }
   kiem:
     needs: build
     runs-on: windows-latest
@@ -50,39 +38,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: kiem, path: shots }
-  chon:
-    needs: [check, build]
-    runs-on: windows-latest
-    timeout-minutes: 25
-    env: { PROBE_RENDERER: auto }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: clips, path: work }
-      - uses: actions/download-artifact@v4
-        with: { name: app-chon, path: app }
-      - shell: pwsh
-        run: |
-          pip install -q pillow
-          New-Item -ItemType Directory -Force out | Out-Null
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
-          $h = Start-Process python -ArgumentList 'tool/win_probe/host.py','work','out','win' -PassThru -NoNewWindow
-          Start-Sleep 3
-          $p = Start-Process (Resolve-Path app/TorBoxSTRM.exe).Path -PassThru; $null = $p.Handle
-          $end = (Get-Date).AddMinutes(12)
-          while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path out/done)) { Start-Sleep 2 }
-          if (Test-Path out/done) { $p.WaitForExit(20000) | Out-Null }
-          if ($p.HasExited) { "exit code $($p.ExitCode)" } else { "STILL RUNNING"; Stop-Process -Id $p.Id }
-          Stop-Process -Id $h.Id
-          if (-not (Test-Path out/done) -or $p.ExitCode -ne 0) { exit 1 }
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: chon, path: out }
   probe:
     needs: build
     strategy:
       fail-fast: false
-      matrix: { mode: [nho, mang, boot, 2k] }
+      matrix: { mode: [nho, mang, boot, fresh] }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -100,7 +60,7 @@ jobs:
             'nho' { $env:UI = 'nho'; python tool/win_start/drive.py out warm 15 $v }
             'mang' { python tool/win_start/drive.py out warm 15 $v }
             'boot' { Copy-Item -Recurse app/goc app/am; $env:OTHER = 'app/am/TorBoxSTRM.exe'; python tool/win_start/drive.py out boot 9 $v }
-            '2k' { Set-DisplayResolution -Width 2560 -Height 1440 -Force -ErrorAction SilentlyContinue; $env:SLOW = 6; python tool/win_start/drive.py out warm 2 $v[1]; $env:SLOW = 0; $env:UI = 'nho'; python tool/win_start/drive.py out2 warm 9 $v; $env:UI = ''; python tool/win_start/drive.py out3 reopen 12 $v[1] }
+            'fresh' { python tool/win_start/drive.py out fresh 5 $v }
           }
       - if: always()
         uses: actions/upload-artifact@v4

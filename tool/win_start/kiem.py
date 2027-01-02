@@ -19,7 +19,7 @@ def page(color):
     return ('''<!doctype html><meta charset=utf-8><title>t</title><body style="margin:0;background:rgb%s;color:#fff"><h1>trang</h1>
 <input id=i autofocus style="position:fixed;left:40%%;top:70%%"><script>const say=p=>fetch('/probe/'+p).catch(()=>{});
 const play=()=>webviewAll.callHandler('torboxStrm',{type:'play',v:1,index:0,start:0,queue:[{key:'0123456789abcdef0123456789abcdef',url:location.origin+'/s/0123456789abcdef.mkv',title:'Phim thử'}]}).then(r=>say('play?'+encodeURIComponent(JSON.stringify(r))));
-addEventListener('keydown',e=>{say('key?k='+e.key);if(e.key==='p'){e.preventDefault();play()}});addEventListener('mousedown',()=>say('click'));
+addEventListener('keydown',e=>{say('key?k='+e.key);if(e.key==='p'){e.preventDefault();play()}if(e.key==='r')location.reload();if(e.key==='x'){setInterval(()=>say('song?'+location.port),500);location.href='http://127.0.0.1:18322/ngoai'}});addEventListener('mousedown',()=>say('click'));
 (async()=>{for(let i=0;i<400&&!window.webviewAll;i++)await new Promise(r=>setTimeout(r,25));if(!window.webviewAll)return say('bridge?none');const r=await webviewAll.callHandler('torboxStrm',{type:'caps'});say('bridge?'+(r&&r.ok)+'&dl='+TorBoxStrmApp.dl)})();
 window.TorBoxStrmBridge={event:e=>say('event?'+encodeURIComponent(JSON.stringify(e)).slice(0,200))};</script>''' % (color,)).encode()
 
@@ -133,6 +133,14 @@ def phim(c):
     check(c, 'đóng phim thấy lại trang', see(BLUE, 3)); hits.clear(); key(0x42); check(c, 'bàn phím về trang', until(lambda: said('key?k=b'), 3)); check(c, 'đóng hẳn', close(p))
 
 
+def tai_lai(c):
+    """Loaded again by itself; a link to another site opens in the system's browser, not here."""
+    prefs(); p = start(c); see(BLUE, 60); close(p); p = start(c); check(c, 'thấy trang', see(BLUE)); until(lambda: said('bridge?true'), 10); hits.clear()
+    key(0x52); check(c, 'tải lại: máy chủ được hỏi', until(lambda: any(q == '/' for _, _, q in hits), 5)); check(c, 'tải lại: cầu nối', until(lambda: said('bridge?true'), 10)); check(c, 'tải lại: thấy trang', see(BLUE, 5)); time.sleep(.5)
+    hits.clear(); key(0x58); time.sleep(4); alive = [q for _, port, q in hits if 'song?18321' in q]; check(c, 'trang khác không mở trong app', len(alive) > 3, [q for _, _, q in hits][:12])
+    subprocess.run(['taskkill', '/F', '/IM', 'msedge.exe'], capture_output=True); close(p)
+
+
 def ngay(c):
     """▶ the moment the page is there: the player's libraries are not loaded yet."""
     prefs(); p = start(c); see(BLUE, 60); close(p); p = start(c); check(c, 'thấy trang', see(BLUE)); key(0x50); check(c, 'phim hiện', see(FILMC, 30)); close(p)
@@ -227,7 +235,7 @@ def cham(c):
     check(c, 'thấy trang', see(BLUE)); slow[0] = 0; close(p)
 
 
-cases = [phim, ngay, cong, mat_mang, doi_may, khong_may, khac_ban, dong_som, thieu, co_gian, hai_lan, cham] + ([nhung] if 'nhung' in only else [])  # nhung: no graphics capture on CI, the released app fails there too
+cases = [phim, tai_lai, ngay, cong, mat_mang, doi_may, khong_may, khac_ban, dong_som, thieu, co_gian, hai_lan, cham] + ([nhung] if 'nhung' in only else [])  # nhung: no graphics capture on CI, the released app fails there too
 for f in cases:
     if only and f.__name__ not in only: continue
     c = f.__name__
