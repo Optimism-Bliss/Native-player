@@ -1,7 +1,9 @@
 import AVFoundation
+import BackgroundTasks
 import Flutter
 import MediaPlayer
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -9,6 +11,7 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    EpisodeNews.prepare()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -19,6 +22,7 @@ import UIKit
       ScreenHdr.attach(messenger: registrar.messenger())
       SoundFocus.attach(messenger: registrar.messenger())
       NowPlaying.attach(messenger: registrar.messenger())
+      EpisodeNews.attach(messenger: registrar.messenger())
     }
   }
 }
@@ -311,6 +315,174 @@ enum NowPlaying {
       guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
       channel?.invokeMethod("seek", arguments: ["ms": Int(e.positionTime * 1000)])
       return .success
+    }
+  }
+}
+
+/// "Báo tập mới": asks the server for new episodes of the shows being followed, also while the app is closed, and shows
+/// a notification for each show. iOS decides how often (from several times a day to hardly ever for an app rarely
+/// opened), so it is asked at the start of the app too. Same as EpisodeNews.kt; where to ask comes from
+/// lib/news/episode_news.dart.
+enum EpisodeNews {
+  private static let task = "torboxstrm.episodes"
+  private static let hours: TimeInterval = 3 * 3600
+  private static let tapped = Tapped()
+  private static var store: UserDefaults { .standard }
+
+  private enum Key {
+    static let url = "episodeNews.url"
+    static let token = "episodeNews.token"
+    static let since = "episodeNews.since"
+    static let refused = "episodeNews.refused"
+    static let told = "episodeNews.told"
+    static let asked = "episodeNews.asked"
+    static let all = [url, token, since, refused, told, asked]
+  }
+
+  /// Before the app has finished launching: iOS may have started it for this alone.
+  static func prepare() {
+    UNUserNotificationCenter.current().delegate = tapped
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: task, using: .main) { work in
+      plan()
+      let asking = Task {
+        let done = await check()
+        work.setTaskCompleted(success: done)
+      }
+      work.expirationHandler = { asking.cancel() }
+    }
+  }
+
+  static func attach(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "torboxstrm/news", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "start":
+        let a = call.arguments as? [String: Any]
+        if let url = a?["url"] as? String, let token = a?["token"] as? String { start(url: url, token: token) }
+        result(nil)
+      case "stop":
+        stop()
+        result(nil)
+      case "forget":
+        stop()
+        Key.all.forEach(store.removeObject(forKey:))
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private static func start(url: String, token: String) {
+    store.set(url, forKey: Key.url)
+    store.set(token, forKey: Key.token)
+    store.set(false, forKey: Key.refused)
+    // nothing from before it was turned on
+    if store.integer(forKey: Key.since) == 0 { store.set(Int(Date().timeIntervalSince1970), forKey: Key.since) }
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    plan()
+    if Date().timeIntervalSince1970 - store.double(forKey: Key.asked) > hours { Task { _ = await check() } }
+  }
+
+  private static func stop() {
+    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: task)
+    // turned on again later: nothing from the time in between
+    store.removeObject(forKey: Key.since)
+  }
+
+  private static func plan() {
+    guard store.integer(forKey: Key.since) != 0 else { return }
+    let next = BGAppRefreshTaskRequest(identifier: task)
+    next.earliestBeginDate = Date(timeIntervalSinceNow: hours)
+    do { try BGTaskScheduler.shared.submit(next) } catch { NSLog("news: %@", "\(error)") }
+  }
+
+  /// False when it could not be asked.
+  private static func check() async -> Bool {
+    let since = store.integer(forKey: Key.since)
+    guard since != 0, !store.bool(forKey: Key.refused), let token = store.string(forKey: Key.token),
+      let url = store.string(forKey: Key.url), let ask = URL(string: "\(url)?since=\(since)")
+    else { return true }
+    store.set(Date().timeIntervalSince1970, forKey: Key.asked)
+    var request = URLRequest(url: ask, timeoutInterval: 20)
+    request.setValue(token, forHTTPHeaderField: "X-Watch-Token")
+    guard let (data, response) = try? await URLSession.shared.data(for: request),
+      let status = (response as? HTTPURLResponse)?.statusCode
+    else { return false }
+    // signed out elsewhere or not opened for a month: the page brings a new token
+    if status == 401 { store.set(true, forKey: Key.refused) }
+    guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let now = answer["now"] as? Int, let items = answer["items"] as? [[String: Any]]
+    else { return status < 500 }
+    // turned off, or somebody else signed in, while the server was thinking
+    guard store.string(forKey: Key.token) == token, store.integer(forKey: Key.since) == since else { return true }
+    store.set(now, forKey: Key.since)
+    var told = store.dictionary(forKey: Key.told) as? [String: Int] ?? [:]
+    for item in items {
+      guard let show = item["show"] as? String, let title = item["title"] as? String,
+        let first = item["first"] as? [Int], let last = item["last"] as? [Int], first.count == 2, last.count == 2
+      else { continue }
+      // files that moved come as new ones
+      let number = last[0] * 100_000 + last[1]
+      if told[show, default: 0] >= number { continue }
+      told[show] = number
+      await notify(
+        show: show, title: title, text: text(first: first, last: last, count: item["count"] as? Int ?? 1),
+        poster: item["poster"] as? String)
+    }
+    store.set(told, forKey: Key.told)
+    return true
+  }
+
+  private static func text(first: [Int], last: [Int], count: Int) -> String {
+    let season = last[0] > 1 ? "Mùa \(last[0]) tập " : "Tập "
+    if count <= 1 { return "\(season)\(last[1]) đã có để xem" }
+    if first[0] == last[0], last[1] - first[1] == count - 1 { return "\(season)\(first[1])–\(last[1]) đã có để xem" }
+    return "\(count) tập mới, mới nhất: \(season.lowercased())\(last[1])"
+  }
+
+  private static func notify(show: String, title: String, text: String, poster: String?) async {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = text
+    content.sound = .default
+    content.userInfo = ["show": show]
+    if let poster, let picture = await picture(poster) { content.attachments = [picture] }
+    try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: show, content: content, trigger: nil))
+  }
+
+  /// Posters from TMDB only: the others need a login.
+  private static func picture(_ path: String) async -> UNNotificationAttachment? {
+    guard path.range(of: #"^/[\w-]+\.(jpg|jpeg|png)$"#, options: .regularExpression) != nil,
+      let url = URL(string: "https://image.tmdb.org/t/p/w342\(path)"),
+      let (data, response) = try? await URLSession.shared.data(from: url), (response as? HTTPURLResponse)?.statusCode == 200
+    else { return nil }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("news-\(path.dropFirst())")
+    guard (try? data.write(to: file)) != nil else { return nil }
+    return try? UNNotificationAttachment(identifier: "", url: file)
+  }
+
+  private final class Tapped: NSObject, UNUserNotificationCenterDelegate {
+    /// The app is on the screen: shown all the same.
+    func userNotificationCenter(
+      _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+      withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+      done([.banner, .list])
+    }
+
+    func userNotificationCenter(
+      _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+      withCompletionHandler done: @escaping () -> Void
+    ) {
+      var link = URLComponents()
+      link.scheme = "torboxstrm"
+      link.host = "show"
+      if let show = response.notification.request.content.userInfo["show"] as? String {
+        link.queryItems = [URLQueryItem(name: "g", value: show)]
+        if let url = link.url { AppLinks.deliver(url) }
+      }
+      done()
     }
   }
 }

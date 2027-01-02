@@ -20,6 +20,7 @@ import 'util/links.dart';
 import 'util/log.dart';
 import 'util/quit.dart';
 import 'util/tv_mode.dart';
+import 'news/episode_news.dart';
 import 'player/mpv_library.dart';
 import 'player/pip.dart';
 import 'player/player_settings.dart';
@@ -68,6 +69,7 @@ Future<void> _start() async {
   await TvPlaybackPrefs.load();
   await SubtitleStyle.load();
   await PlayerSettings.load();
+  await EpisodeNews.load();
   MpvLibrary.ensureInitialized();
   await Pip.prepare();
   if (Platform.isAndroid) {

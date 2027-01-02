@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../news/episode_news.dart';
 import '../util/fullscreen.dart';
 import '../util/tv_mode.dart';
 import 'media_controls.dart';
@@ -288,6 +289,18 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                   MediaControls.refresh();
                 },
                 icon: IconsaxPlusLinear.lock_1,
+              ),
+            if (EpisodeNews.available)
+              _switch(
+                'Báo tập mới',
+                'Bộ đang theo dõi hoặc xem gần đây có tập mới trong kho thì máy hiện thông báo, kể cả khi app đang đóng. Hỏi '
+                    'máy chủ vài giờ một lần.',
+                EpisodeNews.on,
+                (v) async {
+                  await EpisodeNews.setOn(v);
+                  if (mounted) setState(() {});
+                },
+                icon: IconsaxPlusLinear.notification,
               ),
           ],
           if (tv) ...[
