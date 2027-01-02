@@ -24,7 +24,8 @@ String get logFilePath {
 String readLogTail([int lines = 200]) {
   try {
     final all = File(logFilePath).readAsLinesSync();
-    return all.skip(all.length > lines ? all.length - lines : 0).join('\n');
+    // lines written before the address was kept out of the log
+    return ServerStore.redact(all.skip(all.length > lines ? all.length - lines : 0).join('\n'));
   } catch (e) {
     return 'Chưa có nhật ký ($e)';
   }

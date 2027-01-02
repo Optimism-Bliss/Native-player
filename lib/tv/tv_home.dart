@@ -196,7 +196,7 @@ class _TvHomeState extends State<TvHome> {
                         Text(
                           _server == null
                               ? 'TV chưa có máy chủ: kết nối điện thoại (đã vào máy chủ) là TV nhận luôn.'
-                              : 'Máy chủ: ${ServerStore.label(_server!)}. Chọn phim trên điện thoại rồi bấm "Phát trên TV".',
+                              : 'Chọn phim trên điện thoại rồi bấm "Phát trên TV".',
                           style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                         ),
                         if (_rx.lastPhone.value != null) ...[

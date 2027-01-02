@@ -14,10 +14,9 @@ import 'qr_scan_screen.dart';
 /// First run (or "change server"): ask for the TorBox STRM address and check
 /// it answers `/health`. Login itself happens in the web UI afterwards.
 class ConnectScreen extends StatefulWidget {
-  const ConnectScreen({super.key, this.initial, this.initialCode});
-  final Uri? initial;
+  const ConnectScreen({super.key, this.initialCode});
 
-  /// The server code the current server was added with (its address stays hidden).
+  /// The current server, as a code: its address is not shown.
   final String? initialCode;
 
   @override
@@ -25,9 +24,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
-  late final TextEditingController _url = TextEditingController(
-    text: widget.initialCode ?? widget.initial?.toString() ?? '',
-  );
+  late final TextEditingController _url = TextEditingController(text: widget.initialCode ?? '');
   StreamSubscription<String>? _links;
 
   final FocusNode _field = FocusNode();
@@ -126,10 +123,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       case ProbeResult.certificate:
         setState(() => _error = 'Chứng chỉ HTTPS của máy chủ không hợp lệ.');
       case ProbeResult.unreachable:
-        setState(
-          () => _error =
-              'Không kết nối được tới ${viaCode ? 'máy chủ' : server.host}. Kiểm tra ${viaCode ? 'mã' : 'địa chỉ'} và mạng.',
-        );
+        setState(() => _error = 'Không kết nối được tới máy chủ. Kiểm tra ${viaCode ? 'mã' : 'địa chỉ'} và mạng.');
     }
   }
 
