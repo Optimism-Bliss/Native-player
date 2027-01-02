@@ -518,6 +518,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _onWindowLoaded() {
     StartUp.report();
     Timer(const Duration(seconds: 1), StartUp.loadPlayer);
+    _window?.renewMark();
     if (!mounted || (_loadError == null && !_retrying)) return;
     setState(() {
       _retrying = false;

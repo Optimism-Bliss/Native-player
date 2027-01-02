@@ -44,11 +44,12 @@ class StartUp {
 
   static bool _told = false;
 
-  /// One line in the log per start, once the page is there. It holds no address.
+  /// One line in the log per start, soon after the page is there (the last steps of either side come then). It holds no
+  /// address.
   static void report() {
     if (_told || _exe == null) return;
     _told = true;
-    appLog('start-up (ms): $marks');
+    Timer(const Duration(seconds: 2), () => appLog('start-up (ms): $marks'));
   }
 
   /// The next start of the app opens this page at once, in [profile] and with [bridge] and [script] in it. Should the

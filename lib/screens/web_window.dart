@@ -110,9 +110,25 @@ class WebWindow {
   /// The window (Windows), 0 when there is none.
   int get handle => _w?.nativeWindowHandle ?? 0;
 
-  /// The mark that [appEntry] leaves lasts over a year, so the page is asked for directly: one round trip less. A server
-  /// that wants the mark and does not find it answers 404, and then [appEntry] is opened.
+  /// The mark that [appEntry] leaves lasts over a year, so the page is asked for directly: one round trip less, or none
+  /// when the browser still has it. A server that wants the mark and does not find it answers 404, and then [appEntry] is
+  /// opened. [renewMark] keeps the mark.
   String get _page => server.replace(path: server.path.isEmpty ? '/' : server.path).toString();
+
+  bool _marked = false;
+
+  /// Once per start, when there is time: asks for the mark again, in the background.
+  void renewMark() {
+    if (_marked || !Platform.isWindows) return;
+    _marked = true;
+    Timer(const Duration(seconds: 5), () async {
+      try {
+        await _w?.evaluateJavaScript('void fetch(${jsonEncode(appEntry(server, '/health').toString())}, {redirect: "manual"}).catch(() => {})');
+      } catch (e) {
+        appLog('web window: mark: $e');
+      }
+    });
+  }
 
   /// The next start of the app opens the page by itself, as it would be opened now ([_shim] holds settings).
   void remember() {
@@ -204,6 +220,7 @@ class WebWindow {
     await created.setOnUrlRequestCallback(_allow);
     if (Platform.isWindows) {
       await created.listen();
+      StartUp.mark('taken');
       remember();
       return;
     }

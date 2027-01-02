@@ -147,6 +147,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   g_main = nullptr;
+  dww_close_early();  // closed before Dart was there
   media_controls_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
