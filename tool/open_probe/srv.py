@@ -24,6 +24,8 @@ def ctx():
 RTT = {'origin': float(os.environ.get('FAKE_RTT_O', '0')) / 1000, 'cdn': float(os.environ.get('FAKE_RTT_C', '0')) / 1000}
 BPS = float(os.environ.get('FAKE_MBIT', '0')) * 125000
 
+TTFB = [0.0]
+
 def log(**k):
     k['t'] = time.time()
     with lock: LOG.write(json.dumps(k) + '\n')
@@ -53,6 +55,9 @@ def serve(sock, role, c, raw_ok):
             log(role=role, conn=cid, n=n, m=m, path=path.split('?')[0], range=rng, close=close, ua=h.get('user-agent', '')[:24])
             p = path.split('?')[0]; q = path.split('?')[1] if '?' in path else ''
             if RTT[role]: time.sleep(RTT[role])
+            if p == '/ctl':  # /ctl?ttfb=0.08: CDN nghĩ ngần ấy giây trước mỗi câu trả lời
+                TTFB[0] = float(q.split('ttfb=')[1]); s.sendall(b'HTTP/1.1 204 No Content\r\n\r\n'); continue
+            if role == 'cdn' and TTFB[0]: time.sleep(TTFB[0])
             if role == 'origin':
                 if p.startswith('/s/') or p.startswith('/x/'):
                     if DELAY: time.sleep(DELAY)
