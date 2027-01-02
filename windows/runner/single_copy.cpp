@@ -8,7 +8,8 @@ namespace {
 
 constexpr DWORD kStep = 200;             // ms between two looks
 constexpr DWORD kNoWindow = 20 * 1000;   // longer than AppQuit takes at most
-constexpr DWORD kNoAnswer = 5 * 1000;    // on top of the 5 s of IsHungAppWindow
+constexpr DWORD kAnswer = 1000;          // for a window to answer
+constexpr int kNoAnswer = 6;             // times in a row it did not
 
 // The folder the app keeps its WebView2 profiles and log in: the lock is on what
 // two copies cannot share, so that it holds whatever rights or Windows session
@@ -85,6 +86,14 @@ HWND WindowOf(DWORD pid) {
   return search.found;
 }
 
+// Asked directly: Windows only calls a window hung once it has left input
+// unread for 5 s, and not at all while nobody touches it.
+bool Answers(HWND window) {
+  DWORD_PTR result = 0;
+  return ::SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_BLOCK, kAnswer,
+                               &result) != 0;
+}
+
 bool InThisSession(DWORD pid) {
   DWORD mine = 0;
   DWORD its = 0;
@@ -124,7 +133,7 @@ bool OnlyCopy(const wchar_t* title) {
     return true;
   }
   DWORD no_window = 0;
-  DWORD no_answer = 0;
+  int no_answer = 0;
   for (;;) {
     bool busy = false;
     if (TakeLock(path, &busy)) {
@@ -142,7 +151,7 @@ bool OnlyCopy(const wchar_t* title) {
       return false;
     }
     HWND window = pid != 0 ? WindowOf(pid) : nullptr;
-    if (window != nullptr && !::IsHungAppWindow(window)) {
+    if (window != nullptr && Answers(window)) {
       if (::IsIconic(window)) {
         ::ShowWindowAsync(window, SW_RESTORE);
       }
@@ -152,8 +161,7 @@ bool OnlyCopy(const wchar_t* title) {
     // Starting, closing, or stuck.
     if (window != nullptr) {
       no_window = 0;
-      no_answer += kStep;
-      if (no_answer >= kNoAnswer) {
+      if (++no_answer >= kNoAnswer) {
         if (::MessageBoxW(nullptr,
                           L"TorBox STRM đang mở nhưng không trả lời. "
                           L"Đóng bản đó và mở lại?",

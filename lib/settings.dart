@@ -9,19 +9,14 @@ class ServerStore {
   static const _key = 'server_url';
   static const _codeKey = 'server_code';
 
-  /// Set when the server was added with a server code: its address is then
-  /// never shown (labels, errors, log) — see connect_code.dart.
+  /// Set when the server was added with a server code (connect_code.dart).
   static String? code;
-  static String? _hiddenHost;
+  static String? _host;
 
-  static bool get hidden => code != null;
-
-  /// What the UI shows for the server: its host, or a neutral name.
-  static String label(Uri server) => hidden ? 'Máy chủ riêng' : server.host;
-
-  /// Replaces the hidden server's host in text meant for people (log, errors).
+  /// The address of the server is never shown, however it was added: text meant for people (log, errors) goes through
+  /// here, and no screen prints it.
   static String redact(String text) {
-    final h = _hiddenHost;
+    final h = _host;
     return h == null || h.isEmpty ? text : text.replaceAll(h, '[máy chủ]');
   }
 
@@ -30,11 +25,11 @@ class ServerStore {
     final raw = prefs.getString(_key);
     final server = raw == null ? null : normalize(raw);
     code = server == null ? null : prefs.getString(_codeKey);
-    _hiddenHost = code == null ? null : server?.host;
+    _host = server?.host;
     return server;
   }
 
-  /// [viaCode]: the server code the user entered (keeps the address hidden).
+  /// [viaCode]: the server code the user entered.
   static Future<void> save(Uri server, {String? viaCode}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, server.toString());
@@ -44,7 +39,7 @@ class ServerStore {
       await prefs.setString(_codeKey, viaCode);
     }
     code = viaCode;
-    _hiddenHost = viaCode == null ? null : server.host;
+    _host = server.host;
   }
 
   static Future<void> clear() async {

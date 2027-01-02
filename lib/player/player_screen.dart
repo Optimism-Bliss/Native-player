@@ -1,7 +1,6 @@
 import 'dart:io' show Platform;
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsax_plus/iconsax_plus.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,7 +19,6 @@ import '../cast/dlna_ui.dart';
 import '../cast/dlna/compat.dart';
 import '../cast/dlna/device.dart';
 import 'alt_confirm.dart';
-import 'hdr/hdr_pipeline.dart';
 import 'media3_player.dart';
 import 'picture_zoom.dart';
 import 'media_controls.dart';
@@ -37,6 +35,7 @@ import 'skip_session.dart';
 import 'watch_guard.dart';
 import 'widgets/more_sheet.dart';
 import 'widgets/progress_bar.dart';
+import 'widgets/quality_badges.dart';
 import 'widgets/touch_layer.dart';
 import 'widgets/watch_overlays.dart';
 import 'widgets/subtitle_style_sheet.dart';
@@ -700,7 +699,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       dense: true,
                       leading: Icon(o.library ? IconsaxPlusLinear.folder_2 : (o.cached ? IconsaxPlusLinear.flash_1 : IconsaxPlusLinear.cloud), size: 20),
                       title: Text(o.label, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      subtitle: o.library ? null : Text(o.cached ? 'Đã cache — mở ngay' : 'Chưa cache — có thể phải chờ'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!o.library) Text(o.cached ? 'Đã cache — mở ngay' : 'Chưa cache — có thể phải chờ'),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: QualityChips(nameBadges(o.label), size: 11.5),
+                          ),
+                        ],
+                      ),
                       onTap: () => Navigator.pop(context, (key, o)),
                     );
                 return ListView(
@@ -1714,10 +1722,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     style: text.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                   ),
                 ),
-                _MediaInfoChips(
+                PlayingQuality(
                   player: c.player,
                   active: c.active,
                   hdr: c.hdrPlan,
+                  name: () => c.fileName,
                   onTap: () => showPlaybackInfo(context, c.player, c.active.value),
                 ),
               ],
@@ -1743,53 +1752,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ],
             ),
           ],
-        );
-      },
-    );
-  }
-}
-
-/// "4K · HEVC · HDR10" style chips, like Fladder's media info tag.
-class _MediaInfoChips extends StatelessWidget {
-  const _MediaInfoChips({required this.player, required this.active, required this.hdr, required this.onTap});
-  final Player player;
-  final ValueListenable<ActiveTracks> active;
-
-  /// What the HDR pipeline decided: names Dolby Vision (profile and sub-profile), which mpv's params cannot.
-  final ValueListenable<HdrPlan?> hdr;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<VideoParams>(
-      stream: player.stream.videoParams,
-      initialData: player.state.videoParams,
-      builder: (context, snap) {
-        final v = snap.data ?? player.state.videoParams;
-        return ValueListenableBuilder<HdrPlan?>(
-          valueListenable: hdr,
-          builder: (context, plan, _) => ValueListenableBuilder<ActiveTracks>(
-            valueListenable: active,
-            builder: (context, act, _) {
-              final videoTrack = act.videoOf(player.state.tracks);
-              final chips = [
-                resolutionLabel(v.w, v.h),
-                codecLabel(videoTrack?.codec),
-                plan != null && plan.isDolbyVision ? plan.source : hdrLabel(v.primaries, v.gamma),
-              ].where((s) => s.isNotEmpty).toList();
-              if (chips.isEmpty) return const SizedBox.shrink();
-              return InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: onTap,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    child: Text(chips.join(' · ')),
-                  ),
-                ),
-              );
-            },
-          ),
         );
       },
     );

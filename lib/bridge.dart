@@ -45,7 +45,7 @@ class SubtitleRef {
 }
 
 class QueueItem {
-  const QueueItem({required this.key, required this.url, required this.title, this.subtitle, this.mid, this.spec});
+  const QueueItem({required this.key, required this.url, required this.title, this.subtitle, this.mid, this.spec, this.file});
   final String key;
   final Uri url;
   final String title;
@@ -56,6 +56,9 @@ class QueueItem {
 
   /// Catalog / AIOStreams film or episode (`movie:<id>`, `tv:<id>:<s>:<e>`) for sources not in the library.
   final String? spec;
+
+  /// Name of the file (servers from 2.6.2): says Atmos, DTS:X, HDR10+, which the streams do not.
+  final String? file;
 }
 
 class PlayRequest {
@@ -155,6 +158,7 @@ class PlayRequest {
     }
     final mid = raw['mid'];
     final spec = raw['spec'];
+    final file = raw['file'];
     return QueueItem(
       key: key,
       url: url,
@@ -162,6 +166,7 @@ class PlayRequest {
       subtitle: subtitle,
       mid: mid is String && mid.isNotEmpty && mid.length <= 300 ? mid : null,
       spec: spec is String && RegExp(r'^(movie:\d+|tv:\d+:\d+:\d+)$').hasMatch(spec) ? spec : null,
+      file: file is String && file.isNotEmpty ? _clip(file, 300) : null,
     );
   }
 

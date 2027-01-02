@@ -637,7 +637,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             setState(
               () => _loadError = e.description.isEmpty
                   ? 'Lỗi tải trang (${e.errorCode})'
-                  : ServerStore.redact(e.description),
+                  : e.description,
             );
           },
         ),
@@ -673,7 +673,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _showLog({String? text, String title = 'Nhật ký', String? path}) async {
-    final body = text ?? readLogTail();
+    final body = ServerStore.redact(text ?? readLogTail());
     final where = path ?? logFilePath;
     await showDialog<void>(
       context: context,
@@ -998,7 +998,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => ConnectScreen(initial: widget.server, initialCode: ServerStore.code),
+        builder: (_) => ConnectScreen(initialCode: ServerStore.code ?? encodeServerCode(widget.server)),
       ),
     );
   }
@@ -1136,8 +1136,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
               children: [
                 ListTile(
                   leading: Icon(widget.server.scheme == 'https' ? IconsaxPlusLinear.lock_1 : IconsaxPlusLinear.unlock),
-                  title: Text(ServerStore.label(widget.server)),
-                  subtitle: Text(_version.isEmpty ? 'TorBox STRM' : 'TorBox STRM $_version'),
+                  title: const Text('TorBox STRM'),
+                  subtitle: _version.isEmpty ? null : Text('Bản $_version'),
                 ),
                 // paired TV first: remote, its log
                 if (_canCast) ...[
@@ -1299,11 +1299,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                 Icon(IconsaxPlusLinear.wifi_square, size: 48, color: scheme.error),
                                 const SizedBox(height: 12),
                                 Text(
-                                  'Không tải được ${ServerStore.label(widget.server)}',
+                                  'Không mở được máy chủ',
                                   style: Theme.of(context).textTheme.titleMedium,
                                 ),
                                 const SizedBox(height: 4),
-                                Text(_loadError!, textAlign: TextAlign.center),
+                                Text(ServerStore.redact(_loadError!), textAlign: TextAlign.center),
                                 const SizedBox(height: 16),
                                 Wrap(
                                   spacing: 8,
@@ -1390,16 +1390,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
           IconButton(tooltip: 'Trang chủ', iconSize: 20, onPressed: _home, icon: const Icon(IconsaxPlusLinear.home_2)),
           IconButton(tooltip: 'Tải lại', iconSize: 20, onPressed: _reload, icon: const Icon(IconsaxPlusLinear.refresh)),
-          const SizedBox(width: 8),
-          Icon(widget.server.scheme == 'https' ? IconsaxPlusLinear.lock_1 : IconsaxPlusLinear.unlock, size: 16),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              ServerStore.label(widget.server),
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-          ),
+          const Spacer(),
           PopupMenuButton<String>(
             tooltip: 'Tuỳ chọn',
             icon: const Icon(IconsaxPlusLinear.more, size: 20),
