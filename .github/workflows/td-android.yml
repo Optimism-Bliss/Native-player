@@ -1,0 +1,83 @@
+name: Android start-up timing
+on: { push: { branches: ['test/td-android'] } }
+permissions: { contents: read }
+concurrency: { group: td-android, cancel-in-progress: false }
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs: { builds: '${{ steps.p.outputs.builds }}', runs: '${{ steps.p.outputs.runs }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          echo "builds=$(python3 -c "import json;print(json.dumps(json.load(open('tool/td_android/plan.json'))['builds']))")" >> $GITHUB_OUTPUT
+          echo "runs=$(python3 -c "import json;print(json.dumps(json.load(open('tool/td_android/plan.json'))['runs']))")" >> $GITHUB_OUTPUT
+      - run: bash tool/td_android/ca.sh ca
+      - uses: actions/upload-artifact@v4
+        with: { name: ca, path: ca }
+  apk:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { b: '${{ fromJson(needs.plan.outputs.builds) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: t }
+      - uses: actions/checkout@v4
+        with: { path: app, ref: '${{ matrix.b.ref }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: ca, path: ca }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.1', channel: stable, cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: td-gradle-1-${{ hashFiles('app/android/app/build.gradle.kts', 'app/pubspec.lock') }}
+          restore-keys: td-gradle-1-
+      - working-directory: app
+        env: { TD_FLAGS: '${{ matrix.b.env }}' }
+        run: |
+          python3 ../t/tool/td_android/patch.py ${{ matrix.b.name }} ../ca/ca.pem
+          for f in $TD_FLAGS; do export "$f"; done
+          for i in 1 2 3; do flutter build apk --release --target-platform android-x64 ${{ matrix.b.args }} && break; [ $i = 3 ] && exit 1; sleep 15; done
+          mkdir -p ../apk; cp build/app/outputs/flutter-apk/app-release.apk ../apk/${{ matrix.b.name }}.apk; ls -l ../apk
+          unzip -lv ../apk/${{ matrix.b.name }}.apk | sort -k1 -n -r | head -25
+      - uses: actions/upload-artifact@v4
+        with: { name: 'apk-${{ matrix.b.name }}', path: apk, compression-level: 0 }
+  emu:
+    needs: [plan, apk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy: { fail-fast: false, matrix: { r: '${{ fromJson(needs.plan.outputs.runs) }}' } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'apk-*', path: apk, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: ca, path: ca }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          which nginx || { sudo apt-get update -q; sudo apt-get install -yq nginx; }
+          if [ -n "${{ matrix.r.video }}" ]; then sudo apt-get update -q; sudo apt-get install -yq ffmpeg >/dev/null; fi
+      - uses: reactivecircus/android-emulator-runner@v2
+        env: { VIDEO: '${{ matrix.r.video }}', CHECK: '${{ matrix.r.check }}', TD_DEXOPT: '${{ matrix.r.dexopt }}' }
+        with:
+          api-level: ${{ matrix.r.api }}
+          target: google_apis
+          arch: x86_64
+          profile: Galaxy Nexus
+          cores: ${{ matrix.r.cores || 4 }}
+          ram-size: ${{ matrix.r.ram || '4096M' }}
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tool/td_android/run.sh ${{ matrix.r.rtt || 90 }} ${{ matrix.r.cold }} ${{ matrix.r.warm }} ${{ matrix.r.apps }} 2>&1 | tee run.log
+      - if: always()
+        run: mkdir -p out; cp run.log out/; cat out/ket-qua.md >> $GITHUB_STEP_SUMMARY || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'do-${{ matrix.r.name }}', path: out }
