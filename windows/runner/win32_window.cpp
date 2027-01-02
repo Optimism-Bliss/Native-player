@@ -146,6 +146,9 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  // WM_NCCALCSIZE below, for the size it has already
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 
   return OnCreate();
 }
@@ -198,6 +201,24 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_NCCALCSIZE: {
+      // The app draws its own title bar (lib/util/window_frame.dart), so its
+      // area begins at the top of the window. The other edges stay those of
+      // Windows: resizing, shadow, snapping. Full screen has no caption.
+      if (!wparam || (GetWindowLongPtr(hwnd, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) {
+        break;
+      }
+      RECT& area = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0];
+      const LONG top = area.top;
+      const LRESULT result = DefWindowProc(hwnd, message, wparam, lparam);
+      // a maximized window reaches beyond the screen by the width of its frame
+      const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+      area.top = top + (IsZoomed(hwnd) ? GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
+                                             GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+                                       : 0);
+      return result;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {

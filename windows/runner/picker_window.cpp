@@ -26,7 +26,6 @@ HWND PageIn(HWND window) {
   return FindWindowEx(window, nullptr, L"WebviewWindow", nullptr);
 }
 
-// The page draws a title bar of 40 px of its own: it goes above the visible area, as in the app window.
 void Layout(HWND window) {
   HWND page = PageIn(window);
   if (page == nullptr) {
@@ -37,9 +36,23 @@ void Layout(HWND window) {
   if (r.right <= 0 || r.bottom <= 0) {
     return;  // minimized
   }
-  const int bar = Scaled(window, 40);
-  SetWindowPos(page, nullptr, 0, -bar, r.right, r.bottom + bar,
+  SetWindowPos(page, nullptr, 0, 0, r.right, r.bottom,
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+// The page is told that it is shown or hidden only while the window it is in is
+// visible (Windows leaves the message out otherwise), and WebView2 draws
+// nothing until it is: the window appears first and goes last.
+void Show(HWND window, HWND page) {
+  ShowWindow(window, SW_SHOW);
+  ShowWindow(page, SW_SHOW);
+}
+
+void Hide(HWND window) {
+  if (HWND page = PageIn(window)) {
+    ShowWindow(page, SW_HIDE);
+  }
+  ShowWindow(window, SW_HIDE);
 }
 
 LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -50,7 +63,7 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam
     case WM_CLOSE:
       // Closing would take the page with it. The app is told (2) and fetches the page.
       g_closed = true;
-      ShowWindow(window, SW_HIDE);
+      Hide(window);
       return 0;
     case WM_ACTIVATE:
       if (LOWORD(wparam) != WA_INACTIVE) {
@@ -113,11 +126,10 @@ LRESULT HandlePicker(HWND app, WPARAM what) {
   }
   if (what == 0) {
     if (g_window != nullptr) {
+      Hide(g_window);
       if (HWND page = PageIn(g_window)) {
-        ShowWindow(page, SW_HIDE);
         SetParent(page, app);
       }
-      ShowWindow(g_window, SW_HIDE);
     }
     return 0;
   }
@@ -137,8 +149,7 @@ LRESULT HandlePicker(HWND app, WPARAM what) {
   g_closed = false;
   SetParent(page, g_window);
   Layout(g_window);
-  ShowWindow(page, SW_SHOW);
-  ShowWindow(g_window, SW_SHOW);
+  Show(g_window, page);
   SetForegroundWindow(g_window);
   return reinterpret_cast<LRESULT>(g_window);
 }

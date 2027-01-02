@@ -2,7 +2,19 @@
 
 #include <optional>
 
+#include <desktop_webview_window/webview_window_composer.h>
+
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+// The web page lies inside a window of this app (lib/util/win_windows.dart), which has its title bar already: the page
+// fills its own window, without the title bar the plugin would draw.
+DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
+  return DWW_COMPOSE_HANDLED;
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +37,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
+  dww_set_composer(&composer);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
