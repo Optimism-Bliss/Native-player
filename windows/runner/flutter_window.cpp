@@ -89,7 +89,7 @@ bool FlutterWindow::OnCreate() {
   // that keeps this thread and a good part of the processor busy just when the
   // browser needs both (side by side, the page came 100 ms later). While the
   // server answers there is time for the engine.
-  HANDLE read = ReadAhead();
+  HANDLE read = ::GetEnvironmentVariableW(L"TBS_KHONG_DOC", nullptr, 0) != 0 ? nullptr : ReadAhead();  // EXPERIMENT
   g_main = this;
   const DWWComposer composer = {nullptr, PageOnly, nullptr, nullptr, nullptr};
   dww_set_composer(&composer);
