@@ -70,7 +70,7 @@ function send(){if(sent++)return;const n=performance.getEntriesByType('navigatio
  M.ua=navigator.userAgent;M.size=innerWidth+'x'+innerHeight+'@'+devicePixelRatio;M.app=window.TorBoxStrmApp||null;
  fetch('/td/mark',{method:'POST',body:JSON.stringify(M)}).catch(()=>{})}
 setTimeout(send,12000);
-window.__ask=function(){window.__ask=()=>{};const b=window.__boot={};['/api/stats','/api/userkv?prefix=priv','/api/home'].forEach(p=>{(b[p]=fetch(p)).catch(()=>{})});if(window.__NEWSRV){const n=performance.getEntriesByType('navigation')[0];if(!(n&&n.transferSize>0))fetch('/',{cache:'no-cache'}).catch(()=>{})}};</script>
+window.__ask=function(){window.__ask=()=>{};const b=window.__boot={};['/api/stats','/api/userkv?prefix=priv','/api/home'].forEach(p=>{(b[p]=fetch(p)).catch(()=>{})});if(window.__NEWSRV){const n=performance.getEntriesByType('navigation')[0];if(!(n&&n.transferSize>0))fetch(window.__E,{cache:'no-cache'}).catch(()=>{})}};</script>
 <script>__NEW__</script>
 <script defer src="/ui/core.js?v=__V__"></script>
 <style>:root{--bg:#0a0a0c}html,body{margin:0;background:#0a0a0c;color:#eee;font:15px/1.4 sans-serif}.nav{height:54px;background:#15151a;display:flex;align-items:center;padding:0 14px;position:sticky;top:0}
@@ -85,7 +85,7 @@ def page(v):
     return HEAD.replace('__V__', v).replace('__CSS__', css).replace('__PAD__', pad)
 
 JS = core_js().encode(); JSV = hashlib.sha256(JS).hexdigest()[:12]
-NEWJS = "window.__NEWSRV=1;if(location.pathname==='/app')history.replaceState(null,'',new URLSearchParams(location.search).get('next')||'/');try{if(location.pathname+location.search==='/')window.__shot=JSON.parse(localStorage.getItem('hinh')||'null')}catch(e){}if(!window.__shot)window.__ask();"
+NEWJS = "window.__NEWSRV=1;window.__E=location.pathname+location.search;if(location.pathname==='/app')history.replaceState(null,'',new URLSearchParams(location.search).get('next')||'/');try{if(location.pathname+location.search==='/')window.__shot=JSON.parse(localStorage.getItem('hinh')||'null')}catch(e){}if(!window.__shot)window.__ask();"
 def html(new=False): h = page(JSV).replace('<title>TD', '<title>TD%d' % STATE['rev']).replace('__NEW__', NEWJS if new else 'window.__ask();').encode(); return h, hashlib.sha256(h).hexdigest()[:12]
 GZ = {}
 def gz(b): 
