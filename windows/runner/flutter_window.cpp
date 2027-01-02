@@ -18,12 +18,15 @@ DWWComposeResult PageOnly(void*, const DWWComposeRequest*) {
   return DWW_COMPOSE_HANDLED;
 }
 
-bool g_answered = false;
+// The page is on its way, or will not be.
+bool g_page_asked = false;
 
 void OnProgress(const char* step) {
   Mark(step);
   const std::string_view at = step;
-  g_answered = true;
+  if (at == "navigate" || at == "failed") {
+    g_page_asked = true;
+  }
   if (at == "painted") {
     HideCover();
   } else if (at == "loaded") {
@@ -33,15 +36,16 @@ void OnProgress(const char* step) {
   }
 }
 
-// Starting the engine keeps this thread busy, and WebView2 answers through the
-// thread's messages. Two things are waited for here with the messages going on:
-// WebView2's first answer, a matter of moments, after which the browser's
-// processes start and go on beside the engine; and |read|, without which the
-// engine would only wait for the disk.
+// Starting the engine keeps this thread and a good part of the processor busy
+// just when the browser needs both: side by side the page came 100 ms later than
+// with the browser first. While the server answers there is time for the engine.
+// It waits here, with the messages going on, until the page has been asked for;
+// and for |read|, without which it would only wait for the disk.
 void AwaitStart(bool page, HANDLE read) {
-  const ULONGLONG end = ::GetTickCount64() + 3000;
+  constexpr ULONGLONG kLongest = 1000;  // ms: a PC that has just been started
+  const ULONGLONG end = ::GetTickCount64() + kLongest;
   bool reading = read != nullptr;
-  while (((page && !g_answered) || reading) && ::GetTickCount64() < end) {
+  while (((page && !g_page_asked) || reading) && ::GetTickCount64() < end) {
     if (::MsgWaitForMultipleObjects(reading ? 1 : 0, &read, FALSE, 20,
                                     QS_ALLINPUT) == WAIT_OBJECT_0 && reading) {
       reading = false;

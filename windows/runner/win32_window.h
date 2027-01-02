@@ -11,6 +11,9 @@
 // shown or hidden: the keyboard goes to what the window shows now.
 constexpr UINT kFocusContent = WM_APP + 71;
 
+// Sent by it: the web page comes back to its place in the window.
+constexpr UINT kFitPage = WM_APP + 75;
+
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
 // inherited from by classes that wish to specialize with custom
 // rendering and input handling
@@ -97,6 +100,7 @@ class Win32Window {
 
   // The web page inside this window, null when there is none.
   HWND Page();
+  void FitPage();
 
   bool quit_on_close_ = false;
 
