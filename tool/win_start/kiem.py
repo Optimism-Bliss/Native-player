@@ -171,8 +171,12 @@ def khong_may(c):
 
 def thieu(c):
     """WebView2 is not there."""
-    prefs(); p = start(c); see(BLUE, 60); close(p)
-    p = start(c, WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='C:\\khong-co'); time.sleep(8); shot(c); check(c, 'nhật ký nói thiếu', 'WebView2 Runtime' in log(c), log(c)[-400:]); close(p)
+    prefs(); p = start(c); see(BLUE, 60); close(p); time.sleep(2)
+    here = [d for d in (r'C:\Program Files (x86)\Microsoft\EdgeWebView',) if os.path.isdir(d)]
+    for d in here: subprocess.run(['taskkill', '/F', '/IM', 'msedgewebview2.exe'], capture_output=True); os.rename(d, d + '-x')
+    p = start(c); time.sleep(9); shot(c); check(c, 'nhật ký nói thiếu', 'WebView2 Runtime' in log(c), (here, log(c)[-400:])); close(p)
+    for d in here: os.rename(d + '-x', d)
+    p = start(c); check(c, 'có lại thì mở được', see(BLUE, 40)); close(p)
 
 
 def nhung(c):

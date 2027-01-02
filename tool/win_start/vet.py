@@ -5,7 +5,7 @@ exe, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedi
 here = os.path.dirname(os.path.abspath(__file__))
 cats = 'toplevel,startup,browser,navigation,loading,ipc,mojom,base,content,net,sequence_manager,views,ui,gpu,viz,cc'
 args = f'--enable-tracing={cats} --enable-tracing-format=json --enable-tracing-output={out}\\vet-moi.json --trace-startup={cats} --trace-startup-duration=4 --trace-startup-format=json --trace-startup-file={out}\\vet-cu.json'
-p = subprocess.Popen([sys.executable, os.path.join(here, 'drive.py'), out, 'warm', '2', f'vet={exe}?WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS={args}'], env={**os.environ, 'SETTLE': '7'})
+p = subprocess.Popen([sys.executable, os.path.join(here, 'drive.py'), out, 'warm', '2', f'vet={exe}?TBS_ARGS={args}'], env={**os.environ, 'SETTLE': '7'})
 seen = set()
 while p.poll() is None:
     for q in psutil.process_iter(['pid', 'name']):
