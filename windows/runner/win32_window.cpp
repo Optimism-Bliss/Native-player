@@ -150,7 +150,7 @@ bool Win32Window::Create(const std::wstring& title, const Size& size) {
   const LONG height = std::min<LONG>(Scale(size.height, scale_factor), screen_height);
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
       screen.rcWork.left + (screen_width - width) / 2,
       screen.rcWork.top + (screen_height - height) / 2, width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -252,8 +252,11 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_PARENTNOTIFY:
-      if (LOWORD(wparam) == WM_CREATE) {
-        RaiseCover();
+      // A new window inside another begins under those already there. The page
+      // belongs above Flutter and under its cover.
+      if (LOWORD(wparam) == WM_CREATE && reinterpret_cast<HWND>(lparam) == Page()) {
+        SetWindowPos(Page(), CoverWindow() != nullptr ? CoverWindow() : HWND_TOP,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
       }
       return 0;
 
@@ -348,7 +351,9 @@ void Win32Window::SetChildContent(HWND content) {
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
 
-  // Under the page, which may be there already.
+  // Under the page, which may be there already, and never over it.
+  SetWindowLongPtr(content, GWL_STYLE,
+                   GetWindowLongPtr(content, GWL_STYLE) | WS_CLIPSIBLINGS);
   SetWindowPos(content, HWND_BOTTOM, frame.left, frame.top,
                frame.right - frame.left, frame.bottom - frame.top,
                SWP_NOACTIVATE);

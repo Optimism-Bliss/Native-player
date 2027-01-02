@@ -159,7 +159,6 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
       } else if (Age() >= kCalm) {
         // the same shapes in another shade: nothing to erase
         ::InvalidateRect(window, nullptr, FALSE);
-        RaiseCover();
       }
       return 0;
     case WM_DESTROY:
@@ -184,11 +183,14 @@ void ShowCover(HWND app, const RECT& area) {
   c.lpfnWndProc = WndProc;
   ::RegisterClass(&c);
   g_since = ::GetTickCount64();
-  g_window = ::CreateWindow(kClassName, L"", WS_CHILD | WS_CLIPSIBLINGS,
-                            area.left, area.top, area.right - area.left,
-                            area.bottom - area.top, app, nullptr, c.hInstance,
-                            nullptr);
+  // Layered: it has a surface of its own, so the page draws itself under it as if
+  // nothing lay above, and is there the moment the cover goes.
+  g_window = ::CreateWindowEx(
+      WS_EX_LAYERED, kClassName, L"", WS_CHILD | WS_CLIPSIBLINGS, area.left,
+      area.top, area.right - area.left, area.bottom - area.top, app, nullptr,
+      c.hInstance, nullptr);
   if (g_window != nullptr) {
+    ::SetLayeredWindowAttributes(g_window, 0, 255, LWA_ALPHA);
     ::SetTimer(g_window, kBreathe, 50, nullptr);
     ::SetWindowPos(g_window, HWND_TOP, 0, 0, 0, 0,
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -204,12 +206,7 @@ void FitCover(const RECT& area) {
   }
 }
 
-void RaiseCover() {
-  if (g_window != nullptr && ::GetWindow(g_window, GW_HWNDPREV) != nullptr) {
-    ::SetWindowPos(g_window, HWND_TOP, 0, 0, 0, 0,
-                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  }
-}
+HWND CoverWindow() { return g_window; }
 
 void HideCover() {
   if (g_window != nullptr) {
