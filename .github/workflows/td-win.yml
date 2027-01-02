@@ -4,52 +4,42 @@ on:
     branches: ['test/td-win']
 permissions: { contents: read, actions: read }
 jobs:
-  check:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: '9362893cdad0929e963eec8a542a5ffba8dd68fb' }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '3.50.1', channel: stable, cache: true }
-      - run: flutter pub get && flutter analyze && flutter test
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: thu, ref: '' }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { ref: '${{ matrix.ref }}', fetch-depth: 0 }
+        with: { fetch-depth: 0 }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '3.50.1', channel: stable, cache: true }
       - run: flutter config --no-analytics --enable-windows-desktop
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
-        with: { name: 'app-${{ matrix.name }}', path: build/windows/x64/runner/Release, retention-days: 5 }
-      - run: dart tool/win_start/log_bench.dart
+        with: { name: app-moi, path: build/windows/x64/runner/Release, retention-days: 5 }
   probe:
     needs: build
     strategy:
       fail-fast: false
-      matrix: { mode: [warm, warm2, cold, cold2, reopen] }
+      matrix: { mode: [warm, warm2, cold, fresh, slow, reopen] }
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: app-thu, path: app/thu }
+        with: { name: app-goc, path: app/goc, run-id: 53333311361, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: app-moi, path: app/moi }
       - shell: pwsh
         env: { KIND: '${{ matrix.mode }}' }
         run: |
           $env:PYTHONUTF8 = 1; pip install -q pillow psutil
-          $x = 'app/thu/TorBoxSTRM.exe'
-          $v = "chuan=$x", "cho_dieu_khien=$x`?TBS_WAIT=controller", "cho_goi=$x`?TBS_WAIT=navigate", "khong_cho=$x`?TBS_WAIT=none", "trang_truoc=$x`?TBS_ORDER=page", "khong_theo_doi=$x`?TBS_NOTRACK=1"
-          if ($env:KIND -like 'cold*') { python tool/win_start/drive.py out cold 7 $v[0] $v[2] $v[3] "khong_doc_truoc=$x`?TBS_READ=0" }
-          elseif ($env:KIND -eq 'reopen') { python tool/win_start/drive.py out reopen 12 $v[0] }
-          else { python tool/win_start/drive.py out warm 9 $v }
+          $v = 'goc=app/goc/TorBoxSTRM.exe', 'moi=app/moi/TorBoxSTRM.exe'
+          switch -wildcard ($env:KIND) {
+            'slow' { $env:SLOW = 9; python tool/win_start/drive.py out warm 2 $v }
+            'reopen' { python tool/win_start/drive.py out reopen 12 $v[1] }
+            'warm*' { python tool/win_start/drive.py out warm 11 $v }
+            default { python tool/win_start/drive.py out $_ 6 $v }
+          }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'do-${{ matrix.mode }}', path: out }
