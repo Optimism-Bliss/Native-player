@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include "picker_window.h"
 #include "resource.h"
 
 namespace {
@@ -223,6 +224,9 @@ Win32Window::MessageHandler(HWND hwnd,
         FocusContent();
       }
       return 0;
+
+    case kPickerWindow:
+      return HandlePicker(hwnd, wparam);
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);

@@ -287,10 +287,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final pick = _pick;
       if (page) {
         WebWindowNative.showPage();
-      } else if (pick?.at != null && _over == 0 && _pickable) {
-        WebWindowNative.showPageIn(pick!.at!);
-      } else {
+      } else if (pick == null) {
         WebWindowNative.hidePage();
+      } else if (!_pickable || !WebWindowNative.showPageOut('Chọn phim cho ${pick.what}', pick.closed)) {
+        WebWindowNative.hidePage();
+        pick.closed();
       }
       return;
     }
@@ -926,10 +927,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  /// A player picks a film on the page ([PageBrowser]): what for, whom to tell, and where the page is meanwhile.
+  /// A player picks a film on the page ([PageBrowser]): what for, and whom to tell.
   _Pick? _pick;
 
-  /// The page can be used inside the player window.
+  /// The page can be used beside the player.
   bool get _pickable =>
       _external && WebWindowNative.embedded && _loadError == null && !_retrying && _window?.isOpen.value == true;
 
@@ -1519,10 +1520,10 @@ const _tvFieldScript = r'''
 ''';
 
 class _Pick {
-  _Pick(this.what, this.onPicked);
+  _Pick(this.what, this.onPicked, this.closed);
   final String what;
   final void Function(PlayRequest request) onPicked;
-  Rect? at;
+  final void Function() closed;
 }
 
 class _PagePicker implements PageBrowser {
@@ -1533,13 +1534,11 @@ class _PagePicker implements PageBrowser {
   bool get available => _s.mounted && _s._pickable;
 
   @override
-  void begin(String what, void Function(PlayRequest request) onPicked) => _s._pick = _Pick(what, onPicked);
-
-  @override
-  void place(Rect? r) {
-    final pick = _s._pick;
-    if (pick == null || !_s.mounted) return;
-    pick.at = r;
+  void begin(String what, void Function(PlayRequest request) onPicked, void Function() onClosed) {
+    _s._pick = _Pick(what, onPicked, () {
+      _s._pick = null;
+      onClosed();
+    });
     unawaited(_s._place());
   }
 

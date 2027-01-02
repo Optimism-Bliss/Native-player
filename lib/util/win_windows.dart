@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:ui' show Rect;
 
 import 'package:ffi/ffi.dart';
 
@@ -31,7 +30,8 @@ final class _Rect extends Struct {
 /// "WebviewWindow") becomes a child of the Flutter window and fills its client area. Playback
 /// hides that child, so the player (drawn by Flutter) is simply what the window shows; closing
 /// the player shows the page again. No second top-level window, no always-on-top, no z-order
-/// fights: minimize, Win+D, Alt+Tab and the taskbar all treat the app as one window.
+/// fights: minimize, Win+D, Alt+Tab and the taskbar all treat the app as one window. The one exception is picking a film
+/// while others play ([showPageOut]).
 class WebWindowNative {
   static final DynamicLibrary? _user32 = Platform.isWindows ? DynamicLibrary.open('user32.dll') : null;
   static final DynamicLibrary? _kernel32 = Platform.isWindows ? DynamicLibrary.open('kernel32.dll') : null;
@@ -68,8 +68,11 @@ class WebWindowNative {
   static final _isWindow = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsWindow');
   static final _postMessage = _user32!
       .lookupFunction<Int32 Function(IntPtr, Uint32, IntPtr, IntPtr), int Function(int, int, int, int)>('PostMessageW');
+  static final _sendMessage = _user32!
+      .lookupFunction<IntPtr Function(IntPtr, Uint32, IntPtr, IntPtr), int Function(int, int, int, int)>('SendMessageW');
+  static final _setWindowText = _user32!
+      .lookupFunction<Int32 Function(IntPtr, Pointer<Utf16>), int Function(int, Pointer<Utf16>)>('SetWindowTextW');
   static final _dpiForWindow = _user32!.lookupFunction<Uint32 Function(IntPtr), int Function(int)>('GetDpiForWindow');
-  static final _isWindowVisible = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsWindowVisible');
   static final _isZoomed = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsZoomed');
   static final _isIconic = _user32!.lookupFunction<Int32 Function(IntPtr), int Function(int)>('IsIconic');
   static final _windowRect = _user32!
@@ -81,12 +84,6 @@ class WebWindowNative {
       .lookupFunction<Int32 Function(IntPtr, Pointer<_MonitorInfo>), int Function(int, Pointer<_MonitorInfo>)>(
         'GetMonitorInfoW',
       );
-
-  static final _gdi32 = Platform.isWindows ? DynamicLibrary.open('gdi32.dll') : null;
-  static final _createRectRgn = _gdi32!
-      .lookupFunction<IntPtr Function(Int32, Int32, Int32, Int32), int Function(int, int, int, int)>('CreateRectRgn');
-  static final _setWindowRgn = _user32!
-      .lookupFunction<Int32 Function(IntPtr, IntPtr, Int32), int Function(int, int, int)>('SetWindowRgn');
 
   static const _swHide = 0;
   static const _swShow = 5;
@@ -108,9 +105,11 @@ class WebWindowNative {
   static Timer? _fit;
   static int _w = -1, _h = -1;
 
-  /// Part of the client area the page fills (physical pixels: left, top, width, height); null = all of it.
-  static (int, int, int, int)? _slot;
-  static (int, int, int, int)? _placedSlot;
+  /// kPickerWindow in windows/runner/picker_window.h.
+  static const _wmPicker = 0x8000 + 72;
+
+  /// The page is in a window of its own, until [_back]; called when the viewer closes that.
+  static void Function()? _onPickerClosed;
 
   /// The page fills the app window (true once [embed] worked).
   static bool get embedded => _web != 0 && _main != 0;
@@ -173,19 +172,29 @@ class WebWindowNative {
     }
   }
 
-  /// Sizes the page to the app window's client area, or to its part of it ([showPageIn]).
+  /// Sizes the page to the app window's client area. While it is out of it ([showPageOut]): has the viewer closed that window?
   static void fit() {
     if (!embedded) return;
+    final out = _onPickerClosed;
     if (_isWindow(_web) == 0) {
+      _back();
       _web = 0;
       _fit?.cancel();
+      out?.call();
+      return;
+    }
+    if (out != null) {
+      if (_sendMessage(_main, _wmPicker, 2, 0) != 0) {
+        _back();
+        out();
+      }
       return;
     }
     final r = calloc<_Rect>();
     try {
       _clientRect(_main, r);
       final w = r.ref.right - r.ref.left, h = r.ref.bottom - r.ref.top;
-      if (w == _w && h == _h && _slot == _placedSlot) return;
+      if (w == _w && h == _h) return;
       _w = w;
       _h = h;
       if (w <= 0 || h <= 0) return; // minimized
@@ -193,16 +202,7 @@ class WebWindowNative {
       // app window that is a second set of window buttons. Place it above the visible area: the app menu has
       // reload / home, the page still takes Alt+Left.
       final bar = (40 * _dpiForWindow(_web) / 96).round();
-      final s = _slot;
-      if (s == null) {
-        if (_placedSlot != null) _setWindowRgn(_web, 0, 1);
-        _setPos(_web, 0, 0, -bar, w, h + bar, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
-      } else {
-        // here the title bar would cover what is above the page's place: cut it off. The system owns the region.
-        _setWindowRgn(_web, _createRectRgn(0, bar, s.$3, bar + s.$4), 1);
-        _setPos(_web, 0, s.$1, s.$2 - bar, s.$3, s.$4 + bar, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
-      }
-      _placedSlot = s;
+      _setPos(_web, 0, 0, -bar, w, h + bar, _swpNoZOrder | _swpNoActivate | _swpFrameChanged);
     } finally {
       calloc.free(r);
     }
@@ -211,6 +211,7 @@ class WebWindowNative {
   /// Player or app menu on screen: the page steps aside (Flutter draws underneath it), and the keyboard with it.
   static void hidePage() {
     if (!embedded) return;
+    _back();
     _showWindow(_web, _swHide);
     _moveKeyboard();
   }
@@ -218,24 +219,31 @@ class WebWindowNative {
   /// Back to the page, with the keyboard.
   static void showPage() {
     if (!embedded) return;
-    _slot = null;
+    _back();
     _w = _h = -1;
     fit();
     _showWindow(_web, _swShow);
     _moveKeyboard();
   }
 
-  /// The page over one part of the window only ([r] in physical pixels of the client area), Flutter drawing the rest.
-  /// Called again with another [r] it moves; the keyboard goes to the page only when it appears.
-  static void showPageIn(Rect r) {
-    if (!embedded) return;
-    final slot = (r.left.round(), r.top.round(), r.width.round(), r.height.round());
-    if (slot.$3 <= 0 || slot.$4 <= 0) return;
-    _slot = slot;
-    fit();
-    if (_isWindowVisible(_web) != 0) return;
-    _showWindow(_web, _swShow);
-    _moveKeyboard();
+  /// The page in a window of its own above the app's, which goes on playing: to pick another film. False = not possible.
+  /// [onClosed]: the viewer closed it; the page is back by then.
+  static bool showPageOut(String title, void Function() onClosed) {
+    if (!embedded) return false;
+    final window = _sendMessage(_main, _wmPicker, 1, 0);
+    if (window == 0) return false;
+    _onPickerClosed = onClosed;
+    final text = title.toNativeUtf16();
+    _setWindowText(window, text);
+    malloc.free(text);
+    return true;
+  }
+
+  static void _back() {
+    if (_onPickerClosed == null) return;
+    _onPickerClosed = null;
+    _sendMessage(_main, _wmPicker, 0, 0);
+    _w = _h = -1;
   }
 
   /// The runner gives the keyboard to what the window shows now, the page or Flutter: kFocusContent in
