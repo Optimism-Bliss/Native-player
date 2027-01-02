@@ -30,7 +30,7 @@ class _Slow extends FilmLinks {
   void forget(Uri stable) => forgotten.add(stable.pathSegments.last);
 
   @override
-  Future<String> forPlayer(Uri url) async => url.toString();
+  Future<String> forPlayer(Uri url, {bool ahead = false}) async => url.toString();
 }
 
 /// In which order a film is opened: nothing that can go on beside the player holds it up.

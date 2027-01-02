@@ -193,6 +193,10 @@ class PlayerHost {
   static String connections({bool plain = false}) =>
       plain ? 'tcp_nodelay=1' : 'tcp_nodelay=1,initial_request_size=524288,short_seek_size=524288';
 
+  /// Five minutes of film ahead are plenty. Without a limit mpv fetches all of it as fast as the line allows (the disk
+  /// cache counts nothing towards demuxer-max-bytes), and while it does, a jump waits for what is still on its way.
+  static const cacheSecs = '300';
+
   static Future<PlayerHost> _create() async {
     final watch = Stopwatch()..start();
     MpvLibrary.ensureInitialized();
@@ -333,9 +337,7 @@ class PlayerHost {
         // When the cache runs dry, wait for a few seconds of data before playing on: one longer
         // wait instead of a stop every second on a link that is barely fast enough.
         'cache-pause-wait': '3',
-        // Five minutes of film ahead are plenty. Without a limit mpv fetches all of it as fast as the line allows (the
-        // disk cache counts nothing towards demuxer-max-bytes): while it does, a jump waits for what is still on its way.
-        'cache-secs': '300',
+        'cache-secs': cacheSecs,
         'demuxer-readahead-secs': '60',
         // Subtitles may use the black bars mpv draws around the picture (setPictureMode), ASS too.
         'sub-use-margins': 'yes',
