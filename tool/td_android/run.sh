@@ -12,7 +12,7 @@ sleep ${SETTLE:-20}
 [ "$COLD" != 0 ] && python3 -u tool/td_android/drive.py "$COLD" "$WARM" "$@"
 [ -n "$VIDEO" ] && python3 tool/td_android/video.py "$@" | tee out/video.txt
 [ -n "$EYES" ] && python3 tool/td_android/hinh.py "$EYES" "$@" 2>&1 | tee out/hinh.txt
-[ -n "$SCROLL" ] && python3 tool/td_android/cuon.py "$@" 2>&1 | tee out/cuon.txt
+[ -n "$SCROLL" ] && { python3 tool/td_android/cuon.py "$@" 2>&1 | tee out/cuon.txt; python3 tool/td_android/tuyen.py "$@" 2>&1 | tee out/tuyen.txt; }
 [ -n "$TRACE" ] && { pip install -q perfetto 2>&1 | tail -1; python3 tool/td_android/trace.py "$@" 2>&1 | tee out/vet.txt; }
 [ -n "$CHECK" ] && python3 tool/td_android/check.py "$CHECK" 2>&1 | tee out/kiem.log
 adb logcat -d | grep -i "FATAL\|AndroidRuntime\|TD " | tail -20
