@@ -43,7 +43,8 @@ DWW_COMPOSER_API void dww_close_early(void);
 // application is about to be made), "environment", "controller", "navigate",
 // "content" (the page begins to arrive), "painted" (the first of it is on the
 // screen; only with a document_script), "loaded". "failed" when there is no
-// environment or a page could not be loaded.
+// environment or a page could not be loaded. "kept" or "dropped": what became of
+// the early browser when Dart asked for one.
 DWW_COMPOSER_API void dww_on_progress(void (*listener)(const char* what));
 
 #ifdef __cplusplus
